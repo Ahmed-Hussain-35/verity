@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
 import { useAuth } from "../AuthContext";
 import { api } from "../api";
 
@@ -8,23 +9,50 @@ const EXPERIENCE_LABEL = {
   "3-5": "3-5 years",
   "5+": "5+ years",
 };
-const ROUND_LABEL = { hr: "HR round", technical: "Technical round", behavioral: "Behavioral round" };
+
+// keep these in sync with FIXED_COUNTS and DYNAMIC in backend/routes/interviews.js
+const ROUNDS = {
+  hr: { label: "HR round", desc: "Introduction, motivation, strengths", fixed: 3, min: 2, max: 5 },
+  technical: { label: "Technical round", desc: "Role-specific questions on your topics", fixed: 6, min: 5, max: 12 },
+  behavioral: { label: "Behavioral round", desc: "Situational and teamwork questions", fixed: 3, min: 2, max: 5 },
+};
+
+const MODES = {
+  fixed: { label: "Fixed", desc: "Same number of questions every time. Predictable length." },
+  dynamic: {
+    label: "Dynamic",
+    desc: "Adapts to your answers. Extra questions if you are borderline or confused, ends a round early once your level is clear.",
+  },
+};
 
 export default function Dashboard() {
   const { user, logout } = useAuth();
+  const navigate = useNavigate();
   const [list, setList] = useState([]);
   const [role, setRole] = useState("");
   const [experience, setExperience] = useState("fresher");
   const [topics, setTopics] = useState("");
+  const [mode, setMode] = useState("fixed");
+  const [picked, setPicked] = useState(["hr", "technical", "behavioral"]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [created, setCreated] = useState(null);
 
   const isCandidate = user.role === "candidate";
+
+  const countLabel = (key) =>
+    mode === "fixed" ? `${ROUNDS[key].fixed} questions` : `${ROUNDS[key].min}-${ROUNDS[key].max} questions`;
+
+  const totalLabel =
+    mode === "fixed"
+      ? `${picked.reduce((s, k) => s + ROUNDS[k].fixed, 0)}`
+      : `${picked.reduce((s, k) => s + ROUNDS[k].min, 0)}-${picked.reduce((s, k) => s + ROUNDS[k].max, 0)}`;
 
   useEffect(() => {
     if (isCandidate) api("/api/interviews").then(setList).catch(() => {});
   }, [isCandidate]);
+
+  const toggle = (key) =>
+    setPicked(picked.includes(key) ? picked.filter((k) => k !== key) : [...picked, key]);
 
   async function create(e) {
     e.preventDefault();
@@ -37,23 +65,18 @@ export default function Dashboard() {
           role,
           experience,
           topics: topics.split(",").map((t) => t.trim()).filter(Boolean),
+          rounds: picked,
+          mode,
         },
       });
-      setCreated(interview);
-      setList([interview, ...list]);
+      navigate(`/interview/${interview._id}`);
     } catch (err) {
       setError(err.message);
-    } finally {
       setBusy(false);
     }
   }
 
-  const rounds = created
-    ? ["hr", "technical", "behavioral"].map((r) => ({
-        key: r,
-        items: created.questions.filter((q) => q.round === r),
-      }))
-    : [];
+  const dateOf = (d) => new Date(d).toLocaleDateString(undefined, { day: "numeric", month: "short" });
 
   return (
     <div className="page">
@@ -78,9 +101,6 @@ export default function Dashboard() {
         <>
           <form className="card stack" onSubmit={create}>
             <h2 style={{ margin: 0 }}>Set up your interview</h2>
-            <p className="muted" style={{ margin: 0 }}>
-              9 questions: HR round, technical round and behavioral round.
-            </p>
             <input
               placeholder="Role (e.g. Frontend Developer)"
               value={role}
@@ -97,44 +117,60 @@ export default function Dashboard() {
               value={topics}
               onChange={(e) => setTopics(e.target.value)}
             />
-            {error && <div className="error">{error}</div>}
-            <button className="btn" disabled={busy}>
-              {busy ? "Preparing your interview..." : "Start interview"}
-            </button>
-          </form>
 
-          {created && (
-            <div className="card">
-              <h3 style={{ marginTop: 0 }}>
-                {created.role} · {EXPERIENCE_LABEL[created.experience]}
-              </h3>
-              <p className="muted">Interview room coming in the next step. Here is what was generated:</p>
-              {rounds.map((r) => (
-                <div key={r.key}>
-                  <div className="round-title">{ROUND_LABEL[r.key]}</div>
-                  <ol>
-                    {r.items.map((q) => (
-                      <li key={q._id}>
-                        {q.text} <span className="tag">{q.topic} · L{q.difficulty}</span>
-                      </li>
-                    ))}
-                  </ol>
-                </div>
+            <div className="muted">Number of questions</div>
+            <div className="round-grid">
+              {Object.entries(MODES).map(([key, m]) => (
+                <label key={key} className={`round-card ${mode === key ? "on" : ""}`}>
+                  <span className="round-head">
+                    <input type="radio" name="mode" checked={mode === key} onChange={() => setMode(key)} />
+                    <span>{m.label}</span>
+                  </span>
+                  <p className="muted small">{m.desc}</p>
+                </label>
               ))}
             </div>
-          )}
+
+            <div className="muted">Choose your rounds</div>
+            <div className="round-grid">
+              {Object.entries(ROUNDS).map(([key, r]) => {
+                const on = picked.includes(key);
+                return (
+                  <div key={key} className={`round-card ${on ? "on" : ""}`}>
+                    <label className="round-head">
+                      <input type="checkbox" checked={on} onChange={() => toggle(key)} />
+                      <span>{r.label}</span>
+                    </label>
+                    <p className="muted small">{r.desc}</p>
+                    <span className="muted small">{countLabel(key)}</span>
+                  </div>
+                );
+              })}
+            </div>
+
+            {error && <div className="error">{error}</div>}
+            <button className="btn" disabled={busy || picked.length === 0}>
+              {busy ? "Preparing your interview..." : `Start interview · ${totalLabel} questions`}
+            </button>
+          </form>
 
           <div className="card">
             <h3 style={{ marginTop: 0 }}>Your interviews</h3>
             {list.length === 0 && <p className="muted">No interviews yet.</p>}
             {list.map((i) => (
-              <div className="list-item" key={i._id}>
+              <Link
+                className="list-item"
+                key={i._id}
+                to={i.status === "completed" ? `/interview/${i._id}/report` : `/interview/${i._id}`}
+              >
                 <span>
                   {i.role}{" "}
                   {i.experience && <span className="tag">{EXPERIENCE_LABEL[i.experience]}</span>}
+                  {i.mode && <span className="tag">{i.mode}</span>}
+                  <span className="muted small"> {dateOf(i.createdAt)}</span>
                 </span>
-                <span className="muted">{i.status}</span>
-              </div>
+                <span className="muted">{i.status === "completed" ? "View report" : "Resume"}</span>
+              </Link>
             ))}
           </div>
         </>

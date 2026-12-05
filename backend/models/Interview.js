@@ -27,6 +27,12 @@ const interviewSchema = new mongoose.Schema(
     role: { type: String, required: true, trim: true },
     experience: { type: String, enum: ["fresher", "1-3", "3-5", "5+"], default: "fresher" },
     topics: [String],
+    mode: { type: String, enum: ["fixed", "dynamic"], default: "fixed" },
+    config: {
+      hr: { type: Number, default: 0 },
+      technical: { type: Number, default: 0 },
+      behavioral: { type: Number, default: 0 },
+    },
     status: { type: String, enum: ["created", "in_progress", "completed"], default: "created" },
     questions: [questionSchema],
   },

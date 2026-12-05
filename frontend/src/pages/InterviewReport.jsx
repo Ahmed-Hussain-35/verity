@@ -1,0 +1,109 @@
+import { useEffect, useState } from "react";
+import { Link, useParams } from "react-router-dom";
+import { api } from "../api";
+
+const ROUND_LABEL = {
+  hr: "HR round",
+  technical: "Technical round",
+  behavioral: "Behavioral round",
+};
+
+const avg = (arr) => (arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : 0);
+const scoreOf = (q) => (q.scores.correctness + q.scores.clarity + q.scores.depth) / 3;
+
+export default function InterviewReport() {
+  const { id } = useParams();
+  const [interview, setInterview] = useState(null);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    api(`/api/interviews/${id}`).then(setInterview).catch((e) => setError(e.message));
+  }, [id]);
+
+  if (error)
+    return (
+      <div className="page">
+        <div className="error">{error}</div>
+        <Link to="/">Back to dashboard</Link>
+      </div>
+    );
+  if (!interview) return <p className="muted center">Loading report...</p>;
+
+  const answered = interview.questions.filter((q) => q.scores?.correctness);
+  const overall = avg(answered.map(scoreOf));
+  const confidence = avg(answered.map((q) => q.analysis?.confidence || 0));
+  const weak = [...new Set(answered.filter((q) => scoreOf(q) < 3).map((q) => q.topic))];
+  const unsure = [
+    ...new Set(
+      answered
+        .filter((q) => q.analysis?.confusion && q.analysis.confusion !== "none")
+        .map((q) => q.topic)
+    ),
+  ];
+  const rounds = ["hr", "technical", "behavioral"]
+    .map((key) => ({ key, qs: answered.filter((q) => q.round === key) }))
+    .filter((r) => r.qs.length);
+
+  return (
+    <div className="page">
+      <header className="topbar">
+        <span className="brand">Verity</span>
+        <Link className="btn ghost" to="/">Back to dashboard</Link>
+      </header>
+
+      <div className="card">
+        <div className="round-title">Interview report</div>
+        <h2 style={{ margin: "0 0 4px" }}>{interview.role}</h2>
+        {answered.length === 0 ? (
+          <p className="muted">No questions were answered in this interview.</p>
+        ) : (
+          <>
+            <p className="big-score">{overall.toFixed(1)} / 5</p>
+            <div className="chips">
+              <span className="chip">{answered.length} questions answered</span>
+              <span className="chip">Avg confidence {confidence.toFixed(1)}/5</span>
+              <span className="chip">{interview.mode} mode</span>
+            </div>
+            {weak.length > 0 && <p className="muted">Weak topics: {weak.join(", ")}</p>}
+            {unsure.length > 0 && <p className="muted">Seemed unsure on: {unsure.join(", ")}</p>}
+          </>
+        )}
+      </div>
+
+      {rounds.map((r) => (
+        <div className="card" key={r.key}>
+          <div className="round-title">{ROUND_LABEL[r.key]}</div>
+          <div className="chips">
+            <span className="chip">Score {avg(r.qs.map(scoreOf)).toFixed(1)}/5</span>
+            <span className="chip">
+              Confidence {avg(r.qs.map((q) => q.analysis?.confidence || 0)).toFixed(1)}/5
+            </span>
+            <span className="chip">{r.qs.length} questions</span>
+          </div>
+
+          {r.qs.map((q, i) => (
+            <div key={q._id} className="list-block">
+              <b>
+                {i + 1}. {q.text}
+              </b>
+              <div className="chips">
+                <span className="tag">{q.topic}</span>
+                <span className="chip">Score {scoreOf(q).toFixed(1)}/5</span>
+                <span className="chip">Confidence {q.analysis?.confidence}/5</span>
+                {q.analysis?.confusion !== "none" && (
+                  <span className="chip warn">Confusion: {q.analysis?.confusion}</span>
+                )}
+              </div>
+              <details>
+                <summary>Your answer and feedback</summary>
+                <p className="muted">{q.transcript}</p>
+                <p>{q.feedback}</p>
+                <p className="muted">{q.analysis?.note}</p>
+              </details>
+            </div>
+          ))}
+        </div>
+      ))}
+    </div>
+  );
+}
