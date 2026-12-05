@@ -19,10 +19,17 @@ export function AuthProvider({ children }) {
       .finally(() => setLoading(false));
   }, []);
 
-  async function authenticate(mode, form) {
-    const data = await api(`/api/auth/${mode}`, { method: "POST", body: form });
+  function saveSession(data) {
     localStorage.setItem("verity_token", data.token);
     setUser(data.user);
+  }
+
+  async function authenticate(mode, form) {
+    saveSession(await api(`/api/auth/${mode}`, { method: "POST", body: form }));
+  }
+
+  async function googleLogin(credential, role) {
+    saveSession(await api("/api/auth/google", { method: "POST", body: { credential, role } }));
   }
 
   function logout() {
@@ -31,7 +38,7 @@ export function AuthProvider({ children }) {
   }
 
   return (
-    <AuthContext.Provider value={{ user, loading, authenticate, logout }}>
+    <AuthContext.Provider value={{ user, loading, authenticate, googleLogin, logout }}>
       {children}
     </AuthContext.Provider>
   );
