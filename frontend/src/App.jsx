@@ -1,19 +1,39 @@
-import { useEffect, useState } from "react";
+/*import { Routes, Route, Navigate } from "react-router-dom";
+import { useAuth } from "./AuthContext";
+import Auth from "./pages/Auth";
+import Dashboard from "./pages/Dashboard";
+import Privacy from "./Privacy";
 
 export default function App() {
-  const [status, setStatus] = useState(null);
-
-  useEffect(() => {
-    fetch(`${import.meta.env.VITE_API_URL}/api/health`)
-      .then((r) => r.json())
-      .then(setStatus)
-      .catch(() => setStatus({ backend: "down" }));
-  }, []);
+  const { user, loading } = useAuth();
+  if (loading) return <p className="muted center">Loading...</p>;
 
   return (
-    <div style={{ padding: 24, fontFamily: "sans-serif" }}>
-      <h1>Verity</h1>
-      <pre>{JSON.stringify(status, null, 2)}</pre>
-    </div>
+    <Routes>
+      <Route path="/login" element={user ? <Navigate to="/" /> : <Auth />} />
+      <Route path="/" element={user ? <Dashboard /> : <Navigate to="/login" />} />
+      <Route path="*" element={<Navigate to="/" />} />
+    </Routes>
+  );
+}
+*/
+
+import { Routes, Route, Navigate } from "react-router-dom";
+import { useAuth } from "./AuthContext";
+import Auth from "./pages/Auth";
+import Dashboard from "./pages/Dashboard";
+import Privacy from "./Privacy";
+
+export default function App() {
+  const { user, loading } = useAuth();
+  if (loading) return <p className="muted center">Loading...</p>;
+
+  return (
+    <Routes>
+      <Route path="/privacy" element={<Privacy />} />
+      <Route path="/login" element={user ? <Navigate to="/" /> : <Auth />} />
+      <Route path="/" element={user ? <Dashboard /> : <Navigate to="/login" />} />
+      <Route path="*" element={<Navigate to="/" />} />
+    </Routes>
   );
 }

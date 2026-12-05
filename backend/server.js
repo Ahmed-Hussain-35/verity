@@ -1,13 +1,17 @@
+import "dotenv/config";
 import dns from "node:dns";
 dns.setServers(["8.8.8.8", "1.1.1.1"]);
 import express from "express";
 import cors from "cors";
 import mongoose from "mongoose";
-import "dotenv/config";
+import authRoutes from "./routes/auth.js";
+import interviewRoutes from "./routes/interviews.js";
 
 const app = express();
 app.use(cors({ origin: process.env.FRONTEND_URL || "*" }));
 app.use(express.json({ limit: "10mb" }));
+app.use("/api/auth", authRoutes);
+app.use("/api/interviews", interviewRoutes);
 
 app.get("/api/health", async (req, res) => {
   let ai = "down";
