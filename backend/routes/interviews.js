@@ -8,15 +8,34 @@ router.use(requireAuth);
 
 const EXPERIENCES = ["fresher", "1-3", "3-5", "5+"];
 const ROUNDS = ["hr", "technical", "behavioral"];
-
-// fixed mode: this many questions per round
 const FIXED_COUNTS = { hr: 3, technical: 6, behavioral: 3 };
-// dynamic mode: start with min, the server may add more up to max
 const DYNAMIC = {
   hr: { min: 2, max: 5 },
   technical: { min: 5, max: 12 },
   behavioral: { min: 2, max: 5 },
 };
+
+// interviews the candidate has removed from their history are skipped
+const visibleToCandidate = (userId, extra = {}) => ({
+  candidate: userId,
+  hiddenForCandidate: { $ne: true },
+  ...extra,
+});
+
+// what the candidate sees while the interview is running: no scores, no feedback
+const roomView = (interview) => ({
+  _id: interview._id,
+  role: interview.role,
+  experience: interview.experience,
+  mode: interview.mode,
+  status: interview.status,
+  questions: interview.questions.map((q) => ({
+    _id: q._id,
+    text: q.text,
+    round: q.round,
+    answered: Boolean(q.transcript),
+  })),
+});
 
 function parseRounds(input, mode) {
   const picked = Array.isArray(input) ? input : ROUNDS;
@@ -27,7 +46,7 @@ function parseRounds(input, mode) {
   return out;
 }
 
-// questions this candidate was already asked, per round (newest first, max 40 each)
+// questions this candidate was already asked, per round (includes removed interviews)
 async function loadAvoid(userId) {
   const past = await Interview.find({ candidate: userId })
     .sort({ createdAt: -1 })
@@ -45,19 +64,6 @@ async function loadAvoid(userId) {
 const answerScore = (q) => (q.scores.correctness + q.scores.clarity + q.scores.depth) / 3;
 const mean = (arr) => (arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : 0);
 
-function summarizeRound(roundQs) {
-  const answered = roundQs.filter((x) => x.scores?.correctness);
-  return {
-    questions: roundQs.length,
-    avgScore: +mean(answered.map(answerScore)).toFixed(2),
-    avgConfidence: +mean(answered.map((x) => x.analysis?.confidence || 0)).toFixed(2),
-    confusedOn: answered
-      .filter((x) => x.analysis?.confusion && x.analysis.confusion !== "none")
-      .map((x) => x.topic),
-    weakTopics: answered.filter((x) => answerScore(x) < 3).map((x) => x.topic),
-  };
-}
-
 // dynamic mode: should this round get another question?
 function decideNext(roundQs, max) {
   if (roundQs.length >= max) return { more: false };
@@ -67,14 +73,19 @@ function decideNext(roundQs, max) {
   const lastScore = answerScore(last);
   const shaky = roundQs
     .slice(-2)
-    .some((x) => (x.analysis?.confusion && x.analysis.confusion !== "none") || (x.analysis?.confidence || 5) <= 2);
+    .some(
+      (x) =>
+        (x.analysis?.confusion && x.analysis.confusion !== "none") || (x.analysis?.confidence || 5) <= 2
+    );
   const uncertain = avg >= 2.5 && avg <= 3.7;
 
-  // clearly strong or clearly weak with steady confidence: enough evidence, end the round
   if (!uncertain && !shaky) return { more: false };
 
   const probe = last.analysis?.confusion === "high" || lastScore < 2.5;
-  const difficulty = Math.min(5, Math.max(1, Math.round((last.difficulty || 3) + (lastScore >= 4 ? 1 : lastScore < 2.5 ? -1 : 0))));
+  const difficulty = Math.min(
+    5,
+    Math.max(1, Math.round((last.difficulty || 3) + (lastScore >= 4 ? 1 : lastScore < 2.5 ? -1 : 0)))
+  );
   const weakest = roundQs.reduce((w, x) => (answerScore(x) < answerScore(w) ? x : w), roundQs[0]);
 
   return { more: true, probe, difficulty, focusTopic: weakest.topic };
@@ -90,6 +101,13 @@ function extraHint(round, d) {
     ? "Ask a gentler, more concrete question on a theme not covered yet, so the candidate can show real experience."
     : "Ask a question on a theme not covered yet.";
 }
+
+router.get("/", async (req, res) => {
+  const list = await Interview.find(visibleToCandidate(req.user.id))
+    .select("role experience mode status config createdAt")
+    .sort({ createdAt: -1 });
+  res.json(list);
+});
 
 router.post("/", requireRole("candidate"), async (req, res) => {
   try {
@@ -126,109 +144,117 @@ router.post("/", requireRole("candidate"), async (req, res) => {
       config: rounds,
       questions,
     });
-    res.json(interview);
+    res.json(roomView(interview));
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
 });
 
-router.get("/", async (req, res) => {
-  const list = await Interview.find({ candidate: req.user.id })
-    .select("role experience mode status config createdAt")
-    .sort({ createdAt: -1 });
-  res.json(list);
-});
-
+// while running: room view. after it ends: the full report
 router.get("/:id", async (req, res) => {
   try {
-    const interview = await Interview.findOne({ _id: req.params.id, candidate: req.user.id });
+    const interview = await Interview.findOne(visibleToCandidate(req.user.id, { _id: req.params.id }));
     if (!interview) return res.status(404).json({ error: "Not found" });
-    res.json(interview);
+    if (interview.status === "completed") return res.json(interview);
+    res.json(roomView(interview));
   } catch {
     res.status(400).json({ error: "Invalid id" });
   }
 });
 
+// submit an answer. Scores are stored but NOT returned until the interview ends
 router.post("/:id/answer", requireRole("candidate"), async (req, res) => {
   try {
     const { questionId, answer } = req.body;
     if (!questionId || !answer?.trim())
       return res.status(400).json({ error: "questionId and answer are required" });
 
-    const interview = await Interview.findOne({ _id: req.params.id, candidate: req.user.id });
+    const interview = await Interview.findOne(visibleToCandidate(req.user.id, { _id: req.params.id }));
     if (!interview) return res.status(404).json({ error: "Not found" });
+    if (interview.status === "completed")
+      return res.status(400).json({ error: "This interview has already ended" });
 
     const q = interview.questions.id(questionId);
     if (!q) return res.status(404).json({ error: "Question not found" });
+    if (q.transcript) return res.status(400).json({ error: "Question already answered" });
 
-    const result = await scoreAnswer({
-      question: q.text,
-      topic: q.topic,
-      round: q.round,
-      answer,
-    });
+    const result = await scoreAnswer({ question: q.text, topic: q.topic, round: q.round, answer });
     q.transcript = answer;
     q.scores = result.scores;
     q.analysis = result.analysis;
     q.feedback = result.feedback;
 
-    // has the candidate finished every question this round has so far?
-    const roundQs = interview.questions.filter((x) => x.round === q.round);
-    const roundDone = roundQs.every((x) => x.scores?.correctness);
-    let extraAdded = false;
-
-    if (roundDone && interview.mode === "dynamic") {
-      const decision = decideNext(roundQs, DYNAMIC[q.round].max);
-      if (decision.more) {
-        try {
-          const avoid = await loadAvoid(req.user.id);
-          const extra = await generateExtraQuestion({
-            round: q.round,
-            role: interview.role,
-            experience: interview.experience,
-            topics: interview.topics,
-            avoid: avoid[q.round],
-            hint: extraHint(q.round, decision),
-            difficulty: q.round === "technical" ? decision.difficulty : undefined,
-          });
-          if (extra) {
-            const lastIdx = interview.questions.map((x) => x.round).lastIndexOf(q.round);
-            interview.questions.splice(lastIdx + 1, 0, extra);
-            extraAdded = true;
+    if (interview.mode === "dynamic") {
+      const roundQs = interview.questions.filter((x) => x.round === q.round);
+      const roundDone = roundQs.every((x) => x.transcript);
+      if (roundDone) {
+        const decision = decideNext(roundQs, DYNAMIC[q.round].max);
+        if (decision.more) {
+          try {
+            const avoid = await loadAvoid(req.user.id);
+            const extra = await generateExtraQuestion({
+              round: q.round,
+              role: interview.role,
+              experience: interview.experience,
+              topics: interview.topics,
+              avoid: avoid[q.round],
+              hint: extraHint(q.round, decision),
+              difficulty: q.round === "technical" ? decision.difficulty : undefined,
+            });
+            if (extra) {
+              const lastIdx = interview.questions.map((x) => x.round).lastIndexOf(q.round);
+              interview.questions.splice(lastIdx + 1, 0, extra);
+            }
+          } catch {
+            // if the extra question fails, the round simply ends
           }
-        } catch {
-          // if generating an extra question fails, simply end the round
         }
       }
     }
 
-    const roundComplete = roundDone && !extraAdded;
-    interview.status = interview.questions.every((x) => x.scores?.correctness)
-      ? "completed"
-      : "in_progress";
+    const remaining = interview.questions.some((x) => !x.transcript);
+    interview.status = remaining ? "in_progress" : "completed";
     await interview.save();
 
-    res.json({
-      question: q,
-      status: interview.status,
-      roundComplete,
-      extraAdded,
-      summary: roundComplete ? summarizeRound(roundQs) : null,
-    });
+    res.json({ status: interview.status });
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
 });
+
+// the candidate ends the interview early (or it ends by itself when all questions are answered)
 router.post("/:id/finish", requireRole("candidate"), async (req, res) => {
   try {
-    const interview = await Interview.findOne({ _id: req.params.id, candidate: req.user.id });
+    const interview = await Interview.findOne(visibleToCandidate(req.user.id, { _id: req.params.id }));
     if (!interview) return res.status(404).json({ error: "Not found" });
-    interview.status = "completed";
-    await interview.save();
+    if (interview.status !== "completed") {
+      interview.status = "completed";
+      await interview.save();
+    }
     res.json({ status: interview.status });
   } catch {
     res.status(400).json({ error: "Invalid id" });
   }
+});
+
+// remove one interview from the candidate's history
+router.delete("/:id", async (req, res) => {
+  try {
+    const r = await Interview.updateOne(
+      { _id: req.params.id, candidate: req.user.id },
+      { hiddenForCandidate: true }
+    );
+    if (!r.matchedCount) return res.status(404).json({ error: "Not found" });
+    res.json({ deleted: true });
+  } catch {
+    res.status(400).json({ error: "Invalid id" });
+  }
+});
+
+// clear the candidate's whole history
+router.delete("/", async (req, res) => {
+  await Interview.updateMany({ candidate: req.user.id }, { hiddenForCandidate: true });
+  res.json({ deleted: true });
 });
 
 export default router;

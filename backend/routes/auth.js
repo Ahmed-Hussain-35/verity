@@ -1,3 +1,5 @@
+import Interview from "../models/Interview.js";
+import Job from "../models/Job.js";
 import { Router } from "express";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
@@ -78,5 +80,16 @@ router.post("/google", async (req, res) => {
 });
 
 router.get("/me", requireAuth, (req, res) => res.json({ user: req.user }));
+// delete the account and everything tied to it
+router.delete("/me", requireAuth, async (req, res) => {
+  try {
+    await Interview.deleteMany({ candidate: req.user.id });
+    await Job.deleteMany({ recruiter: req.user.id });
+    await User.findByIdAndDelete(req.user.id);
+    res.json({ deleted: true });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
 
 export default router;

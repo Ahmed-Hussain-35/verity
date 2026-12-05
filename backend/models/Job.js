@@ -1,0 +1,28 @@
+import mongoose from "mongoose";
+
+const jobSchema = new mongoose.Schema(
+  {
+    recruiter: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
+    title: { type: String, required: true, trim: true },
+    company: { type: String, required: true, trim: true },
+    location: { type: String, default: "Remote", trim: true },
+    jobType: {
+      type: String,
+      enum: ["full-time", "internship", "part-time", "contract"],
+      default: "full-time",
+    },
+    description: { type: String, required: true },
+    skills: [String],
+    minCgpa: { type: Number, min: 0, max: 10 },
+    experience: { type: String, enum: ["fresher", "1-3", "3-5", "5+"], default: "fresher" },
+    interview: {
+      rounds: { type: [String], default: ["hr", "technical", "behavioral"] },
+      mode: { type: String, enum: ["fixed", "dynamic"], default: "dynamic" },
+    },
+    atsCutoff: { type: Number, min: 0, max: 100, default: 50 },
+    status: { type: String, enum: ["open", "closed"], default: "open" },
+  },
+  { timestamps: true }
+);
+
+export default mongoose.model("Job", jobSchema);

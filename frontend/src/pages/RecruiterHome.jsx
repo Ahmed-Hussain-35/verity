@@ -1,0 +1,215 @@
+import { useEffect, useState } from "react";
+import { api } from "../api";
+import Topbar from "../components/Topbar";
+
+const EXPERIENCE_LABEL = {
+  fresher: "Fresher (0 yrs)",
+  "1-3": "1-3 years",
+  "3-5": "3-5 years",
+  "5+": "5+ years",
+};
+const ROUND_LABEL = { hr: "HR round", technical: "Technical round", behavioral: "Behavioral round" };
+
+const EMPTY = {
+  title: "",
+  company: "",
+  location: "",
+  jobType: "full-time",
+  experience: "fresher",
+  description: "",
+  skills: "",
+  minCgpa: "",
+  atsCutoff: 50,
+  rounds: ["hr", "technical", "behavioral"],
+  mode: "dynamic",
+};
+
+export default function RecruiterHome() {
+  const [jobs, setJobs] = useState([]);
+  const [form, setForm] = useState(EMPTY);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [showForm, setShowForm] = useState(false);
+
+  const load = () => api("/api/jobs/mine").then(setJobs).catch(() => {});
+  useEffect(() => {
+    load();
+  }, []);
+
+  const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
+  const toggleRound = (r) =>
+    setForm({
+      ...form,
+      rounds: form.rounds.includes(r) ? form.rounds.filter((x) => x !== r) : [...form.rounds, r],
+    });
+
+  async function create(e) {
+    e.preventDefault();
+    setError("");
+    setBusy(true);
+    try {
+      await api("/api/jobs", { method: "POST", body: form });
+      setForm(EMPTY);
+      setShowForm(false);
+      await load();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function toggleStatus(job) {
+    await api(`/api/jobs/${job._id}`, {
+      method: "PATCH",
+      body: { status: job.status === "open" ? "closed" : "open" },
+    });
+    load();
+  }
+
+  async function remove(job) {
+    if (!window.confirm(`Delete "${job.title}"? This cannot be undone.`)) return;
+    await api(`/api/jobs/${job._id}`, { method: "DELETE" });
+    load();
+  }
+
+  return (
+    <div className="page">
+      <Topbar />
+
+      <div className="card">
+        <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
+          <h2 style={{ margin: 0 }}>Your job postings</h2>
+          <button className="btn" onClick={() => setShowForm(!showForm)}>
+            {showForm ? "Cancel" : "Post a job"}
+          </button>
+        </div>
+      </div>
+
+      {showForm && (
+        <form className="card stack" onSubmit={create}>
+          <h3 style={{ margin: 0 }}>New job</h3>
+          <div className="two-col">
+            <input placeholder="Job title (e.g. Backend Developer)" value={form.title} onChange={set("title")} required />
+            <input placeholder="Company" value={form.company} onChange={set("company")} required />
+          </div>
+          <div className="two-col">
+            <input placeholder="Location (default Remote)" value={form.location} onChange={set("location")} />
+            <select value={form.jobType} onChange={set("jobType")}>
+              <option value="full-time">Full-time</option>
+              <option value="internship">Internship</option>
+              <option value="part-time">Part-time</option>
+              <option value="contract">Contract</option>
+            </select>
+          </div>
+          <textarea
+            rows={7}
+            placeholder="Job description: responsibilities, requirements, nice-to-haves. The AI uses this to check resumes and to shape the interview questions."
+            value={form.description}
+            onChange={set("description")}
+            required
+          />
+          <input
+            placeholder="Required skills, separated by commas (optional, AI also reads the description)"
+            value={form.skills}
+            onChange={set("skills")}
+          />
+          <div className="two-col">
+            <select value={form.experience} onChange={set("experience")}>
+              {Object.entries(EXPERIENCE_LABEL).map(([v, l]) => (
+                <option key={v} value={v}>{l}</option>
+              ))}
+            </select>
+            <input
+              type="number"
+              step="0.1"
+              min="0"
+              max="10"
+              placeholder="Minimum CGPA (optional)"
+              value={form.minCgpa}
+              onChange={set("minCgpa")}
+            />
+          </div>
+
+          <div className="field-label">Resume match cutoff: {form.atsCutoff}%</div>
+          <input
+            type="range"
+            min="0"
+            max="100"
+            value={form.atsCutoff}
+            onChange={set("atsCutoff")}
+          />
+          <p className="muted small" style={{ margin: 0 }}>
+            Candidates whose resume scores below this are told their resume does not match and cannot start the interview.
+          </p>
+
+          <div className="field-label">Interview rounds</div>
+          <div className="round-grid">
+            {Object.entries(ROUND_LABEL).map(([key, label]) => (
+              <label key={key} className={`round-card ${form.rounds.includes(key) ? "on" : ""}`}>
+                <span className="round-head">
+                  <input type="checkbox" checked={form.rounds.includes(key)} onChange={() => toggleRound(key)} />
+                  <span>{label}</span>
+                </span>
+              </label>
+            ))}
+          </div>
+
+          <div className="field-label">Number of questions</div>
+          <div className="round-grid">
+            <label className={`round-card ${form.mode === "fixed" ? "on" : ""}`}>
+              <span className="round-head">
+                <input type="radio" name="mode" checked={form.mode === "fixed"} onChange={() => setForm({ ...form, mode: "fixed" })} />
+                <span>Fixed</span>
+              </span>
+              <p className="muted small">Every candidate gets the same number of questions.</p>
+            </label>
+            <label className={`round-card ${form.mode === "dynamic" ? "on" : ""}`}>
+              <span className="round-head">
+                <input type="radio" name="mode" checked={form.mode === "dynamic"} onChange={() => setForm({ ...form, mode: "dynamic" })} />
+                <span>Dynamic</span>
+              </span>
+              <p className="muted small">The AI asks more or fewer questions depending on each candidate's answers.</p>
+            </label>
+          </div>
+
+          {error && <div className="error">{error}</div>}
+          <button className="btn" disabled={busy}>{busy ? "Posting..." : "Post job"}</button>
+        </form>
+      )}
+
+      {jobs.length === 0 && !showForm && (
+        <div className="card">
+          <p className="muted" style={{ margin: 0 }}>No jobs yet. Click "Post a job" to create your first one.</p>
+        </div>
+      )}
+
+      {jobs.map((job) => (
+        <div className="card" key={job._id}>
+          <div className="row" style={{ justifyContent: "space-between", alignItems: "flex-start" }}>
+            <div>
+              <h3 style={{ margin: "0 0 4px" }}>{job.title}</h3>
+              <div className="muted">
+                {job.company} · {job.location} · {job.jobType}
+              </div>
+            </div>
+            <span className={`chip ${job.status === "closed" ? "warn" : ""}`}>{job.status}</span>
+          </div>
+          <div className="chips">
+            <span className="tag">{EXPERIENCE_LABEL[job.experience]}</span>
+            <span className="tag">{job.interview.mode}</span>
+            <span className="tag">{job.interview.rounds.map((r) => ROUND_LABEL[r]).join(" + ")}</span>
+            <span className="tag">match cutoff {job.atsCutoff}%</span>
+            {job.minCgpa != null && <span className="tag">min CGPA {job.minCgpa}</span>}
+          </div>
+          <div className="actions">
+            <button className="btn ghost small-btn" onClick={() => toggleStatus(job)}>
+              {job.status === "open" ? "Close job" : "Reopen job"}
+            </button>
+            <button className="btn danger small-btn" onClick={() => remove(job)}>Delete</button>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}

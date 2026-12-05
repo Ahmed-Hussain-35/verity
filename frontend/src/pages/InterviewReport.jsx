@@ -24,12 +24,24 @@ export default function InterviewReport() {
     return (
       <div className="page">
         <div className="error">{error}</div>
-        <Link to="/">Back to dashboard</Link>
+        <Link to="/">Back to your home</Link>
       </div>
     );
   if (!interview) return <p className="muted center">Loading report...</p>;
 
-  const answered = interview.questions.filter((q) => q.scores?.correctness);
+  if (interview.status !== "completed")
+    return (
+      <div className="page">
+        <div className="card">
+          <h2 style={{ marginTop: 0 }}>This interview is still in progress</h2>
+          <p className="muted">Your report appears here once you end the interview.</p>
+          <Link className="btn" to={`/interview/${id}`}>Continue interview</Link>
+        </div>
+      </div>
+    );
+
+  const answered = interview.questions.filter((q) => q.transcript);
+  const skipped = interview.questions.length - answered.length;
   const overall = avg(answered.map(scoreOf));
   const confidence = avg(answered.map((q) => q.analysis?.confidence || 0));
   const weak = [...new Set(answered.filter((q) => scoreOf(q) < 3).map((q) => q.topic))];
@@ -48,19 +60,24 @@ export default function InterviewReport() {
     <div className="page">
       <header className="topbar">
         <span className="brand">Verity</span>
-        <Link className="btn ghost" to="/">Back to dashboard</Link>
+        <Link className="btn ghost" to="/">Back to home</Link>
       </header>
 
       <div className="card">
         <div className="round-title">Interview report</div>
         <h2 style={{ margin: "0 0 4px" }}>{interview.role}</h2>
+        <p className="muted small" style={{ margin: 0 }}>
+          {new Date(interview.createdAt).toLocaleString()}
+        </p>
+
         {answered.length === 0 ? (
           <p className="muted">No questions were answered in this interview.</p>
         ) : (
           <>
             <p className="big-score">{overall.toFixed(1)} / 5</p>
             <div className="chips">
-              <span className="chip">{answered.length} questions answered</span>
+              <span className="chip">{answered.length} answered</span>
+              {skipped > 0 && <span className="chip">{skipped} skipped</span>}
               <span className="chip">Avg confidence {confidence.toFixed(1)}/5</span>
               <span className="chip">{interview.mode} mode</span>
             </div>
@@ -81,25 +98,26 @@ export default function InterviewReport() {
             <span className="chip">{r.qs.length} questions</span>
           </div>
 
-          {r.qs.map((q, i) => (
-            <div key={q._id} className="list-block">
+          {r.qs.map((q) => (
+            <div key={q._id} className="report-q">
               <b>
-                {i + 1}. {q.text}
+                {answered.indexOf(q) + 1}. {q.text}
               </b>
               <div className="chips">
-                <span className="tag">{q.topic}</span>
-                <span className="chip">Score {scoreOf(q).toFixed(1)}/5</span>
+                <span className="chip">Correctness {q.scores.correctness}/5</span>
+                <span className="chip">Clarity {q.scores.clarity}/5</span>
+                <span className="chip">Depth {q.scores.depth}/5</span>
                 <span className="chip">Confidence {q.analysis?.confidence}/5</span>
-                {q.analysis?.confusion !== "none" && (
-                  <span className="chip warn">Confusion: {q.analysis?.confusion}</span>
-                )}
+                <span className={`chip ${q.analysis?.confusion !== "none" ? "warn" : ""}`}>
+                  Confusion: {q.analysis?.confusion}
+                </span>
+                <span className="chip">Filler words {q.analysis?.fillerWords}</span>
+                <span className="chip">{q.analysis?.wordCount} words</span>
               </div>
-              <details>
-                <summary>Your answer and feedback</summary>
-                <p className="muted">{q.transcript}</p>
-                <p>{q.feedback}</p>
-                <p className="muted">{q.analysis?.note}</p>
-              </details>
+              <div className="muted small">Your answer</div>
+              <div className="answer-box">{q.transcript}</div>
+              {q.analysis?.note && <p className="muted small">{q.analysis.note}</p>}
+              <p>{q.feedback}</p>
             </div>
           ))}
         </div>
