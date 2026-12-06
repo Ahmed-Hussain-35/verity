@@ -3,7 +3,6 @@ import { useAuth } from "./AuthContext";
 import Auth from "./pages/Auth";
 import RecruiterHome from "./pages/RecruiterHome";
 import CandidateHome from "./pages/CandidateHome";
-import Lobby from "./pages/Lobby";
 import InterviewRoom from "./pages/InterviewRoom";
 import InterviewReport from "./pages/InterviewReport";
 
@@ -18,7 +17,6 @@ export default function App() {
     <Routes>
       <Route path="/login" element={user ? <Navigate to="/" /> : <Auth />} />
       <Route path="/" element={guard(<Home />)} />
-      <Route path="/lobby/:applicationId" element={guard(<Lobby />)} />
       <Route path="/interview/:id" element={guard(<InterviewRoom />)} />
       <Route path="/interview/:id/report" element={guard(<InterviewReport />)} />
       <Route path="*" element={<Navigate to="/" />} />
