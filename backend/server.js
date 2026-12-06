@@ -7,6 +7,7 @@ import mongoose from "mongoose";
 import authRoutes from "./routes/auth.js";
 import interviewRoutes from "./routes/interviews.js";
 import jobRoutes from "./routes/jobs.js";
+import applicationRoutes from "./routes/applications.js";
 
 const app = express();
 app.use(cors({ origin: process.env.FRONTEND_URL || "*" }));
@@ -14,6 +15,7 @@ app.use(express.json({ limit: "10mb" }));
 app.use("/api/auth", authRoutes);
 app.use("/api/interviews", interviewRoutes);
 app.use("/api/jobs", jobRoutes);
+app.use("/api/applications", applicationRoutes);
 
 app.get("/api/health", async (req, res) => {
   let ai = "down";
@@ -26,6 +28,14 @@ app.get("/api/health", async (req, res) => {
     db: mongoose.connection.readyState === 1 ? "up" : "down",
     ai,
   });
+});
+
+// turns upload errors (file too large etc.) into JSON the frontend can show
+app.use((err, req, res, next) => {
+  if (err.code === "LIMIT_FILE_SIZE")
+    return res.status(413).json({ error: "File is too large. The limit is 5 MB." });
+  console.error(err);
+  res.status(err.status || 500).json({ error: err.message || "Server error" });
 });
 
 if (process.env.MONGO_URI) {
