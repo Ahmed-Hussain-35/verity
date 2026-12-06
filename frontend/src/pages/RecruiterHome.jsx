@@ -60,17 +60,27 @@ export default function RecruiterHome() {
   }
 
   async function toggleStatus(job) {
-    await api(`/api/jobs/${job._id}`, {
-      method: "PATCH",
-      body: { status: job.status === "open" ? "closed" : "open" },
-    });
-    load();
+    setError("");
+    try {
+      await api(`/api/jobs/${job._id}`, {
+        method: "PATCH",
+        body: { status: job.status === "open" ? "closed" : "open" },
+      });
+      load();
+    } catch (err) {
+      setError(err.message);
+    }
   }
 
   async function remove(job) {
     if (!window.confirm(`Delete "${job.title}"? This cannot be undone.`)) return;
-    await api(`/api/jobs/${job._id}`, { method: "DELETE" });
-    load();
+    setError("");
+    try {
+      await api(`/api/jobs/${job._id}`, { method: "DELETE" });
+      load();
+    } catch (err) {
+      setError(err.message);
+    }
   }
 
   return (
@@ -177,6 +187,8 @@ export default function RecruiterHome() {
           <button className="btn" disabled={busy}>{busy ? "Posting..." : "Post job"}</button>
         </form>
       )}
+
+      {error && !showForm && <div className="error">{error}</div>}
 
       {jobs.length === 0 && !showForm && (
         <div className="card">

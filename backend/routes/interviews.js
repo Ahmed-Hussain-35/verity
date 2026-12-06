@@ -225,15 +225,16 @@ router.post("/:id/answer", requireRole("candidate"), async (req, res) => {
 // the candidate ends the interview early (or it ends by itself when all questions are answered)
 router.post("/:id/finish", requireRole("candidate"), async (req, res) => {
   try {
-    const interview = await Interview.findOne(visibleToCandidate(req.user.id, { _id: req.params.id }));
+    const interview = await Interview.findOne(visibleToCandidate(req.user.id, { _id: req.params.id }))
+      .select("_id status");
     if (!interview) return res.status(404).json({ error: "Not found" });
     if (interview.status !== "completed") {
-      interview.status = "completed";
-      await interview.save();
+      await Interview.updateOne({ _id: interview._id }, { $set: { status: "completed" } });
     }
-    res.json({ status: interview.status });
-  } catch {
-    res.status(400).json({ error: "Invalid id" });
+    res.json({ status: "completed" });
+  } catch (e) {
+    if (e.name === "CastError") return res.status(400).json({ error: "Invalid id" });
+    res.status(500).json({ error: e.message || "Could not end interview" });
   }
 });
 
