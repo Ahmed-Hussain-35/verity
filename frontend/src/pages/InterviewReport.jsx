@@ -9,8 +9,7 @@ const ROUND_LABEL = {
 };
 
 const avg = (arr) => (arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : 0);
-const scoreOf = (q) =>
-  ((q.scores?.correctness || 0) + (q.scores?.clarity || 0) + (q.scores?.depth || 0)) / 3;
+const scoreOf = (q) => (q.scores.correctness + q.scores.clarity + q.scores.depth) / 3;
 
 export default function InterviewReport() {
   const { id } = useParams();
@@ -105,9 +104,9 @@ export default function InterviewReport() {
                 {answered.indexOf(q) + 1}. {q.text}
               </b>
               <div className="chips">
-                <span className="chip">Correctness {q.scores?.correctness ?? "-"}/5</span>
-                <span className="chip">Clarity {q.scores?.clarity ?? "-"}/5</span>
-                <span className="chip">Depth {q.scores?.depth ?? "-"}/5</span>
+                <span className="chip">Correctness {q.scores.correctness}/5</span>
+                <span className="chip">Clarity {q.scores.clarity}/5</span>
+                <span className="chip">Depth {q.scores.depth}/5</span>
                 <span className="chip">Confidence {q.analysis?.confidence}/5</span>
                 <span className={`chip ${q.analysis?.confusion !== "none" ? "warn" : ""}`}>
                   Confusion: {q.analysis?.confusion}

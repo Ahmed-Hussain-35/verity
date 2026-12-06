@@ -1,28 +1,16 @@
-const BASE = (import.meta.env.VITE_API_URL || "").replace(/\/+$/, "");
+const BASE = import.meta.env.VITE_API_URL;
 
 export async function api(path, { method = "GET", body } = {}) {
-  if (!BASE) throw new Error("API URL is not configured (VITE_API_URL)");
   const token = localStorage.getItem("verity_token");
-  const isForm = body instanceof FormData;
   const res = await fetch(`${BASE}${path}`, {
     method,
     headers: {
-      ...(isForm ? {} : { "Content-Type": "application/json" }),
+      "Content-Type": "application/json",
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
     },
-    body: body ? (isForm ? body : JSON.stringify(body)) : undefined,
+    body: body ? JSON.stringify(body) : undefined,
   });
-  const text = await res.text();
-  let data = {};
-  try {
-    data = text ? JSON.parse(text) : {};
-  } catch {}
-  if (!res.ok) {
-    if (data.error) throw new Error(data.error);
-    if (res.status === 502 || res.status === 503 || res.status === 504) {
-      throw new Error(`Server temporarily unavailable (${res.status}). It may still be deploying or waking up.`);
-    }
-    throw new Error(`Request failed (${res.status})`);
-  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || "Something went wrong");
   return data;
 }
