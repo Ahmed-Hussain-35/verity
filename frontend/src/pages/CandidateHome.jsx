@@ -3,6 +3,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { useAuth } from "../AuthContext";
 import { api } from "../api";
 import Topbar from "../components/Topbar";
+import ApplyModal from "../components/ApplyModal";
 
 const EXPERIENCE_LABEL = {
   fresher: "Fresher (0 yrs)",
@@ -11,20 +12,37 @@ const EXPERIENCE_LABEL = {
   "5+": "5+ years",
 };
 
+const STATUS_LABEL = {
+  resume_rejected: "Resume did not match",
+  eligible: "Eligible",
+  interviewed: "Interview completed",
+  shortlisted: "Shortlisted",
+  rejected: "Not selected",
+};
+
 export default function CandidateHome() {
   const { logout } = useAuth();
   const navigate = useNavigate();
   const [jobs, setJobs] = useState([]);
+  const [apps, setApps] = useState([]);
   const [history, setHistory] = useState([]);
   const [search, setSearch] = useState("");
   const [error, setError] = useState("");
+  const [applyJob, setApplyJob] = useState(null);
 
   const loadHistory = () => api("/api/interviews").then(setHistory).catch(() => {});
+  const loadApps = () => api("/api/applications/mine").then(setApps).catch(() => {});
 
   useEffect(() => {
     api("/api/jobs").then(setJobs).catch(() => {});
     loadHistory();
+    loadApps();
   }, []);
+
+  const appByJob = {};
+  apps.forEach((a) => {
+    if (a.job) appByJob[a.job._id] = a;
+  });
 
   const q = search.trim().toLowerCase();
   const visible = jobs.filter(
@@ -71,6 +89,17 @@ export default function CandidateHome() {
     }
   }
 
+  function jobAction(job) {
+    const a = appByJob[job._id];
+    if (!a)
+      return <button className="btn small-btn" onClick={() => setApplyJob(job)}>Apply</button>;
+    if (a.status === "resume_rejected")
+      return <button className="btn ghost small-btn" onClick={() => setApplyJob(job)}>Apply again</button>;
+    if (a.status === "eligible")
+      return <Link className="btn small-btn" to={`/lobby/${a._id}`}>Start interview</Link>;
+    return <span className="chip">Applied</span>;
+  }
+
   return (
     <div className="page">
       <Topbar />
@@ -98,10 +127,34 @@ export default function CandidateHome() {
                   <span className="tag" key={s}>{s}</span>
                 ))}
               </div>
-              <button className="btn small-btn" disabled>Apply (coming next)</button>
+              <div>{jobAction(job)}</div>
             </div>
           ))}
         </div>
+      </div>
+
+      <div className="card">
+        <h3 style={{ marginTop: 0 }}>Your applications</h3>
+        {apps.length === 0 && <p className="muted">You have not applied to any job yet.</p>}
+        {apps.map((a) => (
+          <div className="history-row" key={a._id}>
+            <div style={{ flex: 1 }}>
+              <div>
+                {a.job?.title || "Job removed"}{" "}
+                <span className="muted small"> {a.job?.company}</span>
+              </div>
+              <div className="muted small">
+                {STATUS_LABEL[a.status]} · resume match {a.match?.score ?? 0}% · {dateOf(a.createdAt)}
+              </div>
+            </div>
+            {a.status === "eligible" && (
+              <Link className="btn small-btn" to={`/lobby/${a._id}`}>Start interview</Link>
+            )}
+            {a.status !== "eligible" && a.interview && (
+              <Link className="btn ghost small-btn" to={`/interview/${a.interview}/report`}>View report</Link>
+            )}
+          </div>
+        ))}
       </div>
 
       <div className="card">
@@ -139,6 +192,16 @@ export default function CandidateHome() {
         </p>
         <button className="btn danger small-btn" onClick={deleteAccount}>Delete my account</button>
       </div>
+
+      {applyJob && (
+        <ApplyModal
+          job={applyJob}
+          onClose={() => {
+            setApplyJob(null);
+            loadApps();
+          }}
+        />
+      )}
     </div>
   );
 }
