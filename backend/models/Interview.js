@@ -16,9 +16,14 @@ const questionSchema = new mongoose.Schema({
     confusion: { type: String, enum: ["none", "mild", "high"] },
     fillerWords: Number,
     wordCount: Number,
+    durationSec: Number,
+    wpm: Number,
+    pauses: Number,
     note: String,
   },
   feedback: { type: String, default: "" },
+  idealAnswer: { type: String, default: "" },
+  missedPoints: [String],
 });
 
 const interviewSchema = new mongoose.Schema(

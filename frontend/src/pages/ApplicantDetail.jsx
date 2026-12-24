@@ -166,7 +166,7 @@ export default function ApplicantDetail() {
           </div>
         </div>
 
-        <div className="actions" style={{ marginTop: 16 }}>
+        <div className="actions no-print" style={{ marginTop: 16 }}>
           <button
             className="btn small-btn"
             disabled={busy || app.status === "shortlisted"}
@@ -198,6 +198,9 @@ export default function ApplicantDetail() {
             {resumeBusy
               ? "Opening resume..."
               : `Open resume (${app.resumeFile?.name || "file"})`}
+          </button>
+          <button type="button" className="btn ghost small-btn" onClick={() => window.print()}>
+            Print / Save PDF
           </button>
         </div>
 
@@ -267,9 +270,26 @@ export default function ApplicantDetail() {
             </div>
           </div>
         )}
+        {(app.skillCrossCheck || []).length > 0 && (
+          <div>
+            <div className="muted small">Resume vs Interview cross-check</div>
+            <div className="chips" style={{ margin: "6px 0 0" }}>
+              {app.skillCrossCheck.map((c) => (
+                <span
+                  key={c.skill}
+                  className={`chip ${
+                    c.status === "confirmed" ? "ok" : c.status === "weak" ? "warn" : "accent"
+                  }`}
+                >
+                  {c.skill}: {c.avgScore}/5 ({c.status === "weak" ? "claimed on resume, weak in interview" : c.status})
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
 
-      <form className="card stack" onSubmit={saveNote}>
+      <form className="card stack no-print" onSubmit={saveNote}>
         <div className="round-title" style={{ marginTop: 0 }}>Private recruiter note</div>
         <textarea
           rows={3}
@@ -414,11 +434,26 @@ export default function ApplicantDetail() {
                 </span>
                 <span className="chip">Filler words {q.analysis?.fillerWords ?? 0}</span>
                 <span className="chip">{q.analysis?.wordCount ?? 0} words</span>
+                {q.analysis?.wpm != null && <span className="chip">{q.analysis.wpm} WPM</span>}
+                {q.analysis?.pauses != null && <span className="chip">{q.analysis.pauses} pauses</span>}
               </div>
               <div className="muted small">Candidate answer</div>
               <div className="answer-box">{q.transcript}</div>
               {q.analysis?.note && <p className="muted small">{q.analysis.note}</p>}
               <p>{q.feedback}</p>
+              {q.idealAnswer && (
+                <div className="ideal-box">
+                  <div className="muted small" style={{ marginBottom: 4 }}>Ideal answer (recruiter only)</div>
+                  <div>{q.idealAnswer}</div>
+                  {(q.missedPoints || []).length > 0 && (
+                    <ul className="rules" style={{ marginTop: 8 }}>
+                      {q.missedPoints.map((mp, idx) => (
+                        <li key={idx}>{mp}</li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              )}
             </div>
           ))}
         </div>

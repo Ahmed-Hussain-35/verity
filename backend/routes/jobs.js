@@ -1,108 +1,5 @@
-/*import multer from "multer";
-import { fileToText, parseJobDescription } from "../services/resume.js";
-import { Router } from "express";
-import Job from "../models/Job.js";
-import { requireAuth, requireRole } from "../middleware/auth.js";
-
-const router = Router();
-router.use(requireAuth);
-
-const EXPERIENCES = ["fresher", "1-3", "3-5", "5+"];
-const JOB_TYPES = ["full-time", "internship", "part-time", "contract"];
-const ROUNDS = ["hr", "technical", "behavioral"];
-
-// job board: every open job (candidates and recruiters)
-router.get("/", async (req, res) => {
-  const jobs = await Job.find({ status: "open" }).sort({ createdAt: -1 });
-  res.json(jobs);
-});
-
-// a recruiter's own jobs
-router.get("/mine", requireRole("recruiter"), async (req, res) => {
-  const jobs = await Job.find({ recruiter: req.user.id }).sort({ createdAt: -1 });
-  res.json(jobs);
-});
-
-router.get("/:id", async (req, res) => {
-  try {
-    const job = await Job.findById(req.params.id);
-    const owner = job && String(job.recruiter) === req.user.id;
-    if (!job || (job.status !== "open" && !owner)) return res.status(404).json({ error: "Not found" });
-    res.json(job);
-  } catch {
-    res.status(400).json({ error: "Invalid id" });
-  }
-});
-
-router.post("/", requireRole("recruiter"), async (req, res) => {
-  try {
-    const b = req.body;
-    const title = b.title?.trim();
-    const company = b.company?.trim();
-    const description = b.description?.trim();
-    if (!title || !company || !description)
-      return res.status(400).json({ error: "Title, company and description are required" });
-    if (description.length < 30)
-      return res.status(400).json({ error: "Add a fuller job description (at least 30 characters)" });
-
-    let skills = Array.isArray(b.skills) ? b.skills : String(b.skills || "").split(",");
-    skills = skills.map((s) => String(s).trim()).filter(Boolean).slice(0, 25);
-
-    const rounds = Array.isArray(b.rounds) ? ROUNDS.filter((r) => b.rounds.includes(r)) : ROUNDS;
-    if (!rounds.length) return res.status(400).json({ error: "Pick at least one interview round" });
-
-    let minCgpa;
-    if (b.minCgpa !== "" && b.minCgpa != null) {
-      minCgpa = Number(b.minCgpa);
-      if (Number.isNaN(minCgpa) || minCgpa < 0 || minCgpa > 10)
-        return res.status(400).json({ error: "Minimum CGPA must be between 0 and 10" });
-    }
-
-    const job = await Job.create({
-      recruiter: req.user.id,
-      title,
-      company,
-      location: b.location?.trim() || "Remote",
-      jobType: JOB_TYPES.includes(b.jobType) ? b.jobType : "full-time",
-      description,
-      skills,
-      minCgpa,
-      experience: EXPERIENCES.includes(b.experience) ? b.experience : "fresher",
-      interview: { rounds, mode: b.mode === "fixed" ? "fixed" : "dynamic" },
-      atsCutoff: Math.min(100, Math.max(0, Number(b.atsCutoff) || 50)),
-    });
-    res.json(job);
-  } catch (e) {
-    res.status(500).json({ error: e.message });
-  }
-});
-
-// open or close a job
-router.patch("/:id", requireRole("recruiter"), async (req, res) => {
-  try {
-    const job = await Job.findOne({ _id: req.params.id, recruiter: req.user.id });
-    if (!job) return res.status(404).json({ error: "Not found" });
-    if (["open", "closed"].includes(req.body.status)) job.status = req.body.status;
-    await job.save();
-    res.json(job);
-  } catch {
-    res.status(400).json({ error: "Invalid id" });
-  }
-});
-
-router.delete("/:id", requireRole("recruiter"), async (req, res) => {
-  try {
-    const job = await Job.findOneAndDelete({ _id: req.params.id, recruiter: req.user.id });
-    if (!job) return res.status(404).json({ error: "Not found" });
-    res.json({ deleted: true });
-  } catch {
-    res.status(400).json({ error: "Invalid id" });
-  }
-});
-
-export default router;
-*/
-
+import crypto from "node:crypto";
+import mongoose from "mongoose";
 import multer from "multer";
 import { fileToText, parseJobDescription } from "../services/resume.js";
 import { Router } from "express";
@@ -111,12 +8,48 @@ import Application from "../models/Application.js";
 import { requireAuth, requireRole } from "../middleware/auth.js";
 
 const router = Router();
-router.use(requireAuth);
 
 const upload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 5 * 1024 * 1024 },
 });
+
+const EXPERIENCES = ["fresher", "1-3", "3-5", "5+"];
+const JOB_TYPES = ["full-time", "internship", "part-time", "contract"];
+const ROUNDS = ["hr", "technical", "behavioral"];
+const PUBLIC_FIELDS =
+  "title company location jobType description requirements responsibilities salary openings deadline joinCode skills minCgpa experience interview atsCutoff showCandidateReport status createdAt";
+
+function makeJoinCode() {
+  return `VRT-${crypto.randomBytes(2).toString("hex").toUpperCase()}`;
+}
+
+// Public job board preview (for landing page, no login needed)
+router.get("/public", async (req, res) => {
+  const jobs = await Job.find({ status: "open" })
+    .select(PUBLIC_FIELDS)
+    .sort({ createdAt: -1 })
+    .limit(20);
+  res.json(jobs);
+});
+
+// Public shareable job lookup by ID or join code
+router.get("/public/:idOrCode", async (req, res) => {
+  try {
+    const key = String(req.params.idOrCode || "").trim();
+    const byId = mongoose.Types.ObjectId.isValid(key) ? { _id: key } : null;
+    const job = await Job.findOne({
+      status: "open",
+      ...(byId ? { $or: [byId, { joinCode: key.toUpperCase() }] } : { joinCode: key.toUpperCase() }),
+    }).select(PUBLIC_FIELDS);
+    if (!job) return res.status(404).json({ error: "Job not found or closed" });
+    res.json(job);
+  } catch {
+    res.status(400).json({ error: "Invalid job link or code" });
+  }
+});
+
+router.use(requireAuth);
 
 // Read an uploaded job description file and return fields to prefill the form
 router.post(
@@ -135,15 +68,11 @@ router.post(
       res.json(await parseJobDescription(text));
     } catch (e) {
       res
-        .status(e.message?.includes("PDF") ? 400 : 500)
+        .status(e.message?.includes("PDF") || e.message?.includes("Word") ? 400 : 500)
         .json({ error: e.message });
     }
   }
 );
-
-const EXPERIENCES = ["fresher", "1-3", "3-5", "5+"];
-const JOB_TYPES = ["full-time", "internship", "part-time", "contract"];
-const ROUNDS = ["hr", "technical", "behavioral"];
 
 // job board: every open job (candidates and recruiters)
 router.get("/", async (req, res) => {
@@ -199,69 +128,106 @@ router.get("/:id", async (req, res) => {
   }
 });
 
-router.post("/", requireRole("recruiter"), async (req, res) => {
-  try {
-    const b = req.body;
-    const title = b.title?.trim();
-    const company = b.company?.trim();
-    const description = b.description?.trim();
+function validateJobFields(b, existing = null) {
+  const title = b.title !== undefined ? b.title?.trim() : existing?.title;
+  const company = b.company !== undefined ? b.company?.trim() : existing?.company;
+  const description = b.description !== undefined ? b.description?.trim() : existing?.description;
 
-    if (!title || !company || !description) {
-      return res
-        .status(400)
-        .json({ error: "Title, company and description are required" });
-    }
+  if (!title || !company || !description) {
+    return { error: "Title, company and description are required" };
+  }
+  if (description.length < 30) {
+    return { error: "Add a fuller job description (at least 30 characters)" };
+  }
 
-    if (description.length < 30) {
-      return res
-        .status(400)
-        .json({ error: "Add a fuller job description (at least 30 characters)" });
-    }
+  let skills = existing?.skills || [];
+  if (b.skills !== undefined) {
+    const raw = Array.isArray(b.skills) ? b.skills : String(b.skills || "").split(",");
+    skills = raw.map((s) => String(s).trim()).filter(Boolean).slice(0, 25);
+  }
+  if (skills.length < 3) {
+    return { error: "Add at least 3 required skills" };
+  }
 
-    let skills = Array.isArray(b.skills)
-      ? b.skills
-      : String(b.skills || "").split(",");
-    skills = skills.map((s) => String(s).trim()).filter(Boolean).slice(0, 25);
-    if (skills.length < 3) {
-      return res
-        .status(400)
-        .json({ error: "Add at least 3 required skills" });
-    }
+  const roundsInput = b.rounds ?? b.interview?.rounds;
+  const rounds = Array.isArray(roundsInput)
+    ? ROUNDS.filter((r) => roundsInput.includes(r))
+    : existing?.interview?.rounds || ROUNDS;
+  if (!rounds.length) {
+    return { error: "Pick at least one interview round" };
+  }
 
-    const rounds = Array.isArray(b.rounds)
-      ? ROUNDS.filter((r) => b.rounds.includes(r))
-      : ROUNDS;
-
-    if (!rounds.length) {
-      return res
-        .status(400)
-        .json({ error: "Pick at least one interview round" });
-    }
-
-    let minCgpa;
-    if (b.minCgpa !== "" && b.minCgpa != null) {
+  let minCgpa = existing?.minCgpa;
+  if (b.minCgpa !== undefined) {
+    if (b.minCgpa === "" || b.minCgpa == null) {
+      minCgpa = undefined;
+    } else {
       minCgpa = Number(b.minCgpa);
-
       if (Number.isNaN(minCgpa) || minCgpa < 0 || minCgpa > 10) {
-        return res
-          .status(400)
-          .json({ error: "Minimum CGPA must be between 0 and 10" });
+        return { error: "Minimum CGPA must be between 0 and 10" };
       }
     }
+  }
+
+  const modeInput = b.mode ?? b.interview?.mode;
+  const mode =
+    modeInput === "fixed" || modeInput === "dynamic"
+      ? modeInput
+      : existing?.interview?.mode || "dynamic";
+
+  const atsCutoff =
+    b.atsCutoff !== undefined
+      ? Math.min(100, Math.max(0, Number(b.atsCutoff) || 0))
+      : existing?.atsCutoff ?? 50;
+
+  const openings =
+    b.openings !== undefined && b.openings !== ""
+      ? Math.min(500, Math.max(1, Number(b.openings) || 1))
+      : existing?.openings ?? 1;
+
+  let deadline = existing?.deadline;
+  if (b.deadline !== undefined) {
+    deadline = b.deadline ? new Date(b.deadline) : undefined;
+  }
+
+  return {
+    fields: {
+      title,
+      company,
+      location: b.location !== undefined ? b.location?.trim() || "Remote" : existing?.location || "Remote",
+      jobType: JOB_TYPES.includes(b.jobType) ? b.jobType : existing?.jobType || "full-time",
+      description,
+      requirements:
+        b.requirements !== undefined ? String(b.requirements).trim().slice(0, 3000) : existing?.requirements || "",
+      responsibilities:
+        b.responsibilities !== undefined
+          ? String(b.responsibilities).trim().slice(0, 3000)
+          : existing?.responsibilities || "",
+      salary: b.salary !== undefined ? String(b.salary).trim().slice(0, 100) : existing?.salary || "",
+      openings,
+      deadline,
+      skills,
+      minCgpa,
+      experience: EXPERIENCES.includes(b.experience) ? b.experience : existing?.experience || "fresher",
+      interview: { rounds, mode },
+      atsCutoff,
+      showCandidateReport:
+        b.showCandidateReport !== undefined
+          ? b.showCandidateReport === true
+          : existing?.showCandidateReport ?? false,
+    },
+  };
+}
+
+router.post("/", requireRole("recruiter"), async (req, res) => {
+  try {
+    const parsed = validateJobFields(req.body || {});
+    if (parsed.error) return res.status(400).json({ error: parsed.error });
 
     const job = await Job.create({
       recruiter: req.user.id,
-      title,
-      company,
-      location: b.location?.trim() || "Remote",
-      jobType: JOB_TYPES.includes(b.jobType) ? b.jobType : "full-time",
-      description,
-      skills,
-      minCgpa,
-      experience: EXPERIENCES.includes(b.experience) ? b.experience : "fresher",
-      interview: { rounds, mode: b.mode === "fixed" ? "fixed" : "dynamic" },
-      atsCutoff: Math.min(100, Math.max(0, Number(b.atsCutoff) || 50)),
-      showCandidateReport: b.showCandidateReport !== false,
+      joinCode: makeJoinCode(),
+      ...parsed.fields,
     });
 
     res.json(job);
@@ -270,7 +236,7 @@ router.post("/", requireRole("recruiter"), async (req, res) => {
   }
 });
 
-// open or close a job
+// update job status or edit job settings
 router.patch("/:id", requireRole("recruiter"), async (req, res) => {
   try {
     const job = await Job.findOne({
@@ -284,10 +250,19 @@ router.patch("/:id", requireRole("recruiter"), async (req, res) => {
       job.status = req.body.status;
     }
 
+    const keys = Object.keys(req.body || {}).filter((k) => k !== "status");
+    if (keys.length > 0) {
+      const parsed = validateJobFields(req.body, job);
+      if (parsed.error) return res.status(400).json({ error: parsed.error });
+      Object.assign(job, parsed.fields);
+    }
+    if (!job.joinCode) job.joinCode = makeJoinCode();
+
     await job.save();
     res.json(job);
-  } catch {
-    res.status(400).json({ error: "Invalid id" });
+  } catch (e) {
+    if (e.name === "CastError") return res.status(400).json({ error: "Invalid id" });
+    res.status(500).json({ error: e.message });
   }
 });
 

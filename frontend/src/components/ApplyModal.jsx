@@ -1,9 +1,13 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { api } from "../api";
+import { useAuth } from "../AuthContext";
 
 export default function ApplyModal({ job, onClose }) {
   const navigate = useNavigate();
+  const { user } = useAuth();
+  const savedName = user?.profile?.savedResumeName || "";
+  const [useSaved, setUseSaved] = useState(Boolean(savedName));
   const [file, setFile] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -15,7 +19,11 @@ export default function ApplyModal({ job, onClose }) {
     setBusy(true);
     try {
       const form = new FormData();
-      form.append("resume", file);
+      if (useSaved && savedName) {
+        form.append("useSavedResume", "true");
+      } else {
+        form.append("resume", file);
+      }
       setResult(await api(`/api/applications/apply/${job._id}`, { method: "POST", body: form }));
     } catch (err) {
       setError(err.message);
@@ -34,15 +42,29 @@ export default function ApplyModal({ job, onClose }) {
             <p className="muted small" style={{ margin: 0 }}>
               Upload your resume as a PDF or Word (.docx) file (max 5 MB). The AI checks it against this job before the interview.
             </p>
-            <input
-              type="file"
-              accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-              onChange={(e) => setFile(e.target.files[0])}
-              required
-            />
+            {savedName && (
+              <label className="check-row">
+                <input
+                  type="checkbox"
+                  checked={useSaved}
+                  onChange={(e) => setUseSaved(e.target.checked)}
+                />
+                <span className="small" style={{ margin: 0 }}>
+                  Use saved profile resume: <strong>{savedName}</strong>
+                </span>
+              </label>
+            )}
+            {(!useSaved || !savedName) && (
+              <input
+                type="file"
+                accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                onChange={(e) => setFile(e.target.files[0])}
+                required
+              />
+            )}
             {error && <div className="error">{error}</div>}
             <div className="actions">
-              <button className="btn" disabled={busy || !file}>
+              <button className="btn" disabled={busy || (!(useSaved && savedName) && !file)}>
                 {busy ? "Analysing your resume..." : "Submit application"}
               </button>
               <button type="button" className="btn ghost" onClick={onClose}>Cancel</button>

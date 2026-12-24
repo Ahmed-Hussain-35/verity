@@ -7,6 +7,27 @@ const userSchema = new mongoose.Schema(
     password: { type: String },
     googleId: { type: String },
     role: { type: String, enum: ["candidate", "recruiter"], default: "candidate" },
+    profile: {
+      headline: { type: String, default: "", trim: true },
+      bio: { type: String, default: "", trim: true },
+      location: { type: String, default: "", trim: true },
+      phone: { type: String, default: "", trim: true },
+      company: { type: String, default: "", trim: true },
+      education: { type: String, default: "", trim: true },
+      experienceYears: { type: Number, min: 0, max: 50 },
+      skills: [String],
+      links: {
+        github: { type: String, default: "", trim: true },
+        linkedin: { type: String, default: "", trim: true },
+        portfolio: { type: String, default: "", trim: true },
+      },
+      savedResume: {
+        data: { type: Buffer, select: false },
+        mime: String,
+        name: String,
+        updatedAt: Date,
+      },
+    },
   },
   { timestamps: true }
 );

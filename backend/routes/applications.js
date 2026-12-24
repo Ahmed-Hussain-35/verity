@@ -3,6 +3,7 @@ import multer from "multer";
 import Application from "../models/Application.js";
 import Interview from "../models/Interview.js";
 import Job from "../models/Job.js";
+import User from "../models/User.js";
 import { requireAuth, requireRole } from "../middleware/auth.js";
 import { rateLimit } from "../middleware/rateLimit.js";
 import { fileToText, analyzeResume } from "../services/resume.js";
@@ -18,7 +19,21 @@ const applyLimit = rateLimit({
 
 router.post("/apply/:jobId", requireRole("candidate"), applyLimit, upload.single("resume"), async (req, res) => {
   try {
-    if (!req.file) return res.status(400).json({ error: "Attach your resume as a PDF or Word file" });
+    let fileBuffer = req.file?.buffer;
+    let fileMime = req.file?.mimetype;
+    let fileName = req.file?.originalname;
+
+    if (!fileBuffer && req.body?.useSavedResume) {
+      const user = await User.findById(req.user.id).select("+profile.savedResume.data");
+      const saved = user?.profile?.savedResume;
+      if (saved?.data?.length) {
+        fileBuffer = saved.data;
+        fileMime = saved.mime;
+        fileName = saved.name;
+      }
+    }
+    if (!fileBuffer) return res.status(400).json({ error: "Attach your resume as a PDF or Word file" });
+
     const job = await Job.findById(req.params.jobId);
     if (!job || job.status !== "open") return res.status(404).json({ error: "Job not found or closed" });
 
@@ -26,7 +41,7 @@ router.post("/apply/:jobId", requireRole("candidate"), applyLimit, upload.single
     if (existing && existing.status !== "resume_rejected")
       return res.status(409).json({ error: "You have already applied to this job" });
 
-    const resumeText = await fileToText(req.file.buffer);
+    const resumeText = await fileToText(fileBuffer);
 
     // a rejected candidate may re-apply, but only with a different resume
     if (existing && existing.resumeText === resumeText)
@@ -40,9 +55,9 @@ router.post("/apply/:jobId", requireRole("candidate"), applyLimit, upload.single
     const app = existing || new Application({ job: job._id, candidate: req.user.id });
     app.resumeText = resumeText;
     app.resumeFile = {
-      data: req.file.buffer,
-      mime: req.file.mimetype,
-      name: req.file.originalname,
+      data: fileBuffer,
+      mime: fileMime,
+      name: fileName,
     };
     app.extracted = extracted;
     app.match = match;
@@ -66,7 +81,7 @@ router.post("/apply/:jobId", requireRole("candidate"), applyLimit, upload.single
 router.get("/mine", requireRole("candidate"), async (req, res) => {
   const list = await Application.find({ candidate: req.user.id })
     .select("job status match.score interview createdAt")
-    .populate("job", "title company")
+    .populate("job", "title company showCandidateReport")
     .sort({ createdAt: -1 });
   res.json(list);
 });
@@ -251,6 +266,38 @@ router.get("/job/:jobId/export", requireRole("recruiter"), async (req, res) => {
   }
 });
 
+function buildSkillCrossCheck(app) {
+  const claimed = new Set([
+    ...(app.match?.matchedSkills || []),
+    ...(app.extracted?.skills || []),
+  ]);
+  const qs = (app.interview?.questions || []).filter((q) => q.transcript && q.round === "technical");
+  if (!claimed.size || !qs.length) return [];
+
+  const norm = (s) => String(s).toLowerCase().replace(/[^a-z0-9+#]/g, "");
+  const results = [];
+  for (const skill of claimed) {
+    const k = norm(skill);
+    if (!k) continue;
+    const hits = qs.filter(
+      (q) => norm(q.topic).includes(k) || norm(q.text).includes(k)
+    );
+    if (!hits.length) continue;
+    const avg =
+      hits.reduce(
+        (s, q) => s + ((q.scores?.correctness || 0) + (q.scores?.clarity || 0) + (q.scores?.depth || 0)) / 3,
+        0
+      ) / hits.length;
+    results.push({
+      skill,
+      avgScore: Number(avg.toFixed(1)),
+      questionsCount: hits.length,
+      status: avg >= 3.5 ? "confirmed" : avg >= 2.5 ? "partial" : "weak",
+    });
+  }
+  return results.slice(0, 12);
+}
+
 // recruiter: full applicant review (resume check + interview scorecard)
 router.get("/review/:id", requireRole("recruiter"), async (req, res) => {
   try {
@@ -280,6 +327,7 @@ router.get("/review/:id", requireRole("recruiter"), async (req, res) => {
       resumeFile: app.resumeFile ? { name: app.resumeFile.name, mime: app.resumeFile.mime } : null,
       extracted: app.extracted,
       match: app.match,
+      skillCrossCheck: buildSkillCrossCheck(app),
       recruiterNote: app.recruiterNote || "",
       interview: app.interview,
       interviewSummary: summarizeInterview(app.interview),

@@ -3,6 +3,7 @@ import { useNavigate, useParams } from "react-router-dom";
 import { api } from "../api";
 import { useUI } from "../UIContext";
 import { startProctoring } from "../utils/proctor";
+import AiOrb from "../components/AiOrb";
 
 const ROUND_LABEL = {
   hr: "HR round",
@@ -21,6 +22,14 @@ export default function InterviewRoom() {
   const [error, setError] = useState("");
   const [tabConflict, setTabConflict] = useState(false);
 
+  const [voiceMode, setVoiceMode] = useState(
+    () => typeof window !== "undefined" && Boolean(window.MediaRecorder && navigator.mediaDevices)
+  );
+  const [aiState, setAiState] = useState("idle"); // idle | speaking | listening | processing
+  const [micLevel, setMicLevel] = useState(0);
+  const [liveCaption, setLiveCaption] = useState("");
+  const [silenceCountdown, setSilenceCountdown] = useState(null);
+
   const [proctorStatus, setProctorStatus] = useState({
     state: "idle",
     text: "Starting integrity monitor...",
@@ -33,6 +42,10 @@ export default function InterviewRoom() {
   const eventQueueRef = useRef([]);
   const calibratedRef = useRef(false);
   const warnTimerRef = useRef(null);
+
+  const voiceCleanupRef = useRef(null);
+  const recorderRef = useRef(null);
+  const submittingVoiceRef = useRef(false);
 
   const load = useCallback(async () => {
     const d = await api(`/api/interviews/${id}`);
@@ -51,7 +64,6 @@ export default function InterviewRoom() {
   const answeredCount = interview?.questions?.filter((q) => q.answered).length || 0;
   const draftKey = current ? `verity_draft_${id}_${current._id}` : null;
 
-  // Restore saved answer draft on question change
   useEffect(() => {
     if (!draftKey) return;
     try {
@@ -69,7 +81,6 @@ export default function InterviewRoom() {
     } catch {}
   }
 
-  // Prevent opening the same interview in two browser tabs
   useEffect(() => {
     if (typeof BroadcastChannel === "undefined") return;
     const ch = new BroadcastChannel(`verity_interview_${id}`);
@@ -77,11 +88,8 @@ export default function InterviewRoom() {
     ch.postMessage({ type: "ping", tabId });
     ch.onmessage = (e) => {
       if (e.data?.tabId === tabId) return;
-      if (e.data?.type === "ping") {
-        ch.postMessage({ type: "pong", tabId });
-      } else if (e.data?.type === "pong") {
-        setTabConflict(true);
-      }
+      if (e.data?.type === "ping") ch.postMessage({ type: "pong", tabId });
+      else if (e.data?.type === "pong") setTabConflict(true);
     };
     return () => ch.close();
   }, [id]);
@@ -92,19 +100,13 @@ export default function InterviewRoom() {
     try {
       await api(`/api/interviews/${id}/proctor`, {
         method: "POST",
-        body: {
-          enabled: true,
-          calibrated: calibratedRef.current,
-          events: batch,
-        },
+        body: { enabled: true, calibrated: calibratedRef.current, events: batch },
       });
     } catch {
-      // Never block interview flow on proctoring network hiccup
       if (batch.length) eventQueueRef.current.unshift(...batch);
     }
   }, [id, interview]);
 
-  // Browser-side MediaPipe proctoring (only on real job interviews)
   useEffect(() => {
     if (!interview || interview.isPractice) return;
     if (!videoRef.current || !canvasRef.current) return;
@@ -147,6 +149,210 @@ export default function InterviewRoom() {
       stopFn?.();
     };
   }, [interview?.isPractice, interview?._id, flushProctor]);
+
+  const stopVoiceSession = useCallback(() => {
+    try {
+      window.speechSynthesis?.cancel();
+    } catch {}
+    voiceCleanupRef.current?.();
+    voiceCleanupRef.current = null;
+    setMicLevel(0);
+    setSilenceCountdown(null);
+  }, []);
+
+  const submitVoiceBlob = useCallback(
+    async (blob, questionId, durationSec, pauses) => {
+      if (submittingVoiceRef.current) return;
+      submittingVoiceRef.current = true;
+      setBusy(true);
+      setAiState("processing");
+      setError("");
+      try {
+        const form = new FormData();
+        form.append("audio", blob, "answer.webm");
+        form.append("questionId", questionId);
+        form.append("durationSec", String(Math.round(durationSec)));
+        form.append("pauses", String(pauses));
+
+        const r = await api(`/api/interviews/${id}/answer-voice`, { method: "POST", body: form });
+        setLiveCaption("");
+        if (r.status === "completed") {
+          await flushProctor().catch(() => {});
+          navigate(`/interview/${id}/report`, { replace: true });
+          return;
+        }
+        await load();
+      } catch (err) {
+        setError(err.message);
+        toast("Voice upload failed — you can retry or switch to typing.", "error");
+        setAiState("idle");
+      } finally {
+        submittingVoiceRef.current = false;
+        setBusy(false);
+      }
+    },
+    [id, flushProctor, load, navigate, toast]
+  );
+
+  // Voice Q&A lifecycle: speak question -> listen -> auto-advance on 2.5s post-speech silence
+  useEffect(() => {
+    if (!voiceMode || !current || busy) return;
+
+    let cancelled = false;
+    let stream = null;
+    let audioCtx = null;
+    let rafId = null;
+    let recognition = null;
+    let chunks = [];
+
+    const startListening = async () => {
+      if (cancelled) return;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        if (cancelled) {
+          stream.getTracks().forEach((t) => t.stop());
+          return;
+        }
+        setAiState("listening");
+        setLiveCaption("");
+
+        const mime = MediaRecorder.isTypeSupported("audio/webm") ? "audio/webm" : "";
+        const recorder = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
+        recorderRef.current = recorder;
+        chunks = [];
+        recorder.ondataavailable = (e) => {
+          if (e.data?.size) chunks.push(e.data);
+        };
+
+        const startedAt = Date.now();
+        let hasSpoken = false;
+        let speechFrames = 0;
+        let lastSpeechAt = Date.now();
+        let inPause = false;
+        let pauses = 0;
+
+        const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+        if (SR) {
+          try {
+            recognition = new SR();
+            recognition.continuous = true;
+            recognition.interimResults = true;
+            recognition.onresult = (ev) => {
+              const text = Array.from(ev.results)
+                .map((r) => r[0].transcript)
+                .join(" ");
+              if (!cancelled) setLiveCaption(text.slice(-240));
+            };
+            recognition.start();
+          } catch {}
+        }
+
+        recorder.onstop = () => {
+          stream?.getTracks().forEach((t) => t.stop());
+          audioCtx?.close().catch(() => {});
+          try {
+            recognition?.stop();
+          } catch {}
+          cancelAnimationFrame(rafId);
+          if (cancelled) return;
+          const durationSec = (Date.now() - startedAt) / 1000;
+          const blob = new Blob(chunks, { type: recorder.mimeType || "audio/webm" });
+          if (blob.size > 0 && hasSpoken) {
+            submitVoiceBlob(blob, current._id, durationSec, pauses);
+          } else {
+            setAiState("idle");
+            setError("No speech detected. Click 'Use voice' or switch to typing.");
+          }
+        };
+
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        const analyser = audioCtx.createAnalyser();
+        analyser.fftSize = 256;
+        audioCtx.createMediaStreamSource(stream).connect(analyser);
+        const data = new Uint8Array(analyser.frequencyBinCount);
+
+        recorder.start(250);
+
+        const tick = () => {
+          if (cancelled) return;
+          analyser.getByteFrequencyData(data);
+          const avg = data.reduce((a, b) => a + b, 0) / data.length;
+          const lvl = Math.min(100, Math.round(avg * 2.6));
+          setMicLevel(lvl);
+
+          const now = Date.now();
+          if (lvl >= 12) {
+            speechFrames += 1;
+            if (speechFrames >= 4) hasSpoken = true;
+            if (inPause && hasSpoken) pauses += 1;
+            inPause = false;
+            lastSpeechAt = now;
+            setSilenceCountdown(null);
+          } else if (hasSpoken) {
+            const silentMs = now - lastSpeechAt;
+            if (silentMs >= 1100) inPause = true;
+            if (silentMs >= 1200) {
+              const rem = Math.max(0, Math.ceil((2600 - silentMs) / 1000));
+              setSilenceCountdown(rem);
+            }
+            if (silentMs >= 2600 && recorder.state === "recording") {
+              recorder.stop();
+              return;
+            }
+          }
+          rafId = requestAnimationFrame(tick);
+        };
+        rafId = requestAnimationFrame(tick);
+      } catch {
+        setVoiceMode(false);
+        setAiState("idle");
+        toast("Microphone unavailable — switched to typing mode.", "info");
+      }
+    };
+
+    voiceCleanupRef.current = () => {
+      cancelled = true;
+      cancelAnimationFrame(rafId);
+      try {
+        if (recorderRef.current?.state === "recording") recorderRef.current.stop();
+      } catch {}
+      try {
+        recognition?.stop();
+      } catch {}
+      stream?.getTracks().forEach((t) => t.stop());
+      audioCtx?.close().catch(() => {});
+    };
+
+    // Read question aloud via browser TTS, then start listening
+    if ("speechSynthesis" in window) {
+      setAiState("speaking");
+      window.speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance(current.text);
+      u.rate = 1;
+      u.onend = () => startListening();
+      u.onerror = () => startListening();
+      window.speechSynthesis.speak(u);
+    } else {
+      startListening();
+    }
+
+    return () => {
+      cancelled = true;
+      stopVoiceSession();
+    };
+  }, [voiceMode, current?._id, busy, stopVoiceSession, submitVoiceBlob, toast]);
+
+  function finishVoiceEarly() {
+    if (recorderRef.current?.state === "recording") {
+      recorderRef.current.stop();
+    }
+  }
+
+  function skipTtsNow() {
+    try {
+      window.speechSynthesis?.cancel();
+    } catch {}
+  }
 
   if (error && !interview)
     return (
@@ -192,9 +398,9 @@ export default function InterviewRoom() {
       danger: true,
     });
     if (!ok) return;
+    stopVoiceSession();
     setBusy(true);
     try {
-      // Flush queued events best-effort; never let proctoring stop finishing
       await flushProctor().catch(() => {});
       await api(`/api/interviews/${id}/finish`, { method: "POST" });
       navigate(`/interview/${id}/report`, { replace: true });
@@ -203,6 +409,17 @@ export default function InterviewRoom() {
       setBusy(false);
     }
   }
+
+  const orbLabel =
+    aiState === "speaking"
+      ? "AI is reading the question..."
+      : aiState === "listening"
+      ? silenceCountdown != null
+        ? `Finishing answer in ${silenceCountdown}s...`
+        : "Listening — speak naturally; pauses auto-advance"
+      : aiState === "processing"
+      ? "Transcribing & evaluating your answer..."
+      : "Ready";
 
   return (
     <div className="page">
@@ -253,28 +470,63 @@ export default function InterviewRoom() {
         <span className="muted">
           Question {answeredCount + 1} of {interview.questions.length}
         </span>
-        <button className="btn danger small-btn" onClick={endInterview} disabled={busy}>
-          End interview
-        </button>
+        <div className="actions">
+          <button
+            type="button"
+            className="btn ghost small-btn"
+            disabled={busy}
+            onClick={() => {
+              if (voiceMode) stopVoiceSession();
+              setVoiceMode((v) => !v);
+              setAiState("idle");
+            }}
+          >
+            {voiceMode ? "Switch to typing" : "Use voice"}
+          </button>
+          <button className="btn danger small-btn" onClick={endInterview} disabled={busy}>
+            End interview
+          </button>
+        </div>
       </div>
 
       {current ? (
-        <div className="card room-card">
-          <div className="round-title">{ROUND_LABEL[current.round]}</div>
+        <div className="card room-card stack">
+          <div className="round-title" style={{ marginTop: 0 }}>{ROUND_LABEL[current.round]}</div>
           <h2 className="q-text">{current.text}</h2>
-          <form onSubmit={submit} className="stack" style={{ marginTop: 16 }}>
-            <textarea
-              rows={8}
-              placeholder="Type your answer the way you would say it in the interview. Drafts auto-save locally."
-              value={answer}
-              onChange={(e) => onAnswerChange(e.target.value)}
-              required
-            />
-            {error && <div className="error">{error}</div>}
-            <button className="btn" disabled={busy || !answer.trim()}>
-              {busy ? "Saving your answer..." : "Submit answer"}
-            </button>
-          </form>
+
+          {voiceMode ? (
+            <div className="stack" style={{ alignItems: "center", padding: "12px 0" }}>
+              <AiOrb state={aiState} micLevel={micLevel} label={orbLabel} />
+              {liveCaption && <div className="answer-box" style={{ width: "100%" }}>{liveCaption}</div>}
+              {error && <div className="error" style={{ width: "100%" }}>{error}</div>}
+              <div className="actions">
+                {aiState === "speaking" && (
+                  <button type="button" className="btn ghost small-btn" onClick={skipTtsNow}>
+                    Skip AI voice & answer now
+                  </button>
+                )}
+                {aiState === "listening" && (
+                  <button type="button" className="btn small-btn" onClick={finishVoiceEarly}>
+                    Done speaking
+                  </button>
+                )}
+              </div>
+            </div>
+          ) : (
+            <form onSubmit={submit} className="stack">
+              <textarea
+                rows={8}
+                placeholder="Type your answer the way you would say it in the interview. Drafts auto-save locally."
+                value={answer}
+                onChange={(e) => onAnswerChange(e.target.value)}
+                required
+              />
+              {error && <div className="error">{error}</div>}
+              <button className="btn" disabled={busy || !answer.trim()}>
+                {busy ? "Saving your answer..." : "Submit answer"}
+              </button>
+            </form>
+          )}
         </div>
       ) : (
         <div className="card">

@@ -37,8 +37,14 @@ export function AuthProvider({ children }) {
     setUser(null);
   }
 
+  async function refreshUser() {
+    const d = await api("/api/auth/me");
+    setUser(d.user);
+    return d.user;
+  }
+
   return (
-    <AuthContext.Provider value={{ user, loading, authenticate, googleLogin, logout }}>
+    <AuthContext.Provider value={{ user, setUser, refreshUser, loading, authenticate, googleLogin, logout }}>
       {children}
     </AuthContext.Provider>
   );

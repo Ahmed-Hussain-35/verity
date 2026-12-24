@@ -244,17 +244,26 @@ const EMPTY = {
   description: "",
   skills: "",
   minCgpa: "",
+  salary: "",
+  openings: 1,
+  deadline: "",
+  requirements: "",
+  responsibilities: "",
   atsCutoff: 50,
   rounds: ["hr", "technical", "behavioral"],
   mode: "dynamic",
+  showCandidateReport: false,
 };
 
 export default function RecruiterHome() {
+  const { confirm, toast } = useUI();
   const [jobs, setJobs] = useState([]);
   const [form, setForm] = useState(EMPTY);
+  const [editingId, setEditingId] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [showForm, setShowForm] = useState(false);
+  const [showMore, setShowMore] = useState(false);
   const [parsing, setParsing] = useState(false);
 
   const load = () => api("/api/jobs/mine").then(setJobs).catch(() => {});
@@ -322,16 +331,65 @@ export default function RecruiterHome() {
     setBusy(true);
 
     try {
-      await api("/api/jobs", { method: "POST", body: form });
+      if (editingId) {
+        await api(`/api/jobs/${editingId}`, { method: "PATCH", body: form });
+        toast("Job updated", "ok");
+      } else {
+        await api("/api/jobs", { method: "POST", body: form });
+        toast("Job posted", "ok");
+      }
       setForm(EMPTY);
+      setEditingId(null);
       setShowForm(false);
-      toast("Job posted", "ok");
+      setShowMore(false);
       await load();
     } catch (err) {
       setError(err.message);
     } finally {
       setBusy(false);
     }
+  }
+
+  function startEdit(job) {
+    setError("");
+    setEditingId(job._id);
+    setForm({
+      title: job.title || "",
+      company: job.company || "",
+      location: job.location || "",
+      jobType: job.jobType || "full-time",
+      experience: job.experience || "fresher",
+      description: job.description || "",
+      skills: (job.skills || []).join(", "),
+      minCgpa: job.minCgpa ?? "",
+      salary: job.salary || "",
+      openings: job.openings ?? 1,
+      deadline: job.deadline ? String(job.deadline).slice(0, 10) : "",
+      requirements: job.requirements || "",
+      responsibilities: job.responsibilities || "",
+      atsCutoff: job.atsCutoff ?? 50,
+      rounds: job.interview?.rounds || ["hr", "technical", "behavioral"],
+      mode: job.interview?.mode || "dynamic",
+      showCandidateReport: job.showCandidateReport === true,
+    });
+    setShowMore(Boolean(job.salary || job.requirements || job.responsibilities || job.deadline || job.openings > 1));
+    setShowForm(true);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  function duplicateJob(job) {
+    startEdit(job);
+    setEditingId(null);
+    setForm((f) => ({ ...f, title: `${job.title} (Copy)` }));
+    toast("Job loaded into form — adjust and post", "info");
+  }
+
+  function copyShareLink(job) {
+    const url = `${window.location.origin}/jobs/${job._id}`;
+    navigator.clipboard?.writeText(url).then(
+      () => toast(`Share link copied (${job.joinCode || "link"})`, "ok"),
+      () => toast(url, "info")
+    );
   }
 
   async function toggleStatus(job) {
@@ -377,7 +435,20 @@ export default function RecruiterHome() {
           style={{ justifyContent: "space-between", alignItems: "center" }}
         >
           <h2 style={{ margin: 0 }}>Your job postings</h2>
-          <button className="btn" onClick={() => setShowForm(!showForm)}>
+          <button
+            className="btn"
+            onClick={() => {
+              if (showForm) {
+                setShowForm(false);
+                setEditingId(null);
+                setForm(EMPTY);
+              } else {
+                setEditingId(null);
+                setForm(EMPTY);
+                setShowForm(true);
+              }
+            }}
+          >
             {showForm ? "Cancel" : "Post a job"}
           </button>
         </div>
@@ -385,7 +456,7 @@ export default function RecruiterHome() {
 
       {showForm && (
         <form className="card stack" onSubmit={create}>
-          <h3 style={{ margin: 0 }}>New job</h3>
+          <h3 style={{ margin: 0 }}>{editingId ? "Edit job" : "New job"}</h3>
 
           <div className="upload-box">
             <div className="field-label">
@@ -545,13 +616,55 @@ export default function RecruiterHome() {
               onChange={(e) => setForm({ ...form, showCandidateReport: e.target.checked })}
             />
             <span className="muted small" style={{ margin: 0 }}>
-              Allow candidates to view their full interview report afterwards (uncheck to keep scores recruiter-only).
+              Share interview report with candidate (leave unchecked to keep actual interview scores recruiter-only).
             </span>
           </label>
 
+          <button
+            type="button"
+            className="btn ghost small-btn"
+            style={{ alignSelf: "flex-start" }}
+            onClick={() => setShowMore((v) => !v)}
+          >
+            {showMore ? "Hide extra job fields" : "+ More details (salary, openings, deadline, requirements)"}
+          </button>
+
+          {showMore && (
+            <div className="stack">
+              <div className="two-col">
+                <input
+                  placeholder="Salary / stipend (e.g. 8-12 LPA)"
+                  value={form.salary}
+                  onChange={set("salary")}
+                />
+                <input
+                  type="number"
+                  min="1"
+                  max="500"
+                  placeholder="Openings"
+                  value={form.openings}
+                  onChange={set("openings")}
+                />
+              </div>
+              <input type="date" value={form.deadline} onChange={set("deadline")} />
+              <textarea
+                rows={3}
+                placeholder="Responsibilities (optional)"
+                value={form.responsibilities}
+                onChange={set("responsibilities")}
+              />
+              <textarea
+                rows={3}
+                placeholder="Requirements / eligibility (optional)"
+                value={form.requirements}
+                onChange={set("requirements")}
+              />
+            </div>
+          )}
+
           {error && <div className="error">{error}</div>}
           <button className="btn" disabled={busy}>
-            {busy ? "Posting..." : "Post job"}
+            {busy ? "Saving..." : editingId ? "Save changes" : "Post job"}
           </button>
         </form>
       )}
@@ -599,12 +712,22 @@ export default function RecruiterHome() {
             {(job.interviewedCount ?? 0) > 0 && (
               <span className="tag">{job.interviewedCount} interviewed</span>
             )}
+            {job.joinCode && <span className="tag">Code: {job.joinCode}</span>}
           </div>
 
           <div className="actions">
             <Link className="btn small-btn" to={`/jobs/${job._id}/applicants`}>
               View applicants
             </Link>
+            <button className="btn ghost small-btn" onClick={() => startEdit(job)}>
+              Edit
+            </button>
+            <button className="btn ghost small-btn" onClick={() => duplicateJob(job)}>
+              Duplicate
+            </button>
+            <button className="btn ghost small-btn" onClick={() => copyShareLink(job)}>
+              Copy link
+            </button>
             <button
               className="btn ghost small-btn"
               onClick={() => toggleStatus(job)}

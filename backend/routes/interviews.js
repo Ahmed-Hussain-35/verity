@@ -1,13 +1,20 @@
 import { Router } from "express";
+import multer from "multer";
 import Interview from "../models/Interview.js";
 import Job from "../models/Job.js";
 import Application from "../models/Application.js";
 import { requireAuth, requireRole } from "../middleware/auth.js";
 import { rateLimit } from "../middleware/rateLimit.js";
-import { generateQuestions, generateExtraQuestion, scoreAnswer } from "../services/llm.js";
+import {
+  generateQuestions,
+  generateExtraQuestion,
+  scoreAnswer,
+  transcribeAudio,
+} from "../services/llm.js";
 
 const router = Router();
 router.use(requireAuth);
+const uploadAudio = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
 const answerLimit = rateLimit({
   windowMs: 60 * 1000,
   max: 12,
@@ -185,9 +192,16 @@ function extraHint(round, d) {
 
 router.get("/", async (req, res) => {
   const list = await Interview.find(visibleToCandidate(req.user.id))
-    .select("role experience mode status config isPractice createdAt")
-    .sort({ createdAt: -1 });
-  res.json(list);
+    .select("role experience mode status config isPractice job createdAt")
+    .populate("job", "showCandidateReport")
+    .sort({ createdAt: -1 })
+    .lean();
+  res.json(
+    list.map(({ job, ...i }) => ({
+      ...i,
+      canViewReport: Boolean(i.isPractice || job?.showCandidateReport === true),
+    }))
+  );
 });
 
 // practice interview (candidate chooses role, rounds, mode, optional JD)
@@ -307,7 +321,7 @@ router.get("/:id", async (req, res) => {
       .populate("job", "title company showCandidateReport");
     if (!interview) return res.status(404).json({ error: "Not found" });
     if (interview.status === "completed") {
-      if (!interview.isPractice && interview.job && interview.job.showCandidateReport === false) {
+      if (!interview.isPractice && interview.job?.showCandidateReport !== true) {
         return res.json({
           _id: interview._id,
           role: interview.role,
@@ -317,12 +331,14 @@ router.get("/:id", async (req, res) => {
           isPractice: false,
           createdAt: interview.createdAt,
           reportHidden: true,
-          jobTitle: interview.job.title,
-          company: interview.job.company,
+          jobTitle: interview.job?.title || interview.role,
+          company: interview.job?.company || "",
         });
       }
       const out = interview.toObject();
       delete out.proctoring;
+      // Ideal answers & missed points are strictly for recruiters
+      out.questions = (out.questions || []).map(({ idealAnswer, missedPoints, ...q }) => q);
       return res.json(out);
     }
     res.json(roomView(interview));
@@ -370,7 +386,67 @@ router.post("/:id/proctor", requireRole("candidate"), async (req, res) => {
   }
 });
 
-// submit an answer. Scores are stored but NOT returned until the interview ends
+async function processSubmittedAnswer({ interview, q, answer, delivery, userId }) {
+  const result = await scoreAnswer({
+    question: q.text,
+    topic: q.topic,
+    round: q.round,
+    answer,
+    delivery,
+  });
+  q.transcript = answer;
+  q.scores = result.scores;
+  q.analysis = result.analysis;
+  q.feedback = result.feedback;
+  q.idealAnswer = result.idealAnswer;
+  q.missedPoints = result.missedPoints;
+
+  if (interview.mode === "dynamic") {
+    const roundQs = interview.questions.filter((x) => x.round === q.round);
+    const roundDone = roundQs.every((x) => x.transcript);
+    if (roundDone) {
+      const decision = decideNext(roundQs, DYNAMIC[q.round].max);
+      if (decision.more) {
+        try {
+          const avoid = await loadAvoid(userId);
+          let context = "";
+          if (interview.application) {
+            const [job, application] = await Promise.all([
+              Job.findById(interview.job),
+              Application.findById(interview.application),
+            ]);
+            context = buildContext(job, application);
+          }
+          const extra = await generateExtraQuestion({
+            round: q.round,
+            role: interview.role,
+            experience: interview.experience,
+            topics: interview.topics,
+            avoid: avoid[q.round],
+            hint: extraHint(q.round, decision),
+            difficulty: q.round === "technical" ? decision.difficulty : undefined,
+            context,
+          });
+          if (extra) {
+            const lastIdx = interview.questions.map((x) => x.round).lastIndexOf(q.round);
+            interview.questions.splice(lastIdx + 1, 0, extra);
+          }
+        } catch {
+          // if the extra question fails, the round simply ends
+        }
+      }
+    }
+  }
+
+  const remaining = interview.questions.some((x) => !x.transcript);
+  interview.status = remaining ? "in_progress" : "completed";
+  await interview.save();
+  if (interview.status === "completed") await onCompleted(interview);
+
+  return { status: interview.status, transcript: answer };
+}
+
+// submit a typed answer. Scores are stored but NOT returned until the interview ends
 router.post("/:id/answer", requireRole("candidate"), answerLimit, async (req, res) => {
   try {
     const { questionId, answer } = req.body;
@@ -386,59 +462,66 @@ router.post("/:id/answer", requireRole("candidate"), answerLimit, async (req, re
     if (!q) return res.status(404).json({ error: "Question not found" });
     if (q.transcript) return res.status(400).json({ error: "Question already answered" });
 
-    const result = await scoreAnswer({ question: q.text, topic: q.topic, round: q.round, answer });
-    q.transcript = answer;
-    q.scores = result.scores;
-    q.analysis = result.analysis;
-    q.feedback = result.feedback;
-
-    if (interview.mode === "dynamic") {
-      const roundQs = interview.questions.filter((x) => x.round === q.round);
-      const roundDone = roundQs.every((x) => x.transcript);
-      if (roundDone) {
-        const decision = decideNext(roundQs, DYNAMIC[q.round].max);
-        if (decision.more) {
-          try {
-            const avoid = await loadAvoid(req.user.id);
-            let context = "";
-            if (interview.application) {
-              const [job, application] = await Promise.all([
-                Job.findById(interview.job),
-                Application.findById(interview.application),
-              ]);
-              context = buildContext(job, application);
-            }
-            const extra = await generateExtraQuestion({
-              round: q.round,
-              role: interview.role,
-              experience: interview.experience,
-              topics: interview.topics,
-              avoid: avoid[q.round],
-              hint: extraHint(q.round, decision),
-              difficulty: q.round === "technical" ? decision.difficulty : undefined,
-              context,
-            });
-            if (extra) {
-              const lastIdx = interview.questions.map((x) => x.round).lastIndexOf(q.round);
-              interview.questions.splice(lastIdx + 1, 0, extra);
-            }
-          } catch {
-            // if the extra question fails, the round simply ends
-          }
-        }
-      }
-    }
-
-    const remaining = interview.questions.some((x) => !x.transcript);
-    interview.status = remaining ? "in_progress" : "completed";
-    await interview.save();
-    if (interview.status === "completed") await onCompleted(interview);
-
-    res.json({ status: interview.status });
+    const out = await processSubmittedAnswer({
+      interview,
+      q,
+      answer: answer.trim(),
+      userId: req.user.id,
+    });
+    res.json({ status: out.status });
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
 });
+
+// submit a recorded voice answer -> Groq Whisper transcription -> score
+router.post(
+  "/:id/answer-voice",
+  requireRole("candidate"),
+  answerLimit,
+  uploadAudio.single("audio"),
+  async (req, res) => {
+    try {
+      const { questionId, durationSec, pauses } = req.body || {};
+      if (!questionId || !req.file)
+        return res.status(400).json({ error: "questionId and audio are required" });
+
+      const interview = await Interview.findOne(visibleToCandidate(req.user.id, { _id: req.params.id }));
+      if (!interview) return res.status(404).json({ error: "Not found" });
+      if (interview.status === "completed")
+        return res.status(400).json({ error: "This interview has already ended" });
+
+      const q = interview.questions.id(questionId);
+      if (!q) return res.status(404).json({ error: "Question not found" });
+      if (q.transcript) return res.status(400).json({ error: "Question already answered" });
+
+      const transcript = await transcribeAudio({
+        buffer: req.file.buffer,
+        mime: req.file.mimetype || "audio/webm",
+        filename: req.file.originalname || "answer.webm",
+      });
+      if (!transcript || transcript.length < 2) {
+        return res.status(400).json({
+          error: "Could not hear a clear answer. Please speak again or switch to typing.",
+        });
+      }
+
+      const out = await processSubmittedAnswer({
+        interview,
+        q,
+        answer: transcript,
+        delivery: {
+          durationSec: Number(durationSec) || 0,
+          pauses: pauses !== undefined ? Number(pauses) : undefined,
+        },
+        userId: req.user.id,
+      });
+      res.json({ status: out.status, transcript: out.transcript });
+    } catch (e) {
+      res.status(500).json({ error: e.message });
+    }
+  }
+);
 
 // the candidate ends the interview early (or it ends by itself when all questions are answered)
 router.post("/:id/finish", requireRole("candidate"), async (req, res) => {

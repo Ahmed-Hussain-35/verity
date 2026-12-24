@@ -1,15 +1,23 @@
+import { Link } from "react-router-dom";
 import { useAuth } from "../AuthContext";
 
 export default function Topbar() {
   const { user, logout } = useAuth();
   return (
-    <header className="topbar">
-      <span className="brand">Verity</span>
+    <header className="topbar no-print">
+      <Link className="brand" to="/" style={{ textDecoration: "none" }}>
+        Verity
+      </Link>
       <div className="topbar-right">
-        <span className="muted">
+        <span className="muted small" style={{ margin: 0 }}>
           {user.name} · {user.role}
         </span>
-        <button className="btn ghost" onClick={logout}>Log out</button>
+        <Link className="btn ghost small-btn" to="/profile">
+          Profile
+        </Link>
+        <button className="btn ghost small-btn" onClick={logout}>
+          Log out
+        </button>
       </div>
     </header>
   );

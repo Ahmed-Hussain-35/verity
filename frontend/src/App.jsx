@@ -1,10 +1,13 @@
 import { Routes, Route, Navigate } from "react-router-dom";
 import { useAuth } from "./AuthContext";
+import Landing from "./pages/Landing";
 import Auth from "./pages/Auth";
 import RecruiterHome from "./pages/RecruiterHome";
 import Applicants from "./pages/Applicants";
 import ApplicantDetail from "./pages/ApplicantDetail";
 import CandidateHome from "./pages/CandidateHome";
+import JobPublic from "./pages/JobPublic";
+import Profile from "./pages/Profile";
 import Lobby from "./pages/Lobby";
 import InterviewRoom from "./pages/InterviewRoom";
 import InterviewReport from "./pages/InterviewReport";
@@ -23,7 +26,9 @@ export default function App() {
   return (
     <Routes>
       <Route path="/login" element={user ? <Navigate to="/" /> : <Auth />} />
-      <Route path="/" element={guard(<Home />)} />
+      <Route path="/" element={user ? <Home /> : <Landing />} />
+      <Route path="/jobs/:idOrCode" element={<JobPublic />} />
+      <Route path="/profile" element={guard(<Profile />)} />
       <Route path="/jobs/:jobId/applicants" element={guard(<Applicants />, "recruiter")} />
       <Route path="/applications/:id" element={guard(<ApplicantDetail />, "recruiter")} />
       <Route path="/lobby/:applicationId" element={guard(<Lobby />, "candidate")} />

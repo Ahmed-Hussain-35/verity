@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { useAuth } from "../AuthContext";
 
 const GOOGLE_CLIENT_ID = import.meta.env.VITE_GOOGLE_CLIENT_ID;
@@ -7,7 +7,9 @@ const GOOGLE_CLIENT_ID = import.meta.env.VITE_GOOGLE_CLIENT_ID;
 export default function Auth() {
   const { authenticate, googleLogin } = useAuth();
   const navigate = useNavigate();
-  const [mode, setMode] = useState("login");
+  const [params] = useSearchParams();
+  const nextPath = params.get("next") || "/";
+  const [mode, setMode] = useState(params.get("mode") === "register" ? "register" : "login");
   const [form, setForm] = useState({ name: "", email: "", password: "", role: "candidate" });
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -29,7 +31,7 @@ export default function Auth() {
           setError("");
           try {
             await googleLogin(resp.credential, roleRef.current);
-            navigate("/");
+            navigate(nextPath);
           } catch (err) {
             setError(err.message);
           }
@@ -60,7 +62,7 @@ export default function Auth() {
     setBusy(true);
     try {
       await authenticate(mode, form);
-      navigate("/");
+      navigate(nextPath);
     } catch (err) {
       setError(err.message);
     } finally {

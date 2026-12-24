@@ -29,6 +29,7 @@ export default function CandidateHome() {
   const [apps, setApps] = useState([]);
   const [history, setHistory] = useState([]);
   const [search, setSearch] = useState("");
+  const [joinCode, setJoinCode] = useState("");
   const [error, setError] = useState("");
   const [applyJob, setApplyJob] = useState(null);
   const [showPractice, setShowPractice] = useState(false);
@@ -227,17 +228,37 @@ export default function CandidateHome() {
           </form>
         )}
 
+        <form
+          className="row"
+          style={{ marginTop: 16 }}
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (joinCode.trim()) navigate(`/jobs/${encodeURIComponent(joinCode.trim())}`);
+          }}
+        >
+          <input
+            placeholder="Join by job code (e.g. VRT-A1B2)"
+            value={joinCode}
+            onChange={(e) => setJoinCode(e.target.value)}
+          />
+          <button className="btn ghost small-btn" type="submit">Open code</button>
+        </form>
+
         <input
           placeholder="Search by title, company or skill"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          style={{ marginTop: 16, marginBottom: 16 }}
+          style={{ marginTop: 12, marginBottom: 16 }}
         />
         {visible.length === 0 && <p className="muted">No open jobs right now.</p>}
         <div className="job-grid">
           {visible.map((job) => (
             <div className="job-card" key={job._id}>
-              <h3>{job.title}</h3>
+              <h3>
+                <Link to={`/jobs/${job._id}`} style={{ color: "inherit", textDecoration: "none" }}>
+                  {job.title}
+                </Link>
+              </h3>
               <div className="muted small" style={{ margin: 0 }}>
                 {job.company} · {job.location} · {job.jobType}
               </div>
@@ -272,7 +293,9 @@ export default function CandidateHome() {
               <Link className="btn small-btn" to={`/lobby/${a._id}`}>Start interview</Link>
             )}
             {a.status !== "eligible" && a.interview && (
-              <Link className="btn ghost small-btn" to={`/interview/${a.interview}/report`}>View report</Link>
+              <Link className="btn ghost small-btn" to={`/interview/${a.interview}/report`}>
+                {a.job?.showCandidateReport ? "View report" : "View status"}
+              </Link>
             )}
           </div>
         ))}
@@ -299,7 +322,11 @@ export default function CandidateHome() {
                 <span className="muted small"> {dateOf(i.createdAt)}</span>
               </div>
               <div className="muted small">
-                {i.status === "completed" ? "Completed · view report" : "In progress · continue"}
+                {i.status === "completed"
+                  ? i.canViewReport
+                    ? "Completed · view report"
+                    : "Submitted · under recruiter review"
+                  : "In progress · continue"}
               </div>
             </Link>
             <button className="btn ghost small-btn" onClick={() => removeOne(i)}>Remove</button>
