@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { useAuth } from "../AuthContext";
 import { useUI } from "../UIContext";
 import { api } from "../api";
 import Topbar from "../components/Topbar";
@@ -22,17 +21,20 @@ const STATUS_LABEL = {
 };
 
 export default function CandidateHome() {
-  const { logout } = useAuth();
-  const { confirm, promptModal, toast } = useUI();
+  const { confirm, toast } = useUI();
   const navigate = useNavigate();
+
+  const [tab, setTab] = useState("jobs"); // jobs | applications | practice | history
+  const [loading, setLoading] = useState(true);
   const [jobs, setJobs] = useState([]);
   const [apps, setApps] = useState([]);
   const [history, setHistory] = useState([]);
   const [search, setSearch] = useState("");
+  const [typeFilter, setTypeFilter] = useState("all");
   const [joinCode, setJoinCode] = useState("");
   const [error, setError] = useState("");
   const [applyJob, setApplyJob] = useState(null);
-  const [showPractice, setShowPractice] = useState(false);
+
   const [practiceBusy, setPracticeBusy] = useState(false);
   const [practice, setPractice] = useState({
     role: "",
@@ -47,9 +49,11 @@ export default function CandidateHome() {
   const loadApps = () => api("/api/applications/mine").then(setApps).catch(() => {});
 
   useEffect(() => {
-    api("/api/jobs").then(setJobs).catch(() => {});
-    loadHistory();
-    loadApps();
+    Promise.all([
+      api("/api/jobs").then(setJobs).catch(() => {}),
+      loadHistory(),
+      loadApps(),
+    ]).finally(() => setLoading(false));
   }, []);
 
   const appByJob = {};
@@ -58,13 +62,15 @@ export default function CandidateHome() {
   });
 
   const q = search.trim().toLowerCase();
-  const visible = jobs.filter(
-    (j) =>
-      !q ||
+  const visible = jobs.filter((j) => {
+    if (typeFilter !== "all" && j.jobType !== typeFilter) return false;
+    if (!q) return true;
+    return (
       j.title.toLowerCase().includes(q) ||
       j.company.toLowerCase().includes(q) ||
       j.skills.some((s) => s.toLowerCase().includes(q))
-  );
+    );
+  });
 
   const dateOf = (d) => new Date(d).toLocaleDateString(undefined, { day: "numeric", month: "short" });
 
@@ -125,26 +131,6 @@ export default function CandidateHome() {
     }
   }
 
-  async function deleteAccount() {
-    const typed = await promptModal({
-      title: "Delete account permanently",
-      message: "This permanently deletes your account, applications, resumes, and interview history.\n\nType DELETE to confirm.",
-      placeholder: "Type DELETE",
-      matchText: "DELETE",
-      confirmText: "Delete account",
-      danger: true,
-    });
-    if (typed !== "DELETE") return;
-    try {
-      await api("/api/auth/me", { method: "DELETE" });
-      toast("Account deleted", "info");
-      logout();
-      navigate("/login");
-    } catch (e) {
-      setError(e.message);
-    }
-  }
-
   function jobAction(job) {
     const a = appByJob[job._id];
     if (!a)
@@ -157,190 +143,242 @@ export default function CandidateHome() {
   }
 
   return (
-    <div className="page">
+    <div className="page page-wide">
       <Topbar />
 
-      <div className="card">
+      <div className="card glass-card">
         <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
           <div>
-            <h2 style={{ margin: "0 0 4px" }}>Open jobs</h2>
-            <div className="muted small" style={{ margin: 0 }}>
-              Apply with your resume to unlock company AI interviews, or run a solo practice session.
+            <h2 style={{ margin: "0 0 4px" }}>Candidate Workspace</h2>
+            <p className="muted small" style={{ margin: 0 }}>
+              Browse open jobs, track applications, run solo practice interviews, or review your history.
+            </p>
+          </div>
+          <div className="tab-strip">
+            <button type="button" className={`tab-btn ${tab === "jobs" ? "active" : ""}`} onClick={() => setTab("jobs")}>
+              Browse Jobs ({jobs.length})
+            </button>
+            <button type="button" className={`tab-btn ${tab === "applications" ? "active" : ""}`} onClick={() => setTab("applications")}>
+              Applications ({apps.length})
+            </button>
+            <button type="button" className={`tab-btn ${tab === "practice" ? "active" : ""}`} onClick={() => setTab("practice")}>
+              Practice Studio
+            </button>
+            <button type="button" className={`tab-btn ${tab === "history" ? "active" : ""}`} onClick={() => setTab("history")}>
+              History ({history.length})
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {error && <div className="error">{error}</div>}
+
+      {tab === "jobs" && (
+        <div className="card glass-card stack fade-in">
+          <div className="two-col">
+            <input
+              placeholder="Search by title, company, or skill"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+            <div className="row">
+              <select value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)}>
+                <option value="all">All job types</option>
+                <option value="full-time">Full-time</option>
+                <option value="internship">Internship</option>
+                <option value="part-time">Part-time</option>
+                <option value="contract">Contract</option>
+              </select>
+              <form
+                className="row"
+                style={{ flex: 1 }}
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (joinCode.trim()) navigate(`/jobs/${encodeURIComponent(joinCode.trim())}`);
+                }}
+              >
+                <input
+                  placeholder="Join code (e.g. VRT-A1B2)"
+                  value={joinCode}
+                  onChange={(e) => setJoinCode(e.target.value)}
+                  style={{ flex: 1 }}
+                />
+                <button className="btn ghost small-btn" type="submit">Go</button>
+              </form>
             </div>
           </div>
-          <button className="btn ghost small-btn" onClick={() => setShowPractice((v) => !v)}>
-            {showPractice ? "Close practice" : "Practice interview"}
-          </button>
-        </div>
 
-        {showPractice && (
-          <form className="stack" style={{ marginTop: 16, paddingTop: 16, borderTop: "1px solid var(--border)" }} onSubmit={startPractice}>
-            <div className="two-col">
-              <input
-                placeholder="Target role (e.g. Frontend Developer)"
-                value={practice.role}
-                onChange={(e) => setPractice({ ...practice, role: e.target.value })}
-                required
-              />
-              <select
-                value={practice.experience}
-                onChange={(e) => setPractice({ ...practice, experience: e.target.value })}
-              >
-                {Object.entries(EXPERIENCE_LABEL).map(([v, l]) => (
-                  <option key={v} value={v}>{l}</option>
-                ))}
-              </select>
+          {loading ? (
+            <div className="job-grid">
+              <div className="skeleton-card" />
+              <div className="skeleton-card" />
+              <div className="skeleton-card" />
             </div>
-            <input
-              placeholder="Skills or focus topics (optional, comma-separated)"
-              value={practice.skills}
-              onChange={(e) => setPractice({ ...practice, skills: e.target.value })}
-            />
-            <textarea
-              rows={3}
-              placeholder="Optional job description to practice against..."
-              value={practice.description}
-              onChange={(e) => setPractice({ ...practice, description: e.target.value })}
-            />
-            <div className="filter-bar">
-              {["hr", "technical", "behavioral"].map((r) => (
-                <button
-                  key={r}
-                  type="button"
-                  className={`pill-btn ${practice.rounds.includes(r) ? "active" : ""}`}
-                  onClick={() => togglePracticeRound(r)}
-                >
-                  {r === "hr" ? "HR round" : r === "technical" ? "Technical round" : "Behavioral round"}
-                </button>
+          ) : visible.length === 0 ? (
+            <p className="muted" style={{ margin: 0 }}>No open jobs match your filters.</p>
+          ) : (
+            <div className="job-grid">
+              {visible.map((job) => (
+                <div className="job-card" key={job._id}>
+                  <h3>
+                    <Link to={`/jobs/${job._id}`} style={{ color: "inherit", textDecoration: "none" }}>
+                      {job.title}
+                    </Link>
+                  </h3>
+                  <div className="muted small" style={{ margin: 0 }}>
+                    {job.company} · {job.location} · {job.jobType}
+                  </div>
+                  <p className="job-desc">{job.description}</p>
+                  <div className="chips" style={{ margin: 0 }}>
+                    <span className="tag">{EXPERIENCE_LABEL[job.experience]}</span>
+                    {job.salary && <span className="tag">{job.salary}</span>}
+                    {job.skills.slice(0, 3).map((s) => (
+                      <span className="tag" key={s}>{s}</span>
+                    ))}
+                  </div>
+                  <div className="actions">
+                    {jobAction(job)}
+                    <Link className="btn ghost small-btn" to={`/jobs/${job._id}`}>Details</Link>
+                  </div>
+                </div>
               ))}
-              <select
-                style={{ width: "auto", marginBottom: 0 }}
-                value={practice.mode}
-                onChange={(e) => setPractice({ ...practice, mode: e.target.value })}
-              >
-                <option value="dynamic">Dynamic length</option>
-                <option value="fixed">Fixed length</option>
-              </select>
             </div>
+          )}
+        </div>
+      )}
+
+      {tab === "applications" && (
+        <div className="card glass-card fade-in">
+          <h3 style={{ marginTop: 0 }}>Your applications</h3>
+          {apps.length === 0 ? (
+            <p className="muted" style={{ margin: 0 }}>
+              You have not applied to any job yet. Browse open roles to get started.
+            </p>
+          ) : (
+            apps.map((a) => (
+              <div className="history-row" key={a._id}>
+                <div style={{ flex: 1 }}>
+                  <div>
+                    <strong>{a.job?.title || "Job removed"}</strong>{" "}
+                    <span className="muted small">{a.job?.company}</span>
+                  </div>
+                  <div className="muted small">
+                    {STATUS_LABEL[a.status]} · resume match {a.match?.score ?? 0}% · {dateOf(a.createdAt)}
+                  </div>
+                </div>
+                {a.status === "eligible" && (
+                  <Link className="btn small-btn" to={`/lobby/${a._id}`}>Start interview</Link>
+                )}
+                {a.status !== "eligible" && a.interview && (
+                  <Link className="btn ghost small-btn" to={`/interview/${a.interview}/report`}>
+                    {a.job?.showCandidateReport ? "View report" : "View status"}
+                  </Link>
+                )}
+              </div>
+            ))
+          )}
+        </div>
+      )}
+
+      {tab === "practice" && (
+        <form className="card glass-card stack fade-in" onSubmit={startPractice}>
+          <div>
+            <h3 style={{ margin: "0 0 4px" }}>Practice Studio</h3>
+            <p className="muted small" style={{ margin: 0 }}>
+              Choose your target role, optional job description, and which rounds you want to practice. Full AI feedback &amp; scorecards are unlocked immediately afterwards.
+            </p>
+          </div>
+          <div className="two-col">
+            <input
+              placeholder="Target role (e.g. Frontend Developer)"
+              value={practice.role}
+              onChange={(e) => setPractice({ ...practice, role: e.target.value })}
+              required
+            />
+            <select
+              value={practice.experience}
+              onChange={(e) => setPractice({ ...practice, experience: e.target.value })}
+            >
+              {Object.entries(EXPERIENCE_LABEL).map(([v, l]) => (
+                <option key={v} value={v}>{l}</option>
+              ))}
+            </select>
+          </div>
+          <input
+            placeholder="Skills or focus topics (optional, comma-separated)"
+            value={practice.skills}
+            onChange={(e) => setPractice({ ...practice, skills: e.target.value })}
+          />
+          <textarea
+            rows={4}
+            placeholder="Optional job description to practice against..."
+            value={practice.description}
+            onChange={(e) => setPractice({ ...practice, description: e.target.value })}
+          />
+          <div className="filter-bar">
+            {["hr", "technical", "behavioral"].map((r) => (
+              <button
+                key={r}
+                type="button"
+                className={`pill-btn ${practice.rounds.includes(r) ? "active" : ""}`}
+                onClick={() => togglePracticeRound(r)}
+              >
+                {r === "hr" ? "HR round" : r === "technical" ? "Technical round" : "Behavioral round"}
+              </button>
+            ))}
+            <select
+              style={{ width: "auto", marginBottom: 0 }}
+              value={practice.mode}
+              onChange={(e) => setPractice({ ...practice, mode: e.target.value })}
+            >
+              <option value="dynamic">Dynamic length</option>
+              <option value="fixed">Fixed length</option>
+            </select>
+          </div>
+          <div>
             <button className="btn" disabled={practiceBusy}>
               {practiceBusy ? "Preparing practice questions..." : "Start practice interview"}
             </button>
-          </form>
-        )}
-
-        <form
-          className="row"
-          style={{ marginTop: 16 }}
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (joinCode.trim()) navigate(`/jobs/${encodeURIComponent(joinCode.trim())}`);
-          }}
-        >
-          <input
-            placeholder="Join by job code (e.g. VRT-A1B2)"
-            value={joinCode}
-            onChange={(e) => setJoinCode(e.target.value)}
-          />
-          <button className="btn ghost small-btn" type="submit">Open code</button>
+          </div>
         </form>
+      )}
 
-        <input
-          placeholder="Search by title, company or skill"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          style={{ marginTop: 12, marginBottom: 16 }}
-        />
-        {visible.length === 0 && <p className="muted">No open jobs right now.</p>}
-        <div className="job-grid">
-          {visible.map((job) => (
-            <div className="job-card" key={job._id}>
-              <h3>
-                <Link to={`/jobs/${job._id}`} style={{ color: "inherit", textDecoration: "none" }}>
-                  {job.title}
-                </Link>
-              </h3>
-              <div className="muted small" style={{ margin: 0 }}>
-                {job.company} · {job.location} · {job.jobType}
-              </div>
-              <p className="job-desc">{job.description}</p>
-              <div className="chips" style={{ margin: 0 }}>
-                <span className="tag">{EXPERIENCE_LABEL[job.experience]}</span>
-                {job.skills.slice(0, 4).map((s) => (
-                  <span className="tag" key={s}>{s}</span>
-                ))}
-              </div>
-              <div>{jobAction(job)}</div>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      <div className="card">
-        <h3 style={{ marginTop: 0 }}>Your applications</h3>
-        {apps.length === 0 && <p className="muted">You have not applied to any job yet.</p>}
-        {apps.map((a) => (
-          <div className="history-row" key={a._id}>
-            <div style={{ flex: 1 }}>
-              <div>
-                {a.job?.title || "Job removed"}{" "}
-                <span className="muted small"> {a.job?.company}</span>
-              </div>
-              <div className="muted small">
-                {STATUS_LABEL[a.status]} · resume match {a.match?.score ?? 0}% · {dateOf(a.createdAt)}
-              </div>
-            </div>
-            {a.status === "eligible" && (
-              <Link className="btn small-btn" to={`/lobby/${a._id}`}>Start interview</Link>
-            )}
-            {a.status !== "eligible" && a.interview && (
-              <Link className="btn ghost small-btn" to={`/interview/${a.interview}/report`}>
-                {a.job?.showCandidateReport ? "View report" : "View status"}
-              </Link>
+      {tab === "history" && (
+        <div className="card glass-card fade-in">
+          <div className="row" style={{ justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
+            <h3 style={{ margin: 0 }}>Your interview history</h3>
+            {history.length > 0 && (
+              <button className="btn ghost small-btn" onClick={clearAll}>Clear history</button>
             )}
           </div>
-        ))}
-      </div>
-
-      <div className="card">
-        <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
-          <h3 style={{ margin: 0 }}>Your interview history</h3>
-          {history.length > 0 && (
-            <button className="btn ghost small-btn" onClick={clearAll}>Clear history</button>
+          {history.length === 0 ? (
+            <p className="muted" style={{ margin: 0 }}>No interviews yet.</p>
+          ) : (
+            history.map((i) => (
+              <div className="history-row" key={i._id}>
+                <Link
+                  to={i.status === "completed" ? `/interview/${i._id}/report` : `/interview/${i._id}`}
+                >
+                  <div>
+                    <strong>{i.role}</strong>{" "}
+                    {i.isPractice && <span className="tag">Practice</span>}
+                    {i.experience && <span className="tag">{EXPERIENCE_LABEL[i.experience]}</span>}
+                    <span className="muted small"> {dateOf(i.createdAt)}</span>
+                  </div>
+                  <div className="muted small">
+                    {i.status === "completed"
+                      ? i.canViewReport
+                        ? "Completed · view report"
+                        : "Submitted · under recruiter review"
+                      : "In progress · continue"}
+                  </div>
+                </Link>
+                <button className="btn ghost small-btn" onClick={() => removeOne(i)}>Remove</button>
+              </div>
+            ))
           )}
         </div>
-        {error && <div className="error" style={{ marginTop: 12 }}>{error}</div>}
-        {history.length === 0 && <p className="muted">No interviews yet.</p>}
-        {history.map((i) => (
-          <div className="history-row" key={i._id}>
-            <Link
-              to={i.status === "completed" ? `/interview/${i._id}/report` : `/interview/${i._id}`}
-            >
-              <div>
-                {i.role}{" "}
-                {i.isPractice && <span className="tag">Practice</span>}
-                {i.experience && <span className="tag">{EXPERIENCE_LABEL[i.experience]}</span>}
-                <span className="muted small"> {dateOf(i.createdAt)}</span>
-              </div>
-              <div className="muted small">
-                {i.status === "completed"
-                  ? i.canViewReport
-                    ? "Completed · view report"
-                    : "Submitted · under recruiter review"
-                  : "In progress · continue"}
-              </div>
-            </Link>
-            <button className="btn ghost small-btn" onClick={() => removeOne(i)}>Remove</button>
-          </div>
-        ))}
-      </div>
-
-      <div className="card danger-zone">
-        <h3 style={{ marginTop: 0 }}>Delete account</h3>
-        <p className="muted small">
-          Removes your account, all interviews and all your data. This cannot be undone.
-        </p>
-        <button className="btn danger small-btn" onClick={deleteAccount}>Delete my account</button>
-      </div>
+      )}
 
       {applyJob && (
         <ApplyModal

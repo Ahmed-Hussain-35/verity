@@ -7,6 +7,7 @@ import User from "../models/User.js";
 import { requireAuth, requireRole } from "../middleware/auth.js";
 import { rateLimit } from "../middleware/rateLimit.js";
 import { fileToText, analyzeResume } from "../services/resume.js";
+import { isEmailConfigured, sendEmail } from "../services/email.js";
 
 const router = Router();
 router.use(requireAuth);
@@ -313,6 +314,7 @@ router.get("/review/:id", requireRole("recruiter"), async (req, res) => {
     res.json({
       _id: app._id,
       status: app.status,
+      emailConfigured: isEmailConfigured(),
       createdAt: app.createdAt,
       updatedAt: app.updatedAt,
       job: {
@@ -362,11 +364,13 @@ router.get("/review/:id/resume", requireRole("recruiter"), async (req, res) => {
 // recruiter: shortlist, reject, clear decision, or save private note
 router.patch("/review/:id", requireRole("recruiter"), async (req, res) => {
   try {
-    const app = await Application.findById(req.params.id).populate("job");
+    const app = await Application.findById(req.params.id)
+      .populate("job")
+      .populate("candidate", "name email");
     if (!app || !app.job || String(app.job.recruiter) !== req.user.id)
       return res.status(404).json({ error: "Application not found" });
 
-    const { status, recruiterNote } = req.body || {};
+    const { status, recruiterNote, notifyCandidate } = req.body || {};
     if (status !== undefined) {
       if (status === "shortlisted" || status === "rejected") {
         app.status = status;
@@ -389,7 +393,59 @@ router.patch("/review/:id", requireRole("recruiter"), async (req, res) => {
     }
 
     await app.save();
-    res.json({ _id: app._id, status: app.status, recruiterNote: app.recruiterNote });
+
+    let emailSent = false;
+    if (notifyCandidate && (status === "shortlisted" || status === "rejected") && app.candidate?.email) {
+      try {
+        const subject =
+          status === "shortlisted"
+            ? `Update on your ${app.job.title} application at ${app.job.company}`
+            : `Your ${app.job.title} application at ${app.job.company}`;
+        const text =
+          status === "shortlisted"
+            ? `Hi ${app.candidate.name},\n\nGreat news! You have been shortlisted for ${app.job.title} at ${app.job.company}. The hiring team will follow up with next steps.\n\nBest,\n${app.job.company}`
+            : `Hi ${app.candidate.name},\n\nThank you for interviewing for ${app.job.title} at ${app.job.company}. We are moving forward with other candidates for this round.\n\nBest,\n${app.job.company}`;
+        const r = await sendEmail({ to: app.candidate.email, subject, text });
+        emailSent = Boolean(r.sent);
+      } catch {
+        // Decision still saves cleanly even if email fails
+      }
+    }
+
+    res.json({ _id: app._id, status: app.status, recruiterNote: app.recruiterNote, emailSent });
+  } catch (e) {
+    if (e.name === "CastError") return res.status(400).json({ error: "Invalid application id" });
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// recruiter: send custom email to candidate (or provide mailto fallback if unconfigured)
+router.post("/review/:id/email", requireRole("recruiter"), async (req, res) => {
+  try {
+    const app = await Application.findById(req.params.id)
+      .populate("job")
+      .populate("candidate", "name email");
+    if (!app || !app.job || String(app.job.recruiter) !== req.user.id)
+      return res.status(404).json({ error: "Application not found" });
+
+    const to = app.candidate?.email || app.extracted?.email;
+    if (!to) return res.status(400).json({ error: "Candidate has no email on file" });
+
+    const subject = String(req.body?.subject || "").trim().slice(0, 180);
+    const message = String(req.body?.message || "").trim().slice(0, 4000);
+    if (!subject || !message)
+      return res.status(400).json({ error: "Subject and message are required" });
+
+    const mailtoUrl = `mailto:${encodeURIComponent(to)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(message)}`;
+    if (!isEmailConfigured()) {
+      return res.status(503).json({
+        error: "Server email is not configured yet. Use your email client instead.",
+        mailtoUrl,
+      });
+    }
+
+    await sendEmail({ to, subject, text: message });
+    res.json({ sent: true, to });
   } catch (e) {
     if (e.name === "CastError") return res.status(400).json({ error: "Invalid application id" });
     res.status(500).json({ error: e.message });

@@ -1,221 +1,3 @@
-/*import { useEffect, useState } from "react";
-import { api } from "../api";
-import Topbar from "../components/Topbar";
-
-const EXPERIENCE_LABEL = {
-  fresher: "Fresher (0 yrs)",
-  "1-3": "1-3 years",
-  "3-5": "3-5 years",
-  "5+": "5+ years",
-};
-const ROUND_LABEL = { hr: "HR round", technical: "Technical round", behavioral: "Behavioral round" };
-
-const EMPTY = {
-  title: "",
-  company: "",
-  location: "",
-  jobType: "full-time",
-  experience: "fresher",
-  description: "",
-  skills: "",
-  minCgpa: "",
-  atsCutoff: 50,
-  rounds: ["hr", "technical", "behavioral"],
-  mode: "dynamic",
-};
-
-export default function RecruiterHome() {
-  const [jobs, setJobs] = useState([]);
-  const [form, setForm] = useState(EMPTY);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [showForm, setShowForm] = useState(false);
-
-  const load = () => api("/api/jobs/mine").then(setJobs).catch(() => {});
-  useEffect(() => {
-    load();
-  }, []);
-
-  const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
-  const toggleRound = (r) =>
-    setForm({
-      ...form,
-      rounds: form.rounds.includes(r) ? form.rounds.filter((x) => x !== r) : [...form.rounds, r],
-    });
-
-  async function create(e) {
-    e.preventDefault();
-    setError("");
-    setBusy(true);
-    try {
-      await api("/api/jobs", { method: "POST", body: form });
-      setForm(EMPTY);
-      setShowForm(false);
-      await load();
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function toggleStatus(job) {
-    await api(`/api/jobs/${job._id}`, {
-      method: "PATCH",
-      body: { status: job.status === "open" ? "closed" : "open" },
-    });
-    load();
-  }
-
-  async function remove(job) {
-    if (!window.confirm(`Delete "${job.title}"? This cannot be undone.`)) return;
-    await api(`/api/jobs/${job._id}`, { method: "DELETE" });
-    load();
-  }
-
-  return (
-    <div className="page">
-      <Topbar />
-
-      <div className="card">
-        <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
-          <h2 style={{ margin: 0 }}>Your job postings</h2>
-          <button className="btn" onClick={() => setShowForm(!showForm)}>
-            {showForm ? "Cancel" : "Post a job"}
-          </button>
-        </div>
-      </div>
-
-      {showForm && (
-        <form className="card stack" onSubmit={create}>
-          <h3 style={{ margin: 0 }}>New job</h3>
-          <div className="two-col">
-            <input placeholder="Job title (e.g. Backend Developer)" value={form.title} onChange={set("title")} required />
-            <input placeholder="Company" value={form.company} onChange={set("company")} required />
-          </div>
-          <div className="two-col">
-            <input placeholder="Location (default Remote)" value={form.location} onChange={set("location")} />
-            <select value={form.jobType} onChange={set("jobType")}>
-              <option value="full-time">Full-time</option>
-              <option value="internship">Internship</option>
-              <option value="part-time">Part-time</option>
-              <option value="contract">Contract</option>
-            </select>
-          </div>
-          <textarea
-            rows={7}
-            placeholder="Job description: responsibilities, requirements, nice-to-haves. The AI uses this to check resumes and to shape the interview questions."
-            value={form.description}
-            onChange={set("description")}
-            required
-          />
-          <input
-            placeholder="Required skills, separated by commas (optional, AI also reads the description)"
-            value={form.skills}
-            onChange={set("skills")}
-          />
-          <div className="two-col">
-            <select value={form.experience} onChange={set("experience")}>
-              {Object.entries(EXPERIENCE_LABEL).map(([v, l]) => (
-                <option key={v} value={v}>{l}</option>
-              ))}
-            </select>
-            <input
-              type="number"
-              step="0.1"
-              min="0"
-              max="10"
-              placeholder="Minimum CGPA (optional)"
-              value={form.minCgpa}
-              onChange={set("minCgpa")}
-            />
-          </div>
-
-          <div className="field-label">Resume match cutoff: {form.atsCutoff}%</div>
-          <input
-            type="range"
-            min="0"
-            max="100"
-            value={form.atsCutoff}
-            onChange={set("atsCutoff")}
-          />
-          <p className="muted small" style={{ margin: 0 }}>
-            Candidates whose resume scores below this are told their resume does not match and cannot start the interview.
-          </p>
-
-          <div className="field-label">Interview rounds</div>
-          <div className="round-grid">
-            {Object.entries(ROUND_LABEL).map(([key, label]) => (
-              <label key={key} className={`round-card ${form.rounds.includes(key) ? "on" : ""}`}>
-                <span className="round-head">
-                  <input type="checkbox" checked={form.rounds.includes(key)} onChange={() => toggleRound(key)} />
-                  <span>{label}</span>
-                </span>
-              </label>
-            ))}
-          </div>
-
-          <div className="field-label">Number of questions</div>
-          <div className="round-grid">
-            <label className={`round-card ${form.mode === "fixed" ? "on" : ""}`}>
-              <span className="round-head">
-                <input type="radio" name="mode" checked={form.mode === "fixed"} onChange={() => setForm({ ...form, mode: "fixed" })} />
-                <span>Fixed</span>
-              </span>
-              <p className="muted small">Every candidate gets the same number of questions.</p>
-            </label>
-            <label className={`round-card ${form.mode === "dynamic" ? "on" : ""}`}>
-              <span className="round-head">
-                <input type="radio" name="mode" checked={form.mode === "dynamic"} onChange={() => setForm({ ...form, mode: "dynamic" })} />
-                <span>Dynamic</span>
-              </span>
-              <p className="muted small">The AI asks more or fewer questions depending on each candidate's answers.</p>
-            </label>
-          </div>
-
-          {error && <div className="error">{error}</div>}
-          <button className="btn" disabled={busy}>{busy ? "Posting..." : "Post job"}</button>
-        </form>
-      )}
-
-      {jobs.length === 0 && !showForm && (
-        <div className="card">
-          <p className="muted" style={{ margin: 0 }}>No jobs yet. Click "Post a job" to create your first one.</p>
-        </div>
-      )}
-
-      {jobs.map((job) => (
-        <div className="card" key={job._id}>
-          <div className="row" style={{ justifyContent: "space-between", alignItems: "flex-start" }}>
-            <div>
-              <h3 style={{ margin: "0 0 4px" }}>{job.title}</h3>
-              <div className="muted">
-                {job.company} · {job.location} · {job.jobType}
-              </div>
-            </div>
-            <span className={`chip ${job.status === "closed" ? "warn" : ""}`}>{job.status}</span>
-          </div>
-          <div className="chips">
-            <span className="tag">{EXPERIENCE_LABEL[job.experience]}</span>
-            <span className="tag">{job.interview.mode}</span>
-            <span className="tag">{job.interview.rounds.map((r) => ROUND_LABEL[r]).join(" + ")}</span>
-            <span className="tag">match cutoff {job.atsCutoff}%</span>
-            {job.minCgpa != null && <span className="tag">min CGPA {job.minCgpa}</span>}
-          </div>
-          <div className="actions">
-            <button className="btn ghost small-btn" onClick={() => toggleStatus(job)}>
-              {job.status === "open" ? "Close job" : "Reopen job"}
-            </button>
-            <button className="btn danger small-btn" onClick={() => remove(job)}>Delete</button>
-          </div>
-        </div>
-      ))}
-    </div>
-  );
-}
-
-*/
-
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api";
@@ -258,15 +40,21 @@ const EMPTY = {
 export default function RecruiterHome() {
   const { confirm, toast } = useUI();
   const [jobs, setJobs] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [view, setView] = useState("list"); // list | form
+  const [search, setSearch] = useState("");
   const [form, setForm] = useState(EMPTY);
   const [editingId, setEditingId] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [showForm, setShowForm] = useState(false);
   const [showMore, setShowMore] = useState(false);
   const [parsing, setParsing] = useState(false);
 
-  const load = () => api("/api/jobs/mine").then(setJobs).catch(() => {});
+  const load = () =>
+    api("/api/jobs/mine")
+      .then(setJobs)
+      .catch(() => {})
+      .finally(() => setLoading(false));
 
   useEffect(() => {
     load();
@@ -285,19 +73,12 @@ export default function RecruiterHome() {
   async function importJD(e) {
     const file = e.target.files[0];
     if (!file) return;
-
     setError("");
     setParsing(true);
-
     try {
       const body = new FormData();
       body.append("jd", file);
-
-      const d = await api("/api/jobs/parse-jd", {
-        method: "POST",
-        body,
-      });
-
+      const d = await api("/api/jobs/parse-jd", { method: "POST", body });
       setForm((f) => ({
         ...f,
         title: d.title || f.title,
@@ -309,6 +90,7 @@ export default function RecruiterHome() {
         skills: d.skills?.length ? d.skills.join(", ") : f.skills,
         minCgpa: d.minCgpa === "" ? f.minCgpa : d.minCgpa,
       }));
+      toast("Job description parsed", "ok");
     } catch (err) {
       setError(err.message);
     } finally {
@@ -317,7 +99,7 @@ export default function RecruiterHome() {
     }
   }
 
-  async function create(e) {
+  async function saveJob(e) {
     e.preventDefault();
     setError("");
     const skillList = String(form.skills || "")
@@ -329,7 +111,6 @@ export default function RecruiterHome() {
       return;
     }
     setBusy(true);
-
     try {
       if (editingId) {
         await api(`/api/jobs/${editingId}`, { method: "PATCH", body: form });
@@ -340,14 +121,22 @@ export default function RecruiterHome() {
       }
       setForm(EMPTY);
       setEditingId(null);
-      setShowForm(false);
       setShowMore(false);
+      setView("list");
       await load();
     } catch (err) {
       setError(err.message);
     } finally {
       setBusy(false);
     }
+  }
+
+  function openNew() {
+    setError("");
+    setEditingId(null);
+    setForm(EMPTY);
+    setShowMore(false);
+    setView("form");
   }
 
   function startEdit(job) {
@@ -373,8 +162,7 @@ export default function RecruiterHome() {
       showCandidateReport: job.showCandidateReport === true,
     });
     setShowMore(Boolean(job.salary || job.requirements || job.responsibilities || job.deadline || job.openings > 1));
-    setShowForm(true);
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    setView("form");
   }
 
   function duplicateJob(job) {
@@ -396,10 +184,7 @@ export default function RecruiterHome() {
     setError("");
     try {
       const next = job.status === "open" ? "closed" : "open";
-      await api(`/api/jobs/${job._id}`, {
-        method: "PATCH",
-        body: { status: next },
-      });
+      await api(`/api/jobs/${job._id}`, { method: "PATCH", body: { status: next } });
       toast(`Job ${next}`, "info");
       load();
     } catch (err) {
@@ -425,43 +210,81 @@ export default function RecruiterHome() {
     }
   }
 
+  const totalApplicants = jobs.reduce((s, j) => s + (j.applicantCount || 0), 0);
+  const totalInterviewed = jobs.reduce((s, j) => s + (j.interviewedCount || 0), 0);
+  const openCount = jobs.filter((j) => j.status === "open").length;
+
+  const q = search.trim().toLowerCase();
+  const visibleJobs = jobs.filter(
+    (j) =>
+      !q ||
+      j.title.toLowerCase().includes(q) ||
+      j.company.toLowerCase().includes(q) ||
+      (j.joinCode || "").toLowerCase().includes(q)
+  );
+
   return (
-    <div className="page">
+    <div className="page page-wide">
       <Topbar />
 
-      <div className="card">
-        <div
-          className="row"
-          style={{ justifyContent: "space-between", alignItems: "center" }}
-        >
-          <h2 style={{ margin: 0 }}>Your job postings</h2>
-          <button
-            className="btn"
-            onClick={() => {
-              if (showForm) {
-                setShowForm(false);
-                setEditingId(null);
-                setForm(EMPTY);
-              } else {
-                setEditingId(null);
-                setForm(EMPTY);
-                setShowForm(true);
-              }
-            }}
-          >
-            {showForm ? "Cancel" : "Post a job"}
-          </button>
+      <div className="card glass-card stack">
+        <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
+          <div>
+            <h2 style={{ margin: "0 0 4px" }}>Recruiter Workspace</h2>
+            <p className="muted small" style={{ margin: 0 }}>
+              Manage open roles, review ranked candidate scorecards, and share join codes.
+            </p>
+          </div>
+          <div className="tab-strip">
+            <button
+              type="button"
+              className={`tab-btn ${view === "list" ? "active" : ""}`}
+              onClick={() => setView("list")}
+            >
+              Job Postings ({jobs.length})
+            </button>
+            <button
+              type="button"
+              className={`tab-btn ${view === "form" ? "active" : ""}`}
+              onClick={openNew}
+            >
+              {editingId ? "Edit Job" : "+ Post a Job"}
+            </button>
+          </div>
+        </div>
+
+        <div className="stat-grid">
+          <div className="stat-box">
+            <div className="muted small" style={{ margin: 0 }}>Total postings</div>
+            <div className="stat-val">{jobs.length}</div>
+          </div>
+          <div className="stat-box">
+            <div className="muted small" style={{ margin: 0 }}>Open roles</div>
+            <div className="stat-val">{openCount}</div>
+          </div>
+          <div className="stat-box">
+            <div className="muted small" style={{ margin: 0 }}>Total applicants</div>
+            <div className="stat-val">{totalApplicants}</div>
+          </div>
+          <div className="stat-box">
+            <div className="muted small" style={{ margin: 0 }}>Interviews completed</div>
+            <div className="stat-val">{totalInterviewed}</div>
+          </div>
         </div>
       </div>
 
-      {showForm && (
-        <form className="card stack" onSubmit={create}>
-          <h3 style={{ margin: 0 }}>{editingId ? "Edit job" : "New job"}</h3>
+      {view === "form" ? (
+        <form className="card glass-card stack fade-in" onSubmit={saveJob}>
+          <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
+            <h3 style={{ margin: 0 }}>{editingId ? "Edit job" : "Create new job"}</h3>
+            <button type="button" className="btn ghost small-btn" onClick={() => setView("list")}>
+              ← Back to postings
+            </button>
+          </div>
 
           <div className="upload-box">
             <div className="field-label">
-              Have the job description as a file? Upload it and the form fills
-              itself.
+              Have the job description as a PDF or Word file? Upload it to auto-fill.
             </div>
             <input
               type="file"
@@ -469,11 +292,7 @@ export default function RecruiterHome() {
               onChange={importJD}
               disabled={parsing}
             />
-            {parsing && (
-              <p className="muted small" style={{ margin: 0 }}>
-                Reading the file...
-              </p>
-            )}
+            {parsing && <p className="muted small" style={{ margin: 0 }}>Reading the file...</p>}
           </div>
 
           <div className="two-col">
@@ -506,8 +325,8 @@ export default function RecruiterHome() {
           </div>
 
           <textarea
-            rows={7}
-            placeholder="Job description: responsibilities, requirements, nice-to-haves. The AI uses this to check resumes and to shape the interview questions."
+            rows={6}
+            placeholder="Job description: responsibilities, requirements, nice-to-haves. The AI uses this to check resumes and shape questions."
             value={form.description}
             onChange={set("description")}
             required
@@ -523,9 +342,7 @@ export default function RecruiterHome() {
           <div className="two-col">
             <select value={form.experience} onChange={set("experience")}>
               {Object.entries(EXPERIENCE_LABEL).map(([v, l]) => (
-                <option key={v} value={v}>
-                  {l}
-                </option>
+                <option key={v} value={v}>{l}</option>
               ))}
             </select>
             <input
@@ -539,28 +356,13 @@ export default function RecruiterHome() {
             />
           </div>
 
-          <div className="field-label">
-            Resume match cutoff: {form.atsCutoff}%
-          </div>
-          <input
-            type="range"
-            min="0"
-            max="100"
-            value={form.atsCutoff}
-            onChange={set("atsCutoff")}
-          />
-          <p className="muted small" style={{ margin: 0 }}>
-            Candidates whose resume scores below this are told their resume does
-            not match and cannot start the interview.
-          </p>
+          <div className="field-label">Resume match cutoff: {form.atsCutoff}%</div>
+          <input type="range" min="0" max="100" value={form.atsCutoff} onChange={set("atsCutoff")} />
 
           <div className="field-label">Interview rounds</div>
           <div className="round-grid">
             {Object.entries(ROUND_LABEL).map(([key, label]) => (
-              <label
-                key={key}
-                className={`round-card ${form.rounds.includes(key) ? "on" : ""}`}
-              >
+              <label key={key} className={`round-card ${form.rounds.includes(key) ? "on" : ""}`}>
                 <span className="round-head">
                   <input
                     type="checkbox"
@@ -585,14 +387,9 @@ export default function RecruiterHome() {
                 />
                 <span>Fixed</span>
               </span>
-              <p className="muted small">
-                Every candidate gets the same number of questions.
-              </p>
+              <p className="muted small">Every candidate gets the same number of questions.</p>
             </label>
-
-            <label
-              className={`round-card ${form.mode === "dynamic" ? "on" : ""}`}
-            >
+            <label className={`round-card ${form.mode === "dynamic" ? "on" : ""}`}>
               <span className="round-head">
                 <input
                   type="radio"
@@ -602,10 +399,7 @@ export default function RecruiterHome() {
                 />
                 <span>Dynamic</span>
               </span>
-              <p className="muted small">
-                The AI asks more or fewer questions depending on each candidate's
-                answers.
-              </p>
+              <p className="muted small">AI adapts question count to each candidate's answers.</p>
             </label>
           </div>
 
@@ -632,33 +426,12 @@ export default function RecruiterHome() {
           {showMore && (
             <div className="stack">
               <div className="two-col">
-                <input
-                  placeholder="Salary / stipend (e.g. 8-12 LPA)"
-                  value={form.salary}
-                  onChange={set("salary")}
-                />
-                <input
-                  type="number"
-                  min="1"
-                  max="500"
-                  placeholder="Openings"
-                  value={form.openings}
-                  onChange={set("openings")}
-                />
+                <input placeholder="Salary / stipend (e.g. 8-12 LPA)" value={form.salary} onChange={set("salary")} />
+                <input type="number" min="1" max="500" placeholder="Openings" value={form.openings} onChange={set("openings")} />
               </div>
               <input type="date" value={form.deadline} onChange={set("deadline")} />
-              <textarea
-                rows={3}
-                placeholder="Responsibilities (optional)"
-                value={form.responsibilities}
-                onChange={set("responsibilities")}
-              />
-              <textarea
-                rows={3}
-                placeholder="Requirements / eligibility (optional)"
-                value={form.requirements}
-                onChange={set("requirements")}
-              />
+              <textarea rows={3} placeholder="Responsibilities (optional)" value={form.responsibilities} onChange={set("responsibilities")} />
+              <textarea rows={3} placeholder="Requirements / eligibility (optional)" value={form.requirements} onChange={set("requirements")} />
             </div>
           )}
 
@@ -667,79 +440,77 @@ export default function RecruiterHome() {
             {busy ? "Saving..." : editingId ? "Save changes" : "Post job"}
           </button>
         </form>
-      )}
+      ) : (
+        <div className="stack fade-in">
+          {error && <div className="error">{error}</div>}
 
-      {error && !showForm && <div className="error">{error}</div>}
+          <div className="card glass-card">
+            <input
+              placeholder="Filter postings by title, company, or join code..."
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              style={{ marginBottom: 0 }}
+            />
+          </div>
 
-      {jobs.length === 0 && !showForm && (
-        <div className="card">
-          <p className="muted" style={{ margin: 0 }}>
-            No jobs yet. Click "Post a job" to create your first one.
-          </p>
-        </div>
-      )}
-
-      {jobs.map((job) => (
-        <div className="card" key={job._id}>
-          <div
-            className="row"
-            style={{ justifyContent: "space-between", alignItems: "flex-start" }}
-          >
-            <div>
-              <h3 style={{ margin: "0 0 4px" }}>{job.title}</h3>
-              <div className="muted">
-                {job.company} · {job.location} · {job.jobType}
-              </div>
+          {loading ? (
+            <div className="stack">
+              <div className="skeleton-card" />
+              <div className="skeleton-card" />
             </div>
-            <span className={`chip ${job.status === "closed" ? "warn" : ""}`}>
-              {job.status}
-            </span>
-          </div>
+          ) : visibleJobs.length === 0 ? (
+            <div className="card glass-card">
+              <p className="muted" style={{ margin: 0 }}>
+                {jobs.length === 0
+                  ? 'No jobs yet. Click "+ Post a Job" to create your first one.'
+                  : "No postings match your search."}
+              </p>
+            </div>
+          ) : (
+            visibleJobs.map((job) => (
+              <div className="card glass-card" key={job._id}>
+                <div className="row" style={{ justifyContent: "space-between", alignItems: "flex-start" }}>
+                  <div>
+                    <h3 style={{ margin: "0 0 4px" }}>{job.title}</h3>
+                    <div className="muted small" style={{ margin: 0 }}>
+                      {job.company} · {job.location} · {job.jobType}
+                    </div>
+                  </div>
+                  <span className={`chip ${job.status === "closed" ? "warn" : "ok"}`}>{job.status}</span>
+                </div>
 
-          <div className="chips">
-            <span className="tag">{EXPERIENCE_LABEL[job.experience]}</span>
-            <span className="tag">{job.interview.mode}</span>
-            <span className="tag">
-              {job.interview.rounds.map((r) => ROUND_LABEL[r]).join(" + ")}
-            </span>
-            <span className="tag">match cutoff {job.atsCutoff}%</span>
-            {job.minCgpa != null && (
-              <span className="tag">min CGPA {job.minCgpa}</span>
-            )}
-            <span className="tag">
-              {job.applicantCount ?? 0} {(job.applicantCount ?? 0) === 1 ? "applicant" : "applicants"}
-            </span>
-            {(job.interviewedCount ?? 0) > 0 && (
-              <span className="tag">{job.interviewedCount} interviewed</span>
-            )}
-            {job.joinCode && <span className="tag">Code: {job.joinCode}</span>}
-          </div>
+                <div className="chips">
+                  <span className="tag">{EXPERIENCE_LABEL[job.experience]}</span>
+                  <span className="tag">{job.interview.mode}</span>
+                  <span className="tag">{job.interview.rounds.map((r) => ROUND_LABEL[r]).join(" + ")}</span>
+                  <span className="tag">cutoff {job.atsCutoff}%</span>
+                  {job.minCgpa != null && <span className="tag">min CGPA {job.minCgpa}</span>}
+                  <span className="tag">
+                    {job.applicantCount ?? 0} {(job.applicantCount ?? 0) === 1 ? "applicant" : "applicants"}
+                  </span>
+                  {(job.interviewedCount ?? 0) > 0 && (
+                    <span className="tag">{job.interviewedCount} interviewed</span>
+                  )}
+                  {job.joinCode && <span className="tag mono">{job.joinCode}</span>}
+                </div>
 
-          <div className="actions">
-            <Link className="btn small-btn" to={`/jobs/${job._id}/applicants`}>
-              View applicants
-            </Link>
-            <button className="btn ghost small-btn" onClick={() => startEdit(job)}>
-              Edit
-            </button>
-            <button className="btn ghost small-btn" onClick={() => duplicateJob(job)}>
-              Duplicate
-            </button>
-            <button className="btn ghost small-btn" onClick={() => copyShareLink(job)}>
-              Copy link
-            </button>
-            <button
-              className="btn ghost small-btn"
-              onClick={() => toggleStatus(job)}
-            >
-              {job.status === "open" ? "Close job" : "Reopen job"}
-            </button>
-            <button className="btn danger small-btn" onClick={() => remove(job)}>
-              Delete
-            </button>
-          </div>
+                <div className="actions">
+                  <Link className="btn small-btn" to={`/jobs/${job._id}/applicants`}>
+                    View applicants
+                  </Link>
+                  <button className="btn ghost small-btn" onClick={() => startEdit(job)}>Edit</button>
+                  <button className="btn ghost small-btn" onClick={() => duplicateJob(job)}>Duplicate</button>
+                  <button className="btn ghost small-btn" onClick={() => copyShareLink(job)}>Copy link</button>
+                  <button className="btn ghost small-btn" onClick={() => toggleStatus(job)}>
+                    {job.status === "open" ? "Close job" : "Reopen job"}
+                  </button>
+                  <button className="btn danger small-btn" onClick={() => remove(job)}>Delete</button>
+                </div>
+              </div>
+            ))
+          )}
         </div>
-      ))}
+      )}
     </div>
   );
 }

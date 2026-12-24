@@ -1,6 +1,7 @@
 import Interview from "../models/Interview.js";
 import Job from "../models/Job.js";
 import Application from "../models/Application.js";
+import crypto from "node:crypto";
 import { Router } from "express";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
@@ -8,10 +9,17 @@ import multer from "multer";
 import { OAuth2Client } from "google-auth-library";
 import User from "../models/User.js";
 import { requireAuth } from "../middleware/auth.js";
+import { rateLimit } from "../middleware/rateLimit.js";
 import { fileToText } from "../services/resume.js";
+import { isEmailConfigured, sendEmail } from "../services/email.js";
 
 const router = Router();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } });
+const resetLimit = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 5,
+  message: "Too many password reset requests. Please try again in 15 minutes.",
+});
 
 const sign = (u) =>
   jwt.sign({ id: u._id, role: u.role, name: u.name }, process.env.JWT_SECRET, { expiresIn: "7d" });
@@ -104,6 +112,65 @@ router.post("/google", async (req, res) => {
     res.json({ token: sign(user), user: publicUser(user) });
   } catch {
     res.status(401).json({ error: "Google sign-in failed" });
+  }
+});
+
+router.post("/forgot-password", resetLimit, async (req, res) => {
+  try {
+    const email = String(req.body?.email || "").trim().toLowerCase();
+    if (!email) return res.status(400).json({ error: "Enter your account email" });
+
+    if (!isEmailConfigured()) {
+      return res.status(503).json({
+        error: "Password reset email is not configured on this server yet.",
+      });
+    }
+
+    const user = await User.findOne({ email });
+    if (user) {
+      const rawToken = crypto.randomBytes(24).toString("hex");
+      user.resetTokenHash = crypto.createHash("sha256").update(rawToken).digest("hex");
+      user.resetExpires = new Date(Date.now() + 15 * 60 * 1000);
+      await user.save();
+
+      const base = (process.env.FRONTEND_URL || "http://localhost:5173").replace(/\/+$/, "");
+      const link = `${base}/reset-password?token=${rawToken}`;
+      await sendEmail({
+        to: user.email,
+        subject: "Reset your Verity password",
+        text: `Hi ${user.name},\n\nUse this link within 15 minutes to reset your Verity password:\n${link}\n\nIf you did not request this, ignore this email.`,
+      });
+    }
+
+    res.json({ message: "If an account exists for that email, a reset link has been sent." });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+router.post("/reset-password", resetLimit, async (req, res) => {
+  try {
+    const { token, newPassword } = req.body || {};
+    if (!token || !newPassword || String(newPassword).length < 6) {
+      return res.status(400).json({ error: "Valid reset token and password (min 6 chars) required" });
+    }
+
+    const hash = crypto.createHash("sha256").update(String(token)).digest("hex");
+    const user = await User.findOne({
+      resetTokenHash: hash,
+      resetExpires: { $gt: new Date() },
+    }).select("+resetTokenHash +resetExpires");
+
+    if (!user) return res.status(400).json({ error: "Reset link is invalid or expired" });
+
+    user.password = await bcrypt.hash(String(newPassword), 10);
+    user.resetTokenHash = undefined;
+    user.resetExpires = undefined;
+    await user.save();
+
+    res.json({ reset: true });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
   }
 });
 

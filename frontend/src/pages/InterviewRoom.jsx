@@ -542,8 +542,27 @@ export default function InterviewRoom() {
       </div>
 
       {current ? (
-        <div className="card room-card stack">
-          <div className="round-title" style={{ marginTop: 0 }}>{ROUND_LABEL[current.round]}</div>
+        <div className={`card glass-card room-card stack cinema-stage ${aiState === "listening" ? "cinema-listening" : ""}`}>
+          <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
+            <div className="round-title" style={{ margin: 0 }}>{ROUND_LABEL[current.round]}</div>
+            <div className="round-stepper">
+              {["hr", "technical", "behavioral"]
+                .filter((r) => interview.questions.some((q) => q.round === r))
+                .map((r) => {
+                  const rQs = interview.questions.filter((q) => q.round === r);
+                  const allDone = rQs.every((q) => q.answered);
+                  const isCurr = current.round === r;
+                  return (
+                    <span
+                      key={r}
+                      className={`step-pill ${allDone ? "done" : isCurr ? "current" : ""}`}
+                    >
+                      {r === "hr" ? "HR" : r === "technical" ? "Technical" : "Behavioral"}
+                    </span>
+                  );
+                })}
+            </div>
+          </div>
           <h2 className="q-text">{current.text}</h2>
 
           {voiceMode ? (

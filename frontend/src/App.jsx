@@ -2,6 +2,8 @@ import { Routes, Route, Navigate } from "react-router-dom";
 import { useAuth } from "./AuthContext";
 import Landing from "./pages/Landing";
 import Auth from "./pages/Auth";
+import ForgotPassword from "./pages/ForgotPassword";
+import ResetPassword from "./pages/ResetPassword";
 import RecruiterHome from "./pages/RecruiterHome";
 import Applicants from "./pages/Applicants";
 import ApplicantDetail from "./pages/ApplicantDetail";
@@ -28,6 +30,8 @@ export default function App() {
   return (
     <Routes>
       <Route path="/login" element={user ? <Navigate to="/" /> : <Auth />} />
+      <Route path="/forgot-password" element={<ForgotPassword />} />
+      <Route path="/reset-password" element={<ResetPassword />} />
       <Route path="/" element={user ? <Home /> : <Landing />} />
       <Route path="/jobs/:idOrCode" element={<JobPublic />} />
       <Route path="/profile" element={guard(<Profile />)} />

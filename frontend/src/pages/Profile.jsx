@@ -10,6 +10,7 @@ export default function Profile() {
   const { confirm, promptModal, toast } = useUI();
   const navigate = useNavigate();
 
+  const [tab, setTab] = useState("info"); // info | resume | security | privacy
   const [form, setForm] = useState({
     name: "",
     headline: "",
@@ -205,12 +206,11 @@ export default function Profile() {
   const savedName = user?.profile?.savedResumeName;
 
   return (
-    <div className="page">
+    <div className="page page-wide">
       <Topbar />
 
-      <div className="card">
-        <Link className="muted small" to="/">← Back to dashboard</Link>
-        <div className="row" style={{ justifyContent: "space-between", alignItems: "center", marginTop: 8 }}>
+      <div className="card glass-card">
+        <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
           <div>
             <h2 style={{ margin: "0 0 4px" }}>{user?.name}</h2>
             <div className="muted small" style={{ margin: 0 }}>
@@ -218,82 +218,95 @@ export default function Profile() {
               {user?.hasGoogle ? " · Google linked" : ""}
             </div>
           </div>
-          <div className="actions">
-            <Link className="btn ghost small-btn" to="/proctor-lab">
-              Proctor Model Lab
-            </Link>
+          <div className="tab-strip">
+            <button type="button" className={`tab-btn ${tab === "info" ? "active" : ""}`} onClick={() => setTab("info")}>
+              Profile Info
+            </button>
+            {user?.role === "candidate" && (
+              <button type="button" className={`tab-btn ${tab === "resume" ? "active" : ""}`} onClick={() => setTab("resume")}>
+                Saved Resume
+              </button>
+            )}
+            <button type="button" className={`tab-btn ${tab === "security" ? "active" : ""}`} onClick={() => setTab("security")}>
+              Security
+            </button>
+            <button type="button" className={`tab-btn ${tab === "privacy" ? "active" : ""}`} onClick={() => setTab("privacy")}>
+              Account &amp; Privacy
+            </button>
           </div>
         </div>
       </div>
 
-      <form className="card stack" onSubmit={saveProfile}>
-        <div className="round-title" style={{ marginTop: 0 }}>Profile details</div>
-        <div className="two-col">
-          <input placeholder="Full name" value={form.name} onChange={set("name")} required />
-          <input
-            placeholder={user?.role === "recruiter" ? "Headline (e.g. Tech Recruiter)" : "Headline (e.g. Final-year CSE Student)"}
-            value={form.headline}
-            onChange={set("headline")}
-          />
-        </div>
-        <div className="two-col">
-          <input placeholder="Location (e.g. Hyderabad, India)" value={form.location} onChange={set("location")} />
-          <input placeholder="Phone number" value={form.phone} onChange={set("phone")} />
-        </div>
-
-        {user?.role === "recruiter" ? (
-          <input placeholder="Company name" value={form.company} onChange={set("company")} />
-        ) : (
-          <>
-            <div className="two-col">
-              <input placeholder="Education (e.g. B.E. CSE, Osmania University)" value={form.education} onChange={set("education")} />
-              <input
-                type="number"
-                min="0"
-                max="50"
-                placeholder="Years of experience"
-                value={form.experienceYears}
-                onChange={set("experienceYears")}
-              />
-            </div>
+      {tab === "info" && (
+        <form className="card glass-card stack fade-in" onSubmit={saveProfile}>
+          <div className="round-title" style={{ marginTop: 0 }}>Profile details</div>
+          <div className="two-col">
+            <input placeholder="Full name" value={form.name} onChange={set("name")} required />
             <input
-              placeholder="Skills (comma-separated, e.g. React, Node.js, MongoDB)"
-              value={form.skills}
-              onChange={set("skills")}
+              placeholder={user?.role === "recruiter" ? "Headline (e.g. Tech Recruiter)" : "Headline (e.g. Final-year CSE Student)"}
+              value={form.headline}
+              onChange={set("headline")}
             />
-          </>
-        )}
+          </div>
+          <div className="two-col">
+            <input placeholder="Location (e.g. Hyderabad, India)" value={form.location} onChange={set("location")} />
+            <input placeholder="Phone number" value={form.phone} onChange={set("phone")} />
+          </div>
 
-        <textarea rows={3} placeholder="Short bio..." value={form.bio} onChange={set("bio")} />
+          {user?.role === "recruiter" ? (
+            <input placeholder="Company name" value={form.company} onChange={set("company")} />
+          ) : (
+            <>
+              <div className="two-col">
+                <input placeholder="Education (e.g. B.E. CSE, Osmania University)" value={form.education} onChange={set("education")} />
+                <input
+                  type="number"
+                  min="0"
+                  max="50"
+                  placeholder="Years of experience"
+                  value={form.experienceYears}
+                  onChange={set("experienceYears")}
+                />
+              </div>
+              <input
+                placeholder="Skills (comma-separated, e.g. React, Node.js, MongoDB)"
+                value={form.skills}
+                onChange={set("skills")}
+              />
+            </>
+          )}
 
-        <div className="two-col">
-          <input placeholder="LinkedIn URL" value={form.linkedin} onChange={set("linkedin")} />
-          <input
-            placeholder={user?.role === "recruiter" ? "Company website URL" : "GitHub URL"}
-            value={user?.role === "recruiter" ? form.portfolio : form.github}
-            onChange={set(user?.role === "recruiter" ? "portfolio" : "github")}
-          />
-        </div>
-        {user?.role === "candidate" && (
-          <input placeholder="Portfolio / website URL" value={form.portfolio} onChange={set("portfolio")} />
-        )}
+          <textarea rows={3} placeholder="Short bio..." value={form.bio} onChange={set("bio")} />
 
-        <div>
-          <button className="btn" disabled={busy}>
-            {busy ? "Saving..." : "Save profile"}
-          </button>
-        </div>
-      </form>
+          <div className="two-col">
+            <input placeholder="LinkedIn URL" value={form.linkedin} onChange={set("linkedin")} />
+            <input
+              placeholder={user?.role === "recruiter" ? "Company website URL" : "GitHub URL"}
+              value={user?.role === "recruiter" ? form.portfolio : form.github}
+              onChange={set(user?.role === "recruiter" ? "portfolio" : "github")}
+            />
+          </div>
+          {user?.role === "candidate" && (
+            <input placeholder="Portfolio / website URL" value={form.portfolio} onChange={set("portfolio")} />
+          )}
 
-      {user?.role === "candidate" && (
-        <div className="card stack">
+          <div>
+            <button className="btn" disabled={busy}>
+              {busy ? "Saving..." : "Save profile"}
+            </button>
+          </div>
+        </form>
+      )}
+
+      {tab === "resume" && user?.role === "candidate" && (
+        <div className="card glass-card stack fade-in">
           <div className="round-title" style={{ marginTop: 0 }}>Saved default resume</div>
           <p className="muted small" style={{ margin: 0 }}>
-            Save your resume once here to apply to jobs in one click.
+            Save your resume once here to apply to open jobs in one click.
           </p>
           {savedName ? (
             <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
-              <span>{savedName}</span>
+              <span><strong>{savedName}</strong></span>
               <div className="actions">
                 <button type="button" className="btn ghost small-btn" disabled={resumeBusy} onClick={openSavedResume}>
                   Preview
@@ -315,48 +328,58 @@ export default function Profile() {
         </div>
       )}
 
-      <form className="card stack" onSubmit={changePassword}>
-        <div className="round-title" style={{ marginTop: 0 }}>
-          {user?.hasPassword ? "Change password" : "Set an email password"}
-        </div>
-        {user?.hasPassword && (
+      {tab === "security" && (
+        <form className="card glass-card stack fade-in" onSubmit={changePassword}>
+          <div className="round-title" style={{ marginTop: 0 }}>
+            {user?.hasPassword ? "Change password" : "Set an email password"}
+          </div>
+          {user?.hasPassword && (
+            <input
+              type="password"
+              placeholder="Current password"
+              value={pw.currentPassword}
+              onChange={(e) => setPw({ ...pw, currentPassword: e.target.value })}
+              required
+            />
+          )}
           <input
             type="password"
-            placeholder="Current password"
-            value={pw.currentPassword}
-            onChange={(e) => setPw({ ...pw, currentPassword: e.target.value })}
+            placeholder="New password (min 6 characters)"
+            value={pw.newPassword}
+            onChange={(e) => setPw({ ...pw, newPassword: e.target.value })}
             required
           />
-        )}
-        <input
-          type="password"
-          placeholder="New password (min 6 characters)"
-          value={pw.newPassword}
-          onChange={(e) => setPw({ ...pw, newPassword: e.target.value })}
-          required
-        />
-        <div>
-          <button className="btn ghost small-btn" disabled={pwBusy}>
-            {pwBusy ? "Updating..." : "Update password"}
-          </button>
-        </div>
-      </form>
-
-      <div className="card danger-zone stack">
-        <div className="round-title" style={{ marginTop: 0, color: "var(--danger)" }}>
-          Account & privacy controls
-        </div>
-        <div className="actions">
-          {user?.role === "candidate" && (
-            <button type="button" className="btn ghost small-btn" onClick={clearHistory}>
-              Clear interview history
+          <div>
+            <button className="btn" disabled={pwBusy}>
+              {pwBusy ? "Updating..." : "Update password"}
             </button>
-          )}
-          <button type="button" className="btn danger small-btn" onClick={deleteAccount}>
-            Delete account
-          </button>
+          </div>
+        </form>
+      )}
+
+      {tab === "privacy" && (
+        <div className="card glass-card danger-zone stack fade-in">
+          <div className="round-title" style={{ marginTop: 0, color: "var(--danger)" }}>
+            Account &amp; privacy controls
+          </div>
+          <p className="muted small" style={{ margin: 0 }}>
+            Calibrate eye proctoring, clear your candidate history, or permanently delete your account and all uploaded data.
+          </p>
+          <div className="actions">
+            <Link className="btn ghost small-btn" to="/proctor-lab">
+              Proctor Calibration Lab
+            </Link>
+            {user?.role === "candidate" && (
+              <button type="button" className="btn ghost small-btn" onClick={clearHistory}>
+                Clear interview history
+              </button>
+            )}
+            <button type="button" className="btn danger small-btn" onClick={deleteAccount}>
+              Delete account
+            </button>
+          </div>
         </div>
-      </div>
+      )}
 
       {resumePreview && (
         <div

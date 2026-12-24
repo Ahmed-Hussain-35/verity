@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import VerityLogo from "./components/Logo";
 
 const BASE = (import.meta.env.VITE_API_URL || "").replace(/\/+$/, "");
 const MESSAGES = [
@@ -45,7 +46,7 @@ export default function Splash({ children }) {
       if (cancelled) return;
       clearInterval(timer);
       setFading(true);
-      setTimeout(() => setReady(true), 600);
+      setTimeout(() => setReady(true), 450);
     }
 
     waitForServer();
@@ -59,8 +60,11 @@ export default function Splash({ children }) {
 
   return (
     <div className={`splash ${fading ? "splash-out" : ""}`}>
-      <div className="splash-logo">V</div>
-      <h1 className="brand">Verity</h1>
+      <div className="splash-orbital">
+        <div className="splash-ring" />
+        <VerityLogo size={68} animated />
+      </div>
+      <h1 className="brand" style={{ fontSize: "2rem" }}>Verity</h1>
       <div className="splash-bar"><span /></div>
       <p className="muted">{MESSAGES[msg]}</p>
     </div>

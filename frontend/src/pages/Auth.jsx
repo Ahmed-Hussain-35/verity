@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useAuth } from "../AuthContext";
+import VerityLogo from "../components/Logo";
 
 const GOOGLE_CLIENT_ID = import.meta.env.VITE_GOOGLE_CLIENT_ID;
 
@@ -19,6 +20,11 @@ export default function Auth() {
   const set = (k) => (e) => {
     setForm({ ...form, [k]: e.target.value });
     if (k === "role") roleRef.current = e.target.value;
+  };
+
+  const setRole = (role) => {
+    setForm((f) => ({ ...f, role }));
+    roleRef.current = role;
   };
 
   useEffect(() => {
@@ -72,14 +78,32 @@ export default function Auth() {
 
   return (
     <div className="auth-wrap">
-      <form className="card auth-card" onSubmit={submit}>
-        <h1 className="brand">Verity</h1>
-        <p className="muted">AI interview coach and proctor</p>
+      <form className="card glass-card auth-card fade-in" onSubmit={submit}>
+        <Link to="/" className="row" style={{ alignItems: "center", gap: 10, textDecoration: "none", marginBottom: 6 }}>
+          <VerityLogo size={36} />
+          <h1 className="brand">Verity</h1>
+        </Link>
+        <p className="muted small" style={{ marginTop: 0 }}>
+          AI interviewing &amp; structured hiring platform
+        </p>
 
-        <select value={form.role} onChange={set("role")}>
-          <option value="candidate">I am a candidate</option>
-          <option value="recruiter">I am a recruiter / examiner</option>
-        </select>
+        <div className="seg-toggle" role="tablist" aria-label="Account role">
+          <div className={`seg-slider ${form.role === "recruiter" ? "right" : ""}`} />
+          <button
+            type="button"
+            className={`seg-btn ${form.role === "candidate" ? "on" : ""}`}
+            onClick={() => setRole("candidate")}
+          >
+            Candidate
+          </button>
+          <button
+            type="button"
+            className={`seg-btn ${form.role === "recruiter" ? "on" : ""}`}
+            onClick={() => setRole("recruiter")}
+          >
+            Recruiter
+          </button>
+        </div>
 
         <div className="google-wrap" ref={googleBtn}></div>
         <div className="divider"><span>or use email</span></div>
@@ -95,6 +119,12 @@ export default function Auth() {
           onChange={set("password")}
           required
         />
+
+        {mode === "login" && (
+          <div style={{ textAlign: "right", margin: "-4px 0 10px" }}>
+            <Link className="muted small" to="/forgot-password">Forgot password?</Link>
+          </div>
+        )}
 
         {error && <div className="error">{error}</div>}
         <button className="btn" disabled={busy}>

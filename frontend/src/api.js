@@ -18,11 +18,15 @@ export async function api(path, { method = "GET", body } = {}) {
     data = text ? JSON.parse(text) : {};
   } catch {}
   if (!res.ok) {
-    if (data.error) throw new Error(data.error);
-    if (res.status === 502 || res.status === 503 || res.status === 504) {
-      throw new Error(`Server temporarily unavailable (${res.status}). It may still be deploying or waking up.`);
-    }
-    throw new Error(`Request failed (${res.status})`);
+    const err = new Error(
+      data.error ||
+        (res.status === 502 || res.status === 503 || res.status === 504
+          ? `Server temporarily unavailable (${res.status}). It may still be deploying or waking up.`
+          : `Request failed (${res.status})`)
+    );
+    err.status = res.status;
+    err.data = data;
+    throw err;
   }
   return data;
 }
