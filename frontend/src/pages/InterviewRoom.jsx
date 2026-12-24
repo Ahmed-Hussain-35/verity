@@ -45,6 +45,7 @@ export default function InterviewRoom() {
 
   const voiceCleanupRef = useRef(null);
   const recorderRef = useRef(null);
+  const utteranceRef = useRef(null);
   const submittingVoiceRef = useRef(false);
 
   const load = useCallback(async () => {
@@ -310,8 +311,13 @@ export default function InterviewRoom() {
       }
     };
 
+    let speakTimer = null;
+    let afterSpeakTimer = null;
+
     voiceCleanupRef.current = () => {
       cancelled = true;
+      clearTimeout(speakTimer);
+      clearTimeout(afterSpeakTimer);
       cancelAnimationFrame(rafId);
       try {
         if (recorderRef.current?.state === "recording") recorderRef.current.stop();
@@ -321,17 +327,33 @@ export default function InterviewRoom() {
       } catch {}
       stream?.getTracks().forEach((t) => t.stop());
       audioCtx?.close().catch(() => {});
+      utteranceRef.current = null;
     };
 
-    // Read question aloud via browser TTS, then start listening
+    // Read question aloud via browser TTS (delay after cancel() so Chrome/Windows doesn't clip opening words)
     if ("speechSynthesis" in window) {
       setAiState("speaking");
       window.speechSynthesis.cancel();
-      const u = new SpeechSynthesisUtterance(current.text);
-      u.rate = 1;
-      u.onend = () => startListening();
-      u.onerror = () => startListening();
-      window.speechSynthesis.speak(u);
+      speakTimer = setTimeout(() => {
+        if (cancelled) return;
+        const u = new SpeechSynthesisUtterance(current.text);
+        const voices = window.speechSynthesis.getVoices?.() || [];
+        const enVoice = voices.find((v) => v.lang?.startsWith("en") && v.localService) ||
+          voices.find((v) => v.lang?.startsWith("en"));
+        if (enVoice) u.voice = enVoice;
+        u.rate = 0.98;
+        u.onend = () => {
+          afterSpeakTimer = setTimeout(() => {
+            if (!cancelled) startListening();
+          }, 180);
+        };
+        u.onerror = () => {
+          if (!cancelled) startListening();
+        };
+        utteranceRef.current = u;
+        window.speechSynthesis.resume?.();
+        window.speechSynthesis.speak(u);
+      }, 350);
     } else {
       startListening();
     }
