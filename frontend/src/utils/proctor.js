@@ -1,4 +1,5 @@
 import { DrawingUtils, FaceLandmarker, FilesetResolver, ObjectDetector } from "@mediapipe/tasks-vision";
+import { extractGazeFeatures, getActiveGazeModel, predictGaze } from "./gazeModel";
 
 const LOCAL_WASM_URL = "/wasm";
 const CDN_WASM_URL = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0/wasm";
@@ -44,9 +45,7 @@ async function loadModels() {
           categoryAllowlist: ["cell phone"],
           maxResults: 3,
         });
-      } catch {
-        // Phone detector is optional; face, iris & tab tracking continue without it
-      }
+      } catch {}
 
       return { faceLandmarker, objectDetector };
     })().catch((err) => {
@@ -89,7 +88,6 @@ function eyeIrisMetrics(landmarks) {
   const yaw = (nose.x - eyeMidX) / faceW;
   const pitch = (nose.y - eyeMidY) / faceH;
 
-  // Iris centers inside each eye socket (landmarks 469-472 right, 474-477 left)
   const rIris = avgPts(landmarks, [469, 470, 471, 472]) || landmarks[468];
   const lIris = avgPts(landmarks, [474, 475, 476, 477]) || landmarks[473];
   const rTop = landmarks[159];
@@ -122,14 +120,26 @@ function blendshapeGaze(blendshapes) {
   if (!cats?.length) return null;
   const map = Object.create(null);
   for (const c of cats) map[c.categoryName] = c.score;
-  const lookLeft = Math.max(map.eyeLookOutLeft || 0, map.eyeLookInRight || 0);
-  const lookRight = Math.max(map.eyeLookInLeft || 0, map.eyeLookOutRight || 0);
-  const lookUp = ((map.eyeLookUpLeft || 0) + (map.eyeLookUpRight || 0)) / 2;
-  const lookDown = ((map.eyeLookDownLeft || 0) + (map.eyeLookDownRight || 0)) / 2;
-  return { lookLeft, lookRight, lookUp, lookDown };
+  const blink = Math.max(map.eyeBlinkLeft || 0, map.eyeBlinkRight || 0);
+  return {
+    lookLeft: Math.max(map.eyeLookOutLeft || 0, map.eyeLookInRight || 0),
+    lookRight: Math.max(map.eyeLookInLeft || 0, map.eyeLookOutRight || 0),
+    lookUp: ((map.eyeLookUpLeft || 0) + (map.eyeLookUpRight || 0)) / 2,
+    lookDown: ((map.eyeLookDownLeft || 0) + (map.eyeLookDownRight || 0)) / 2,
+    blink,
+    eyeOpen: Math.max(0, 1 - blink),
+  };
 }
 
-export async function startProctoring({ videoEl, canvasEl, onStatus, onGaze, onWarning, onEvent }) {
+export async function startProctoring({
+  videoEl,
+  canvasEl,
+  onStatus,
+  onGaze,
+  onFeatures,
+  onWarning,
+  onEvent,
+}) {
   let stopped = false;
   let stream = null;
   let rafId = null;
@@ -140,13 +150,15 @@ export async function startProctoring({ videoEl, canvasEl, onStatus, onGaze, onW
   let calibrated = false;
   const calibSamples = [];
   let baseline = { yaw: 0, pitch: 0.16, irisX: 0.5, irisY: 0.5 };
+  const model = getActiveGazeModel();
 
-  let awayChargeMs = 0;
+  // EMA probabilities to reject single-frame jitter / reading sweeps
+  let ema = { on_screen: 1, off_screen_side: 0, looking_down_lap: 0 };
+  let awayStartTs = null;
   let downStartTs = null;
   let downGlanceTimes = [];
   let lastDownCounted = 0;
   let lastPatternEmit = 0;
-  let lastLoopTs = Date.now();
   let lastAwayEmit = 0;
   let noFaceStart = null;
   let lastNoFaceEmit = 0;
@@ -180,7 +192,7 @@ export async function startProctoring({ videoEl, canvasEl, onStatus, onGaze, onW
   window.addEventListener("blur", onBlur);
 
   try {
-    onStatus?.({ state: "loading", text: "Starting camera & iris tracker...", calibrated: false });
+    onStatus?.({ state: "loading", text: "Starting camera & ML gaze tracker...", calibrated: false });
     stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user" }, audio: false });
     if (stopped) {
       stream.getTracks().forEach((t) => t.stop());
@@ -195,7 +207,11 @@ export async function startProctoring({ videoEl, canvasEl, onStatus, onGaze, onW
       return () => {};
     }
 
-    onStatus?.({ state: "calibrating", text: "Calibrating eyes: look straight at the screen...", calibrated: false });
+    onStatus?.({
+      state: "calibrating",
+      text: "Calibrating eyes: look naturally at the screen...",
+      calibrated: false,
+    });
     const ctx = canvasEl.getContext("2d");
     const drawer = new DrawingUtils(ctx);
 
@@ -247,11 +263,10 @@ export async function startProctoring({ videoEl, canvasEl, onStatus, onGaze, onW
       }
 
       const ts = Date.now();
-      const dt = Math.min(400, Math.max(20, ts - lastLoopTs));
-      lastLoopTs = ts;
 
       if (faces.length === 0) {
-        awayChargeMs = 0;
+        awayStartTs = null;
+        downStartTs = null;
         multiStart = null;
         if (!noFaceStart) noFaceStart = ts;
         if (ts - noFaceStart >= 1500 && ts - lastNoFaceEmit >= 5000) {
@@ -270,7 +285,8 @@ export async function startProctoring({ videoEl, canvasEl, onStatus, onGaze, onW
       noFaceStart = null;
 
       if (faces.length > 1) {
-        awayChargeMs = 0;
+        awayStartTs = null;
+        downStartTs = null;
         if (!multiStart) multiStart = ts;
         if (ts - multiStart >= 800 && ts - lastMultiEmit >= 5000) {
           lastMultiEmit = ts;
@@ -290,9 +306,15 @@ export async function startProctoring({ videoEl, canvasEl, onStatus, onGaze, onW
       const m = eyeIrisMetrics(faces[0]);
       const bg = blendshapeGaze(result?.faceBlendshapes);
 
+      // Ignore natural blinks so eyelid closing never false-triggers looking_down
+      if (bg && bg.blink >= 0.32) {
+        onGaze?.("Centered");
+        return;
+      }
+
       if (m && !calibrated) {
         calibSamples.push(m);
-        if (calibSamples.length >= 12) {
+        if (calibSamples.length >= 16) {
           baseline = {
             yaw: calibSamples.reduce((s, x) => s + x.yaw, 0) / calibSamples.length,
             pitch: calibSamples.reduce((s, x) => s + x.pitch, 0) / calibSamples.length,
@@ -303,49 +325,36 @@ export async function startProctoring({ videoEl, canvasEl, onStatus, onGaze, onW
           onStatus?.({
             state: "active",
             text: objectDetector
-              ? "Eye, head & phone proctoring active"
-              : "Eye & head proctoring active",
+              ? "ML gaze & phone proctoring active"
+              : "ML gaze proctoring active",
             calibrated: true,
           });
         }
       } else if (m && calibrated) {
-        const yawDelta = m.yaw - baseline.yaw;
-        const pitchDelta = m.pitch - baseline.pitch;
-        const irisDx = m.irisX - baseline.irisX;
-        const irisDy = m.irisY - baseline.irisY;
+        const feats = extractGazeFeatures(m, baseline, bg);
+        const pred = predictGaze(feats, model);
+        onFeatures?.(feats, pred);
 
-        const lookingDownNow =
-          pitchDelta > 0.08 || irisDy > 0.085 || (bg && bg.lookDown >= 0.28);
+        const alpha = 0.32;
+        ema = {
+          on_screen: ema.on_screen * (1 - alpha) + pred.probs.on_screen * alpha,
+          off_screen_side: ema.off_screen_side * (1 - alpha) + pred.probs.off_screen_side * alpha,
+          looking_down_lap: ema.looking_down_lap * (1 - alpha) + pred.probs.looking_down_lap * alpha,
+        };
 
-        let reason = "";
-        if (Math.abs(yawDelta) > 0.11) {
-          reason = "Head turned sideways";
-        } else if (pitchDelta > 0.08) {
-          reason = "Looking down (head tilted)";
-        } else if (pitchDelta < -0.09) {
-          reason = "Head tilted up";
-        } else if (Math.abs(irisDx) > 0.065) {
-          reason = "Eyeballs shifted horizontally";
-        } else if (irisDy > 0.085) {
-          reason = "Eyeballs looking down";
-        } else if (irisDy < -0.09) {
-          reason = "Eyeballs looking up";
-        } else if (bg) {
-          if (bg.lookLeft >= 0.3 || bg.lookRight >= 0.3) {
-            reason = "Eyeball glance sideways";
-          } else if (bg.lookDown >= 0.28) {
-            reason = "Eyeball glance down";
-          } else if (bg.lookUp >= 0.3) {
-            reason = "Eyeball glance up";
-          }
-        }
+        const isDown = ema.looking_down_lap >= 0.7;
+        const isSide = ema.off_screen_side >= 0.7;
+        const gazeText = isDown
+          ? `Looking down (${Math.round(ema.looking_down_lap * 100)}%)`
+          : isSide
+          ? `Off-screen gaze (${Math.round(ema.off_screen_side * 100)}%)`
+          : "Centered";
+        onGaze?.(gazeText);
 
-        onGaze?.(reason || "Centered");
-
-        // Track repeated brief downward glances (e.g. phone on lap/thighs)
-        if (lookingDownNow) {
+        // Repeated brief downward glances (e.g. phone on lap/thighs)
+        if (isDown) {
           if (!downStartTs) downStartTs = ts;
-          if (ts - downStartTs >= 450 && ts - lastDownCounted >= 4000) {
+          if (ts - downStartTs >= 550 && ts - lastDownCounted >= 4000) {
             lastDownCounted = ts;
             downGlanceTimes = downGlanceTimes.filter((t) => ts - t <= 300000);
             downGlanceTimes.push(ts);
@@ -358,7 +367,7 @@ export async function startProctoring({ videoEl, canvasEl, onStatus, onGaze, onW
                 type: "looking_away",
                 at: new Date().toISOString(),
                 durationSec: 1,
-                confidence: 0.96,
+                confidence: Number(ema.looking_down_lap.toFixed(2)),
                 detail: `Repeated downward glances (${downGlanceTimes.length}x in 5m — possible lap/phone check)`,
               });
             }
@@ -367,22 +376,29 @@ export async function startProctoring({ videoEl, canvasEl, onStatus, onGaze, onW
           downStartTs = null;
         }
 
-        if (reason) {
-          awayChargeMs = Math.min(4000, awayChargeMs + dt);
-          if (awayChargeMs >= 650 && ts - lastAwayEmit >= 3000) {
+        // Sustained ML-predicted off-screen or downward gaze
+        if (isDown || isSide) {
+          if (!awayStartTs) awayStartTs = ts;
+          const elapsed = ts - awayStartTs;
+          const requiredMs = isDown ? 1100 : 1200;
+          if (elapsed >= requiredMs && ts - lastAwayEmit >= 4000) {
             lastAwayEmit = ts;
-            emitWarning(`Gaze alert: ${reason}`);
+            const conf = isDown ? ema.looking_down_lap : ema.off_screen_side;
+            const detail = isDown
+              ? `Looking down off-screen (${Math.round(conf * 100)}% conf)`
+              : `Looking off-screen (${Math.round(conf * 100)}% conf)`;
+            emitWarning(`Gaze alert: ${detail}`);
             onEvent?.({
               type: "looking_away",
               at: new Date().toISOString(),
-              durationSec: Math.max(1, Math.round(awayChargeMs / 1000)),
-              confidence: 0.92,
-              detail: reason,
+              durationSec: Math.max(1, Math.round(elapsed / 1000)),
+              confidence: Number(conf.toFixed(2)),
+              detail,
             });
-            awayChargeMs = 0;
+            awayStartTs = ts;
           }
         } else {
-          awayChargeMs = Math.max(0, awayChargeMs - dt * 0.35);
+          awayStartTs = null;
         }
       }
 
@@ -410,7 +426,7 @@ export async function startProctoring({ videoEl, canvasEl, onStatus, onGaze, onW
     };
 
     rafId = requestAnimationFrame(loop);
-  } catch (err) {
+  } catch {
     onStatus?.({
       state: "unavailable",
       text: "Camera/tracker unavailable — tab-switch monitoring active",

@@ -218,6 +218,11 @@ export default function Profile() {
               {user?.hasGoogle ? " · Google linked" : ""}
             </div>
           </div>
+          <div className="actions">
+            <Link className="btn ghost small-btn" to="/proctor-lab">
+              Proctor Model Lab
+            </Link>
+          </div>
         </div>
       </div>
 
