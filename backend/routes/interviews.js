@@ -503,7 +503,9 @@ router.post(
         });
       }
 
-      const hint = `English job interview for ${interview.role}. Topics: ${(interview.topics || []).join(", ")}. Question: ${q.text}`;
+      const hint = [interview.role, ...(interview.topics || []), "project, API, database, architecture"]
+        .filter(Boolean)
+        .join(", ");
       const transcript = await transcribeAudio({
         buffer: req.file.buffer,
         mime: req.file.mimetype || "audio/webm",

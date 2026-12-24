@@ -4,7 +4,7 @@ const BASE_URL =
 const API_KEY = process.env.LLM_API_KEY || process.env.GROQ_API_KEY;
 
 const MODEL = process.env.LLM_MODEL || "openai/gpt-oss-120b";
-const WHISPER_MODEL = process.env.WHISPER_MODEL || "whisper-large-v3-turbo";
+const WHISPER_MODEL = process.env.WHISPER_MODEL || "whisper-large-v3";
 
 const EXPERIENCE_TEXT = {
   fresher: "fresher (0 years, recent graduate or student)",

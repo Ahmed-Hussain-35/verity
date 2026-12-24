@@ -46,6 +46,8 @@ export default function InterviewRoom() {
 
   const voiceCleanupRef = useRef(null);
   const recorderRef = useRef(null);
+  const micStreamRef = useRef(null);
+  const audioCtxRef = useRef(null);
   const utteranceRef = useRef(null);
   const submittingVoiceRef = useRef(false);
 
@@ -156,6 +158,19 @@ export default function InterviewRoom() {
     };
   }, [interview?.isPractice, interview?._id, flushProctor]);
 
+  // Release persistent mic/audio stream when leaving voice mode or unmounting
+  const releaseMic = useCallback(() => {
+    micStreamRef.current?.getTracks().forEach((t) => t.stop());
+    micStreamRef.current = null;
+    audioCtxRef.current?.close().catch(() => {});
+    audioCtxRef.current = null;
+  }, []);
+
+  useEffect(() => {
+    if (!voiceMode) releaseMic();
+    return () => releaseMic();
+  }, [voiceMode, releaseMic]);
+
   const stopVoiceSession = useCallback(() => {
     try {
       window.speechSynthesis?.cancel();
@@ -181,8 +196,12 @@ export default function InterviewRoom() {
         form.append("pauses", String(pauses));
 
         const r = await api(`/api/interviews/${id}/answer-voice`, { method: "POST", body: form });
-        setLiveCaption("");
+        if (r.transcript) {
+          setLiveCaption(r.transcript);
+          toast(`Transcribed: "${r.transcript.slice(0, 80)}${r.transcript.length > 80 ? "..." : ""}"`, "info");
+        }
         if (r.status === "completed") {
+          releaseMic();
           await flushProctor().catch(() => {});
           navigate(`/interview/${id}/report`, { replace: true });
           return;
@@ -197,34 +216,59 @@ export default function InterviewRoom() {
         setBusy(false);
       }
     },
-    [id, flushProctor, load, navigate, toast]
+    [id, flushProctor, load, navigate, releaseMic, toast]
   );
 
-  // Voice Q&A lifecycle: speak question -> listen -> auto-advance on 2.5s post-speech silence
+  // Voice Q&A lifecycle: wake audio sink -> speak question -> listen -> auto-advance on 2.8s silence
   useEffect(() => {
     if (!voiceMode || !current || busy) return;
 
     let cancelled = false;
-    let stream = null;
-    let audioCtx = null;
     let rafId = null;
-    let recognition = null;
     let chunks = [];
+    let speakTimer = null;
+    let afterSpeakTimer = null;
 
-    const startListening = async () => {
-      if (cancelled) return;
-      try {
-        stream = await navigator.mediaDevices.getUserMedia({
+    const ensureAudio = async () => {
+      if (!micStreamRef.current) {
+        micStreamRef.current = await navigator.mediaDevices.getUserMedia({
           audio: {
+            channelCount: 1,
+            sampleRate: 16000,
             echoCancellation: true,
             noiseSuppression: true,
             autoGainControl: true,
           },
         });
-        if (cancelled) {
-          stream.getTracks().forEach((t) => t.stop());
-          return;
-        }
+      }
+      if (!audioCtxRef.current || audioCtxRef.current.state === "closed") {
+        audioCtxRef.current = new (window.AudioContext || window.webkitAudioContext)();
+      }
+      if (audioCtxRef.current.state === "suspended") {
+        await audioCtxRef.current.resume().catch(() => {});
+      }
+      return { stream: micStreamRef.current, audioCtx: audioCtxRef.current };
+    };
+
+    // Wake speakers/Bluetooth sink with a 300ms ultra-quiet tone so TTS never clips opening words
+    const wakeAudioOutput = (audioCtx) => {
+      try {
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        gain.gain.value = 0.0002;
+        osc.frequency.value = 220;
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start();
+        osc.stop(audioCtx.currentTime + 0.35);
+      } catch {}
+    };
+
+    const startListening = async () => {
+      if (cancelled) return;
+      try {
+        const { stream, audioCtx } = await ensureAudio();
+        if (cancelled) return;
         setAiState("listening");
         setLiveCaption("");
 
@@ -233,7 +277,10 @@ export default function InterviewRoom() {
           : MediaRecorder.isTypeSupported("audio/webm")
           ? "audio/webm"
           : "";
-        const recorder = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
+        const recorder = new MediaRecorder(stream, {
+          ...(mime ? { mimeType: mime } : {}),
+          audioBitsPerSecond: 64000,
+        });
         recorderRef.current = recorder;
         chunks = [];
         recorder.ondataavailable = (e) => {
@@ -247,30 +294,17 @@ export default function InterviewRoom() {
         let inPause = false;
         let pauses = 0;
         const noiseSamples = [];
-        let threshold = 18;
+        let threshold = 16;
 
-        const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-        if (SR) {
-          try {
-            recognition = new SR();
-            recognition.lang = navigator.language?.startsWith("en") ? navigator.language : "en-US";
-            recognition.continuous = true;
-            recognition.interimResults = true;
-            recognition.onresult = (ev) => {
-              const text = Array.from(ev.results)
-                .map((r) => r[0].transcript)
-                .join(" ");
-              if (!cancelled) setLiveCaption(text.slice(-260));
-            };
-            recognition.start();
-          } catch {}
-        }
+        const source = audioCtx.createMediaStreamSource(stream);
+        const analyser = audioCtx.createAnalyser();
+        analyser.fftSize = 256;
+        source.connect(analyser);
+        const data = new Uint8Array(analyser.frequencyBinCount);
 
         recorder.onstop = () => {
-          stream?.getTracks().forEach((t) => t.stop());
-          audioCtx?.close().catch(() => {});
           try {
-            recognition?.abort();
+            source.disconnect();
           } catch {}
           cancelAnimationFrame(rafId);
           if (cancelled) return;
@@ -280,17 +314,10 @@ export default function InterviewRoom() {
             submitVoiceBlob(blob, current._id, durationSec, pauses);
           } else {
             setAiState("idle");
-            setError("No clear speech detected. Click 'Replay question' or 'Done speaking', or switch to typing.");
+            setError("No clear speech detected. Click 'Replay question & answer' or switch to typing.");
           }
         };
 
-        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-        const analyser = audioCtx.createAnalyser();
-        analyser.fftSize = 256;
-        audioCtx.createMediaStreamSource(stream).connect(analyser);
-        const data = new Uint8Array(analyser.frequencyBinCount);
-
-        // Single clean container without tiny timeslice fragments
         recorder.start();
 
         const tick = () => {
@@ -301,29 +328,29 @@ export default function InterviewRoom() {
           setMicLevel(lvl);
 
           const now = Date.now();
-          if (now - startedAt < 450) {
+          if (now - startedAt < 400) {
             noiseSamples.push(lvl);
             if (noiseSamples.length >= 6) {
               const base = noiseSamples.reduce((a, b) => a + b, 0) / noiseSamples.length;
-              threshold = Math.min(45, Math.max(16, Math.round(base + 10)));
+              threshold = Math.min(42, Math.max(15, Math.round(base + 9)));
             }
           }
 
           if (lvl >= threshold) {
             speechFrames += 1;
-            if (speechFrames >= 7) hasSpoken = true;
+            if (speechFrames >= 6) hasSpoken = true;
             if (inPause && hasSpoken) pauses += 1;
             inPause = false;
             lastSpeechAt = now;
             setSilenceCountdown(null);
           } else if (hasSpoken) {
             const silentMs = now - lastSpeechAt;
-            if (silentMs >= 1200) inPause = true;
-            if (silentMs >= 1300) {
-              const rem = Math.max(0, Math.ceil((3000 - silentMs) / 1000));
+            if (silentMs >= 1100) inPause = true;
+            if (silentMs >= 1200) {
+              const rem = Math.max(0, Math.ceil((2800 - silentMs) / 1000));
               setSilenceCountdown(rem);
             }
-            if (silentMs >= 3000 && recorder.state === "recording") {
+            if (silentMs >= 2800 && recorder.state === "recording") {
               recorder.stop();
               return;
             }
@@ -338,9 +365,6 @@ export default function InterviewRoom() {
       }
     };
 
-    let speakTimer = null;
-    let afterSpeakTimer = null;
-
     voiceCleanupRef.current = () => {
       cancelled = true;
       clearTimeout(speakTimer);
@@ -349,41 +373,47 @@ export default function InterviewRoom() {
       try {
         if (recorderRef.current?.state === "recording") recorderRef.current.stop();
       } catch {}
-      try {
-        recognition?.stop();
-      } catch {}
-      stream?.getTracks().forEach((t) => t.stop());
-      audioCtx?.close().catch(() => {});
       utteranceRef.current = null;
     };
 
-    // Read question aloud via browser TTS (600ms delay after cancel/mic-release prevents Q2+ start clipping)
-    if ("speechSynthesis" in window) {
-      setAiState("speaking");
-      window.speechSynthesis.cancel();
-      speakTimer = setTimeout(() => {
+    // Keep mic & AudioContext open across questions and wake audio output before speaking
+    ensureAudio()
+      .then(({ audioCtx }) => {
         if (cancelled) return;
-        const u = new SpeechSynthesisUtterance(current.text);
-        const voices = window.speechSynthesis.getVoices?.() || [];
-        const enVoice = voices.find((v) => v.lang?.startsWith("en") && v.localService) ||
-          voices.find((v) => v.lang?.startsWith("en"));
-        if (enVoice) u.voice = enVoice;
-        u.rate = 0.96;
-        u.onend = () => {
-          afterSpeakTimer = setTimeout(() => {
-            if (!cancelled) startListening();
-          }, 220);
-        };
-        u.onerror = () => {
-          if (!cancelled) startListening();
-        };
-        utteranceRef.current = u;
-        window.speechSynthesis.resume?.();
-        window.speechSynthesis.speak(u);
-      }, 600);
-    } else {
-      startListening();
-    }
+        if ("speechSynthesis" in window) {
+          setAiState("speaking");
+          window.speechSynthesis.cancel();
+          wakeAudioOutput(audioCtx);
+          speakTimer = setTimeout(() => {
+            if (cancelled) return;
+            const u = new SpeechSynthesisUtterance(current.text);
+            const voices = window.speechSynthesis.getVoices?.() || [];
+            const enVoice =
+              voices.find((v) => v.lang?.startsWith("en") && v.localService) ||
+              voices.find((v) => v.lang?.startsWith("en"));
+            if (enVoice) u.voice = enVoice;
+            u.rate = 0.96;
+            u.onend = () => {
+              afterSpeakTimer = setTimeout(() => {
+                if (!cancelled) startListening();
+              }, 350);
+            };
+            u.onerror = () => {
+              if (!cancelled) startListening();
+            };
+            utteranceRef.current = u;
+            window.speechSynthesis.resume?.();
+            window.speechSynthesis.speak(u);
+          }, 400);
+        } else {
+          startListening();
+        }
+      })
+      .catch(() => {
+        setVoiceMode(false);
+        setAiState("idle");
+        toast("Microphone unavailable — switched to typing mode.", "info");
+      });
 
     return () => {
       cancelled = true;
@@ -448,6 +478,7 @@ export default function InterviewRoom() {
     });
     if (!ok) return;
     stopVoiceSession();
+    releaseMic();
     setBusy(true);
     try {
       await flushProctor().catch(() => {});
