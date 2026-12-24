@@ -217,6 +217,7 @@ export default function RecruiterHome() {
 */
 
 import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import { api } from "../api";
 import Topbar from "../components/Topbar";
 
@@ -570,9 +571,18 @@ export default function RecruiterHome() {
             {job.minCgpa != null && (
               <span className="tag">min CGPA {job.minCgpa}</span>
             )}
+            <span className="tag">
+              {job.applicantCount ?? 0} {(job.applicantCount ?? 0) === 1 ? "applicant" : "applicants"}
+            </span>
+            {(job.interviewedCount ?? 0) > 0 && (
+              <span className="tag">{job.interviewedCount} interviewed</span>
+            )}
           </div>
 
           <div className="actions">
+            <Link className="btn small-btn" to={`/jobs/${job._id}/applicants`}>
+              View applicants
+            </Link>
             <button
               className="btn ghost small-btn"
               onClick={() => toggleStatus(job)}

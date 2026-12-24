@@ -259,3 +259,51 @@ input[type="range"] { padding: 0; accent-color: var(--accent); }
 .rules { margin: 0; padding-left: 18px; color: var(--muted); display: grid; gap: 8px; }
 .check-row { display: flex; gap: 10px; align-items: flex-start; cursor: pointer; }
 .check-row input { width: auto; margin: 3px 0 0; }
+.chip.ok { background: rgba(91, 227, 160, 0.16); color: #5be3a0; }
+.chip.accent { background: rgba(91, 140, 255, 0.22); color: #9db6ff; }
+.filter-bar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.pill-btn {
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--muted);
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+.pill-btn.active {
+  border-color: var(--accent);
+  color: #fff;
+  background: rgba(91, 140, 255, 0.18);
+}
+.applicant-card {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.rank-badge {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: #0e1530;
+  border: 1px solid var(--border);
+  display: grid;
+  place-items: center;
+  font-weight: 700;
+  color: var(--accent);
+  flex-shrink: 0;
+}
+.stat-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 12px;
+}
+.stat-box {
+  background: #0e1530;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 12px 14px;
+}
+.stat-val { font-size: 1.4rem; font-weight: 700; margin-top: 4px; }

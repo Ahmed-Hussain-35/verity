@@ -107,6 +107,7 @@ import multer from "multer";
 import { fileToText, parseJobDescription } from "../services/resume.js";
 import { Router } from "express";
 import Job from "../models/Job.js";
+import Application from "../models/Application.js";
 import { requireAuth, requireRole } from "../middleware/auth.js";
 
 const router = Router();
@@ -150,10 +151,37 @@ router.get("/", async (req, res) => {
   res.json(jobs);
 });
 
-// a recruiter's own jobs
+// a recruiter's own jobs with applicant counts
 router.get("/mine", requireRole("recruiter"), async (req, res) => {
-  const jobs = await Job.find({ recruiter: req.user.id }).sort({ createdAt: -1 });
-  res.json(jobs);
+  const jobs = await Job.find({ recruiter: req.user.id }).sort({ createdAt: -1 }).lean();
+  const jobIds = jobs.map((j) => j._id);
+  const stats = jobIds.length
+    ? await Application.aggregate([
+        { $match: { job: { $in: jobIds } } },
+        {
+          $group: {
+            _id: "$job",
+            applicantCount: { $sum: 1 },
+            interviewedCount: {
+              $sum: {
+                $cond: [{ $in: ["$status", ["interviewed", "shortlisted", "rejected"]] }, 1, 0],
+              },
+            },
+          },
+        },
+      ])
+    : [];
+  const byJob = new Map(stats.map((s) => [String(s._id), s]));
+  res.json(
+    jobs.map((j) => {
+      const s = byJob.get(String(j._id));
+      return {
+        ...j,
+        applicantCount: s?.applicantCount || 0,
+        interviewedCount: s?.interviewedCount || 0,
+      };
+    })
+  );
 });
 
 router.get("/:id", async (req, res) => {
@@ -271,6 +299,7 @@ router.delete("/:id", requireRole("recruiter"), async (req, res) => {
 
     if (!job) return res.status(404).json({ error: "Not found" });
 
+    await Application.deleteMany({ job: job._id });
     res.json({ deleted: true });
   } catch {
     res.status(400).json({ error: "Invalid id" });

@@ -26,3 +26,21 @@ export async function api(path, { method = "GET", body } = {}) {
   }
   return data;
 }
+
+export async function fetchBlob(path) {
+  if (!BASE) throw new Error("API URL is not configured (VITE_API_URL)");
+  const token = localStorage.getItem("verity_token");
+  const res = await fetch(`${BASE}${path}`, {
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  });
+  if (!res.ok) {
+    const text = await res.text();
+    let msg = `Request failed (${res.status})`;
+    try {
+      const d = text ? JSON.parse(text) : {};
+      if (d.error) msg = d.error;
+    } catch {}
+    throw new Error(msg);
+  }
+  return res.blob();
+}

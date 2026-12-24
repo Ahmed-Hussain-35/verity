@@ -1,0 +1,350 @@
+import { useEffect, useState } from "react";
+import { Link, useParams } from "react-router-dom";
+import { api, fetchBlob } from "../api";
+import Topbar from "../components/Topbar";
+
+const ROUND_LABEL = {
+  hr: "HR round",
+  technical: "Technical round",
+  behavioral: "Behavioral round",
+};
+
+const STATUS_META = {
+  shortlisted: { label: "Shortlisted", cls: "ok" },
+  interviewed: { label: "Interviewed", cls: "accent" },
+  eligible: { label: "Eligible", cls: "" },
+  resume_rejected: { label: "Resume did not match", cls: "warn" },
+  rejected: { label: "Rejected", cls: "warn" },
+};
+
+const VERDICT_CLS = {
+  "Strong hire": "ok",
+  "Lean hire": "accent",
+  "Not yet": "warn",
+};
+
+const avg = (arr) => (arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : 0);
+const scoreOf = (q) =>
+  ((q.scores?.correctness || 0) + (q.scores?.clarity || 0) + (q.scores?.depth || 0)) / 3;
+
+export default function ApplicantDetail() {
+  const { id } = useParams();
+  const [app, setApp] = useState(null);
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [resumeBusy, setResumeBusy] = useState(false);
+  const [savedMsg, setSavedMsg] = useState("");
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    api(`/api/applications/review/${id}`)
+      .then((d) => {
+        setApp(d);
+        setNote(d.recruiterNote || "");
+      })
+      .catch((e) => setError(e.message));
+  }, [id]);
+
+  async function updateDecision(status) {
+    setError("");
+    setSavedMsg("");
+    setBusy(true);
+    try {
+      const updated = await api(`/api/applications/review/${id}`, {
+        method: "PATCH",
+        body: { status },
+      });
+      setApp((prev) => ({ ...prev, status: updated.status }));
+      setSavedMsg(`Decision updated to "${STATUS_META[updated.status]?.label || updated.status}".`);
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function saveNote(e) {
+    e.preventDefault();
+    setError("");
+    setSavedMsg("");
+    setBusy(true);
+    try {
+      const updated = await api(`/api/applications/review/${id}`, {
+        method: "PATCH",
+        body: { recruiterNote: note },
+      });
+      setApp((prev) => ({ ...prev, recruiterNote: updated.recruiterNote }));
+      setSavedMsg("Private note saved.");
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function openResume() {
+    setError("");
+    setResumeBusy(true);
+    try {
+      const blob = await fetchBlob(`/api/applications/review/${id}/resume`);
+      const url = URL.createObjectURL(blob);
+      const isPdf = (app?.resumeFile?.mime || "").includes("pdf");
+      if (isPdf) {
+        window.open(url, "_blank", "noopener,noreferrer");
+      } else {
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = app?.resumeFile?.name || "resume.docx";
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+      }
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setResumeBusy(false);
+    }
+  }
+
+  if (error && !app) {
+    return (
+      <div className="page">
+        <Topbar />
+        <div className="error">{error}</div>
+        <Link className="btn ghost" to="/">Back to home</Link>
+      </div>
+    );
+  }
+  if (!app) return <p className="muted center">Loading applicant...</p>;
+
+  const st = STATUS_META[app.status] || { label: app.status, cls: "" };
+  const iv = app.interview;
+  const ivSum = app.interviewSummary;
+  const answered = (iv?.questions || []).filter((q) => q.transcript);
+  const skipped = (iv?.questions || []).length - answered.length;
+  const rounds = ["hr", "technical", "behavioral"]
+    .map((key) => ({ key, qs: answered.filter((q) => q.round === key) }))
+    .filter((r) => r.qs.length);
+
+  return (
+    <div className="page">
+      <Topbar />
+
+      <div className="card">
+        <Link className="muted small" to={`/jobs/${app.job._id}/applicants`}>
+          ← Back to {app.job.title} applicants
+        </Link>
+
+        <div className="row" style={{ justifyContent: "space-between", alignItems: "flex-start", marginTop: 8 }}>
+          <div>
+            <h2 style={{ margin: "0 0 4px" }}>{app.candidate?.name || "Candidate"}</h2>
+            <div className="muted small" style={{ margin: 0 }}>
+              {app.candidate?.email}
+              {app.extracted?.phone ? ` · ${app.extracted.phone}` : ""}
+              {app.createdAt ? ` · Applied ${new Date(app.createdAt).toLocaleString()}` : ""}
+            </div>
+          </div>
+          <div className="chips" style={{ margin: 0 }}>
+            <span className={`chip ${st.cls}`}>{st.label}</span>
+            {ivSum?.verdict && (
+              <span className={`chip ${VERDICT_CLS[ivSum.verdict] || ""}`}>{ivSum.verdict}</span>
+            )}
+          </div>
+        </div>
+
+        <div className="actions" style={{ marginTop: 16 }}>
+          <button
+            className="btn small-btn"
+            disabled={busy || app.status === "shortlisted"}
+            onClick={() => updateDecision("shortlisted")}
+          >
+            Shortlist
+          </button>
+          <button
+            className="btn danger small-btn"
+            disabled={busy || app.status === "rejected"}
+            onClick={() => updateDecision("rejected")}
+          >
+            Reject
+          </button>
+          {(app.status === "shortlisted" || app.status === "rejected") && (
+            <button
+              className="btn ghost small-btn"
+              disabled={busy}
+              onClick={() => updateDecision("clear")}
+            >
+              Clear decision
+            </button>
+          )}
+          <button
+            className="btn ghost small-btn"
+            disabled={resumeBusy}
+            onClick={openResume}
+          >
+            {resumeBusy
+              ? "Opening resume..."
+              : `Open resume (${app.resumeFile?.name || "file"})`}
+          </button>
+        </div>
+
+        {error && <div className="error" style={{ marginTop: 12 }}>{error}</div>}
+        {savedMsg && <div className="ok-box" style={{ marginTop: 12 }}>{savedMsg}</div>}
+      </div>
+
+      <div className="card stack">
+        <div className="round-title" style={{ marginTop: 0 }}>Resume check & skill gaps</div>
+        <div className="stat-grid">
+          <div className="stat-box">
+            <div className="muted small" style={{ margin: 0 }}>Resume match</div>
+            <div className="stat-val">{app.match?.score ?? 0}%</div>
+            <div className="muted small" style={{ margin: 0 }}>Cutoff {app.job.atsCutoff}%</div>
+          </div>
+          <div className="stat-box">
+            <div className="muted small" style={{ margin: 0 }}>CGPA</div>
+            <div className="stat-val">{app.extracted?.cgpa ?? "—"}</div>
+            <div className="muted small" style={{ margin: 0 }}>
+              {app.job.minCgpa != null ? `Min ${app.job.minCgpa}` : "No minimum"}
+            </div>
+          </div>
+          <div className="stat-box">
+            <div className="muted small" style={{ margin: 0 }}>Experience</div>
+            <div className="stat-val">{app.extracted?.experienceYears ?? 0} yrs</div>
+          </div>
+        </div>
+
+        {app.extracted?.summary && (
+          <div>
+            <div className="muted small">Candidate summary</div>
+            <p style={{ margin: "4px 0 0" }}>{app.extracted.summary}</p>
+          </div>
+        )}
+        {app.match?.remark && (
+          <div>
+            <div className="muted small">AI fit remark</div>
+            <p style={{ margin: "4px 0 0" }}>{app.match.remark}</p>
+          </div>
+        )}
+
+        {(app.match?.matchedSkills?.length > 0 || app.match?.missingSkills?.length > 0) && (
+          <div className="two-col">
+            <div>
+              <div className="muted small">Matched skills</div>
+              <div className="chips" style={{ margin: "6px 0 0" }}>
+                {(app.match?.matchedSkills || []).length > 0 ? (
+                  app.match.matchedSkills.map((s) => (
+                    <span className="tag" key={s} style={{ marginLeft: 0 }}>✓ {s}</span>
+                  ))
+                ) : (
+                  <span className="muted small">None matched</span>
+                )}
+              </div>
+            </div>
+            <div>
+              <div className="muted small">Missing skills</div>
+              <div className="chips" style={{ margin: "6px 0 0" }}>
+                {(app.match?.missingSkills || []).length > 0 ? (
+                  app.match.missingSkills.map((s) => (
+                    <span className="chip warn" key={s}>{s}</span>
+                  ))
+                ) : (
+                  <span className="muted small">No gaps detected</span>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+
+      <form className="card stack" onSubmit={saveNote}>
+        <div className="round-title" style={{ marginTop: 0 }}>Private recruiter note</div>
+        <textarea
+          rows={3}
+          placeholder="Add private hiring notes (visible only to you, included in CSV export)..."
+          value={note}
+          onChange={(e) => setNote(e.target.value)}
+        />
+        <div>
+          <button className="btn ghost small-btn" disabled={busy}>
+            {busy ? "Saving..." : "Save note"}
+          </button>
+        </div>
+      </form>
+
+      <div className="card">
+        <div className="round-title" style={{ marginTop: 0 }}>Integrity & proctoring</div>
+        <p className="muted small" style={{ margin: 0 }}>
+          Proctoring signals (looking away, multiple faces, tab switches, and risk score) will appear here once browser-side proctoring is enabled.
+        </p>
+      </div>
+
+      <div className="card">
+        <div className="round-title" style={{ marginTop: 0 }}>Interview scorecard & evidence</div>
+        {!iv ? (
+          <p className="muted" style={{ margin: 0 }}>
+            This candidate has not started the AI interview yet.
+          </p>
+        ) : answered.length === 0 ? (
+          <p className="muted" style={{ margin: 0 }}>
+            Interview status: {iv.status}. No questions have been answered yet.
+          </p>
+        ) : (
+          <>
+            <div className="row" style={{ alignItems: "baseline", gap: 16 }}>
+              <p className="big-score">
+                {ivSum?.avgScore != null ? ivSum.avgScore.toFixed(1) : "—"} / 5
+              </p>
+              {ivSum?.verdict && (
+                <span className={`chip ${VERDICT_CLS[ivSum.verdict] || ""}`}>{ivSum.verdict}</span>
+              )}
+            </div>
+            <div className="chips">
+              <span className="chip">{answered.length} answered</span>
+              {skipped > 0 && <span className="chip">{skipped} skipped</span>}
+              <span className="chip">
+                Avg confidence {ivSum?.avgConfidence != null ? ivSum.avgConfidence.toFixed(1) : "—"}/5
+              </span>
+              <span className="chip">{iv.mode} mode</span>
+            </div>
+          </>
+        )}
+      </div>
+
+      {rounds.map((r) => (
+        <div className="card" key={r.key}>
+          <div className="round-title">{ROUND_LABEL[r.key]}</div>
+          <div className="chips">
+            <span className="chip">Score {avg(r.qs.map(scoreOf)).toFixed(1)}/5</span>
+            <span className="chip">
+              Confidence {avg(r.qs.map((q) => q.analysis?.confidence || 0)).toFixed(1)}/5
+            </span>
+            <span className="chip">{r.qs.length} questions</span>
+          </div>
+
+          {r.qs.map((q) => (
+            <div key={q._id} className="report-q">
+              <b>
+                {answered.indexOf(q) + 1}. {q.text}
+              </b>
+              <div className="chips">
+                <span className="chip">Correctness {q.scores?.correctness ?? "-"}/5</span>
+                <span className="chip">Clarity {q.scores?.clarity ?? "-"}/5</span>
+                <span className="chip">Depth {q.scores?.depth ?? "-"}/5</span>
+                <span className="chip">Confidence {q.analysis?.confidence ?? "-"}/5</span>
+                <span className={`chip ${q.analysis?.confusion && q.analysis.confusion !== "none" ? "warn" : ""}`}>
+                  Confusion: {q.analysis?.confusion || "none"}
+                </span>
+                <span className="chip">Filler words {q.analysis?.fillerWords ?? 0}</span>
+                <span className="chip">{q.analysis?.wordCount ?? 0} words</span>
+              </div>
+              <div className="muted small">Candidate answer</div>
+              <div className="answer-box">{q.transcript}</div>
+              {q.analysis?.note && <p className="muted small">{q.analysis.note}</p>}
+              <p>{q.feedback}</p>
+            </div>
+          ))}
+        </div>
+      ))}
+    </div>
+  );
+}
