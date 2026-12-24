@@ -36,7 +36,34 @@ const interviewSchema = new mongoose.Schema(
       behavioral: { type: Number, default: 0 },
     },
     status: { type: String, enum: ["created", "in_progress", "completed"], default: "created" },
+    isPractice: { type: Boolean, default: false },
     hiddenForCandidate: { type: Boolean, default: false },
+    proctoring: {
+      enabled: { type: Boolean, default: false },
+      calibrated: { type: Boolean, default: false },
+      riskScore: { type: Number, default: 0, min: 0, max: 100 },
+      summary: {
+        lookingAwayCount: { type: Number, default: 0 },
+        lookingAwaySec: { type: Number, default: 0 },
+        noFaceCount: { type: Number, default: 0 },
+        multiFaceCount: { type: Number, default: 0 },
+        tabSwitchCount: { type: Number, default: 0 },
+        phoneCount: { type: Number, default: 0 },
+      },
+      events: [
+        {
+          type: {
+            type: String,
+            enum: ["looking_away", "no_face", "multi_face", "tab_switch", "phone_detected", "camera_lost"],
+            required: true,
+          },
+          at: { type: Date, default: Date.now },
+          durationSec: { type: Number, default: 0 },
+          confidence: { type: Number, default: 1 },
+          detail: { type: String, default: "" },
+        },
+      ],
+    },
     questions: [questionSchema],
   },
   { timestamps: true }

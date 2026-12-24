@@ -88,6 +88,14 @@ function summarizeInterview(interview) {
   if (!interview) return null;
   const qs = interview.questions || [];
   const answered = qs.filter((q) => q.transcript);
+  const proctoring = interview.proctoring?.enabled
+    ? {
+        enabled: true,
+        calibrated: Boolean(interview.proctoring.calibrated),
+        riskScore: interview.proctoring.riskScore ?? 0,
+        summary: interview.proctoring.summary || {},
+      }
+    : null;
   if (!answered.length) {
     return {
       _id: interview._id,
@@ -99,6 +107,7 @@ function summarizeInterview(interview) {
       avgScore: null,
       avgConfidence: null,
       verdict: null,
+      proctoring,
     };
   }
   const avgScore =
@@ -119,6 +128,7 @@ function summarizeInterview(interview) {
     avgScore: Number(avgScore.toFixed(2)),
     avgConfidence: Number(avgConfidence.toFixed(2)),
     verdict,
+    proctoring,
   };
 }
 
@@ -140,7 +150,7 @@ async function loadJobApplicants(jobId, recruiterId) {
   const raw = await Application.find({ job: job._id })
     .select("-resumeText")
     .populate("candidate", "name email")
-    .populate("interview", "status mode createdAt questions")
+    .populate("interview", "status mode createdAt questions proctoring")
     .lean();
 
   const mapped = raw.map((a) => ({
@@ -203,6 +213,7 @@ router.get("/job/:jobId/export", requireRole("recruiter"), async (req, res) => {
       "Interview Score (/5)",
       "Answered Questions",
       "Resume Match %",
+      "Proctor Risk %",
       "CGPA",
       "Matched Skills",
       "Missing Skills",
@@ -222,6 +233,7 @@ router.get("/job/:jobId/export", requireRole("recruiter"), async (req, res) => {
         ? `${a.interviewSummary.answeredCount}/${a.interviewSummary.totalCount}`
         : "",
       a.match?.score ?? "",
+      a.interviewSummary?.proctoring?.riskScore ?? "",
       a.extracted?.cgpa ?? "",
       (a.match?.matchedSkills || []).join("; "),
       (a.match?.missingSkills || []).join("; "),

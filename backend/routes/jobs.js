@@ -261,6 +261,7 @@ router.post("/", requireRole("recruiter"), async (req, res) => {
       experience: EXPERIENCES.includes(b.experience) ? b.experience : "fresher",
       interview: { rounds, mode: b.mode === "fixed" ? "fixed" : "dynamic" },
       atsCutoff: Math.min(100, Math.max(0, Number(b.atsCutoff) || 50)),
+      showCandidateReport: b.showCandidateReport !== false,
     });
 
     res.json(job);

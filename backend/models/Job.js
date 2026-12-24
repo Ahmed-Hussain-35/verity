@@ -20,6 +20,7 @@ const jobSchema = new mongoose.Schema(
       mode: { type: String, enum: ["fixed", "dynamic"], default: "dynamic" },
     },
     atsCutoff: { type: Number, min: 0, max: 100, default: 50 },
+    showCandidateReport: { type: Boolean, default: true },
     status: { type: String, enum: ["open", "closed"], default: "open" },
   },
   { timestamps: true }

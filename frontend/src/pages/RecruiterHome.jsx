@@ -219,6 +219,7 @@ export default function RecruiterHome() {
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api";
+import { useUI } from "../UIContext";
 import Topbar from "../components/Topbar";
 
 const EXPERIENCE_LABEL = {
@@ -324,6 +325,7 @@ export default function RecruiterHome() {
       await api("/api/jobs", { method: "POST", body: form });
       setForm(EMPTY);
       setShowForm(false);
+      toast("Job posted", "ok");
       await load();
     } catch (err) {
       setError(err.message);
@@ -335,10 +337,12 @@ export default function RecruiterHome() {
   async function toggleStatus(job) {
     setError("");
     try {
+      const next = job.status === "open" ? "closed" : "open";
       await api(`/api/jobs/${job._id}`, {
         method: "PATCH",
-        body: { status: job.status === "open" ? "closed" : "open" },
+        body: { status: next },
       });
+      toast(`Job ${next}`, "info");
       load();
     } catch (err) {
       setError(err.message);
@@ -346,10 +350,17 @@ export default function RecruiterHome() {
   }
 
   async function remove(job) {
-    if (!window.confirm(`Delete "${job.title}"? This cannot be undone.`)) return;
+    const ok = await confirm({
+      title: `Delete "${job.title}"?`,
+      message: "This permanently deletes the job and all submitted applications.",
+      confirmText: "Delete job",
+      danger: true,
+    });
+    if (!ok) return;
     setError("");
     try {
       await api(`/api/jobs/${job._id}`, { method: "DELETE" });
+      toast("Job deleted", "info");
       load();
     } catch (err) {
       setError(err.message);
@@ -526,6 +537,17 @@ export default function RecruiterHome() {
               </p>
             </label>
           </div>
+
+          <label className="check-row">
+            <input
+              type="checkbox"
+              checked={form.showCandidateReport}
+              onChange={(e) => setForm({ ...form, showCandidateReport: e.target.checked })}
+            />
+            <span className="muted small" style={{ margin: 0 }}>
+              Allow candidates to view their full interview report afterwards (uncheck to keep scores recruiter-only).
+            </span>
+          </label>
 
           {error && <div className="error">{error}</div>}
           <button className="btn" disabled={busy}>

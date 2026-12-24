@@ -33,8 +33,15 @@ export default function ApplicantDetail() {
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [resumeBusy, setResumeBusy] = useState(false);
+  const [resumePreview, setResumePreview] = useState(null);
   const [savedMsg, setSavedMsg] = useState("");
   const [error, setError] = useState("");
+
+  useEffect(() => {
+    return () => {
+      if (resumePreview?.url) URL.revokeObjectURL(resumePreview.url);
+    };
+  }, [resumePreview]);
 
   useEffect(() => {
     api(`/api/applications/review/${id}`)
@@ -90,7 +97,8 @@ export default function ApplicantDetail() {
       const url = URL.createObjectURL(blob);
       const isPdf = (app?.resumeFile?.mime || "").includes("pdf");
       if (isPdf) {
-        window.open(url, "_blank", "noopener,noreferrer");
+        if (resumePreview?.url) URL.revokeObjectURL(resumePreview.url);
+        setResumePreview({ url, name: app?.resumeFile?.name || "resume.pdf" });
       } else {
         const a = document.createElement("a");
         a.href = url;
@@ -98,13 +106,18 @@ export default function ApplicantDetail() {
         document.body.appendChild(a);
         a.click();
         a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 60000);
       }
-      setTimeout(() => URL.revokeObjectURL(url), 60000);
     } catch (e) {
       setError(e.message);
     } finally {
       setResumeBusy(false);
     }
+  }
+
+  function closeResumePreview() {
+    if (resumePreview?.url) URL.revokeObjectURL(resumePreview.url);
+    setResumePreview(null);
   }
 
   if (error && !app) {
@@ -271,11 +284,76 @@ export default function ApplicantDetail() {
         </div>
       </form>
 
-      <div className="card">
+      <div className="card stack">
         <div className="round-title" style={{ marginTop: 0 }}>Integrity & proctoring</div>
-        <p className="muted small" style={{ margin: 0 }}>
-          Proctoring signals (looking away, multiple faces, tab switches, and risk score) will appear here once browser-side proctoring is enabled.
-        </p>
+        {!iv?.proctoring?.enabled ? (
+          <p className="muted small" style={{ margin: 0 }}>
+            No browser proctoring session was recorded for this interview.
+          </p>
+        ) : (
+          <>
+            <div className="row" style={{ alignItems: "center", justifyContent: "space-between" }}>
+              <div className="chips" style={{ margin: 0 }}>
+                <span
+                  className={`chip ${
+                    iv.proctoring.riskScore >= 50
+                      ? "warn"
+                      : iv.proctoring.riskScore >= 20
+                      ? "accent"
+                      : "ok"
+                  }`}
+                >
+                  Risk score: {iv.proctoring.riskScore ?? 0} / 100
+                </span>
+                <span className="chip">
+                  {iv.proctoring.calibrated ? "Calibrated" : "Uncalibrated"}
+                </span>
+              </div>
+            </div>
+            <div className="stat-grid">
+              <div className="stat-box">
+                <div className="muted small" style={{ margin: 0 }}>Looking away</div>
+                <div className="stat-val">{iv.proctoring.summary?.lookingAwayCount ?? 0}</div>
+              </div>
+              <div className="stat-box">
+                <div className="muted small" style={{ margin: 0 }}>Tab switches</div>
+                <div className="stat-val">{iv.proctoring.summary?.tabSwitchCount ?? 0}</div>
+              </div>
+              <div className="stat-box">
+                <div className="muted small" style={{ margin: 0 }}>No / multi face</div>
+                <div className="stat-val">
+                  {(iv.proctoring.summary?.noFaceCount ?? 0) +
+                    (iv.proctoring.summary?.multiFaceCount ?? 0)}
+                </div>
+              </div>
+              <div className="stat-box">
+                <div className="muted small" style={{ margin: 0 }}>Phone alerts</div>
+                <div className="stat-val">{iv.proctoring.summary?.phoneCount ?? 0}</div>
+              </div>
+            </div>
+            {(iv.proctoring.events || []).length > 0 ? (
+              <details>
+                <summary>View {iv.proctoring.events.length} timestamped integrity events</summary>
+                <div className="stack" style={{ marginTop: 10 }}>
+                  {iv.proctoring.events.map((ev, idx) => (
+                    <div className="list-item" key={idx}>
+                      <span>
+                        <strong>{ev.type.replace(/_/g, " ")}</strong>
+                        {ev.detail ? ` — ${ev.detail}` : ""}
+                        {ev.durationSec > 0 ? ` (${ev.durationSec}s)` : ""}
+                      </span>
+                      <span className="muted small" style={{ margin: 0 }}>
+                        {ev.at ? new Date(ev.at).toLocaleTimeString() : ""}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </details>
+            ) : (
+              <p className="ok-box" style={{ margin: 0 }}>No integrity flags recorded.</p>
+            )}
+          </>
+        )}
       </div>
 
       <div className="card">
@@ -345,6 +423,25 @@ export default function ApplicantDetail() {
           ))}
         </div>
       ))}
+
+      {resumePreview && (
+        <div className="modal-back" onClick={closeResumePreview}>
+          <div className="modal modal-wide stack" onClick={(e) => e.stopPropagation()}>
+            <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
+              <h3 style={{ margin: 0 }}>{resumePreview.name}</h3>
+              <div className="actions">
+                <a className="btn ghost small-btn" href={resumePreview.url} download={resumePreview.name}>
+                  Download
+                </a>
+                <button type="button" className="btn small-btn" onClick={closeResumePreview}>
+                  Close
+                </button>
+              </div>
+            </div>
+            <iframe className="pdf-frame" src={resumePreview.url} title={resumePreview.name} />
+          </div>
+        </div>
+      )}
     </div>
   );
 }

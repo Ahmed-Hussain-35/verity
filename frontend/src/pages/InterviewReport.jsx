@@ -41,6 +41,27 @@ export default function InterviewReport() {
       </div>
     );
 
+  if (interview.reportHidden)
+    return (
+      <div className="page">
+        <header className="topbar">
+          <span className="brand">Verity</span>
+          <Link className="btn ghost" to="/">Back to home</Link>
+        </header>
+        <div className="card stack">
+          <div className="round-title" style={{ marginTop: 0 }}>Interview submitted</div>
+          <h2 style={{ margin: 0 }}>{interview.jobTitle || interview.role}</h2>
+          {interview.company && <div className="muted">{interview.company}</div>}
+          <div className="ok-box">
+            Your interview responses have been recorded and sent to the recruiter for review.
+          </div>
+          <p className="muted small" style={{ margin: 0 }}>
+            Detailed scores and feedback are restricted to the hiring team for this position.
+          </p>
+        </div>
+      </div>
+    );
+
   const answered = interview.questions.filter((q) => q.transcript);
   const skipped = interview.questions.length - answered.length;
   const overall = avg(answered.map(scoreOf));

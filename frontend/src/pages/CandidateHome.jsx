@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useAuth } from "../AuthContext";
+import { useUI } from "../UIContext";
 import { api } from "../api";
 import Topbar from "../components/Topbar";
 import ApplyModal from "../components/ApplyModal";
@@ -22,6 +23,7 @@ const STATUS_LABEL = {
 
 export default function CandidateHome() {
   const { logout } = useAuth();
+  const { confirm, promptModal, toast } = useUI();
   const navigate = useNavigate();
   const [jobs, setJobs] = useState([]);
   const [apps, setApps] = useState([]);
@@ -29,6 +31,16 @@ export default function CandidateHome() {
   const [search, setSearch] = useState("");
   const [error, setError] = useState("");
   const [applyJob, setApplyJob] = useState(null);
+  const [showPractice, setShowPractice] = useState(false);
+  const [practiceBusy, setPracticeBusy] = useState(false);
+  const [practice, setPractice] = useState({
+    role: "",
+    experience: "fresher",
+    skills: "",
+    description: "",
+    rounds: ["hr", "technical", "behavioral"],
+    mode: "dynamic",
+  });
 
   const loadHistory = () => api("/api/interviews").then(setHistory).catch(() => {});
   const loadApps = () => api("/api/applications/mine").then(setApps).catch(() => {});
@@ -55,10 +67,40 @@ export default function CandidateHome() {
 
   const dateOf = (d) => new Date(d).toLocaleDateString(undefined, { day: "numeric", month: "short" });
 
+  async function startPractice(e) {
+    e.preventDefault();
+    if (practice.rounds.length === 0) {
+      toast("Select at least one round to practice.", "error");
+      return;
+    }
+    setError("");
+    setPracticeBusy(true);
+    try {
+      const iv = await api("/api/interviews/practice", { method: "POST", body: practice });
+      navigate(`/interview/${iv._id}`);
+    } catch (err) {
+      toast(err.message, "error");
+    } finally {
+      setPracticeBusy(false);
+    }
+  }
+
+  const togglePracticeRound = (r) =>
+    setPractice((p) => ({
+      ...p,
+      rounds: p.rounds.includes(r) ? p.rounds.filter((x) => x !== r) : [...p.rounds, r],
+    }));
+
   async function removeOne(i) {
-    if (!window.confirm("Remove this interview from your history? The company keeps its own record.")) return;
+    const ok = await confirm({
+      title: "Remove interview?",
+      message: "Remove this interview from your history? The company keeps its own record.",
+      confirmText: "Remove",
+    });
+    if (!ok) return;
     try {
       await api(`/api/interviews/${i._id}`, { method: "DELETE" });
+      toast("Removed from history", "ok");
       loadHistory();
     } catch (e) {
       setError(e.message);
@@ -66,9 +108,16 @@ export default function CandidateHome() {
   }
 
   async function clearAll() {
-    if (!window.confirm("Clear your whole interview history? This cannot be undone.")) return;
+    const ok = await confirm({
+      title: "Clear interview history?",
+      message: "Clear your whole interview history? This cannot be undone.",
+      confirmText: "Clear all",
+      danger: true,
+    });
+    if (!ok) return;
     try {
       await api("/api/interviews", { method: "DELETE" });
+      toast("History cleared", "ok");
       loadHistory();
     } catch (e) {
       setError(e.message);
@@ -76,12 +125,18 @@ export default function CandidateHome() {
   }
 
   async function deleteAccount() {
-    const typed = window.prompt(
-      "This permanently deletes your account, your interview history and all your data.\n\nType DELETE to confirm."
-    );
+    const typed = await promptModal({
+      title: "Delete account permanently",
+      message: "This permanently deletes your account, applications, resumes, and interview history.\n\nType DELETE to confirm.",
+      placeholder: "Type DELETE",
+      matchText: "DELETE",
+      confirmText: "Delete account",
+      danger: true,
+    });
     if (typed !== "DELETE") return;
     try {
       await api("/api/auth/me", { method: "DELETE" });
+      toast("Account deleted", "info");
       logout();
       navigate("/login");
     } catch (e) {
@@ -105,12 +160,78 @@ export default function CandidateHome() {
       <Topbar />
 
       <div className="card">
-        <h2 style={{ marginTop: 0 }}>Open jobs</h2>
+        <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
+          <div>
+            <h2 style={{ margin: "0 0 4px" }}>Open jobs</h2>
+            <div className="muted small" style={{ margin: 0 }}>
+              Apply with your resume to unlock company AI interviews, or run a solo practice session.
+            </div>
+          </div>
+          <button className="btn ghost small-btn" onClick={() => setShowPractice((v) => !v)}>
+            {showPractice ? "Close practice" : "Practice interview"}
+          </button>
+        </div>
+
+        {showPractice && (
+          <form className="stack" style={{ marginTop: 16, paddingTop: 16, borderTop: "1px solid var(--border)" }} onSubmit={startPractice}>
+            <div className="two-col">
+              <input
+                placeholder="Target role (e.g. Frontend Developer)"
+                value={practice.role}
+                onChange={(e) => setPractice({ ...practice, role: e.target.value })}
+                required
+              />
+              <select
+                value={practice.experience}
+                onChange={(e) => setPractice({ ...practice, experience: e.target.value })}
+              >
+                {Object.entries(EXPERIENCE_LABEL).map(([v, l]) => (
+                  <option key={v} value={v}>{l}</option>
+                ))}
+              </select>
+            </div>
+            <input
+              placeholder="Skills or focus topics (optional, comma-separated)"
+              value={practice.skills}
+              onChange={(e) => setPractice({ ...practice, skills: e.target.value })}
+            />
+            <textarea
+              rows={3}
+              placeholder="Optional job description to practice against..."
+              value={practice.description}
+              onChange={(e) => setPractice({ ...practice, description: e.target.value })}
+            />
+            <div className="filter-bar">
+              {["hr", "technical", "behavioral"].map((r) => (
+                <button
+                  key={r}
+                  type="button"
+                  className={`pill-btn ${practice.rounds.includes(r) ? "active" : ""}`}
+                  onClick={() => togglePracticeRound(r)}
+                >
+                  {r === "hr" ? "HR round" : r === "technical" ? "Technical round" : "Behavioral round"}
+                </button>
+              ))}
+              <select
+                style={{ width: "auto", marginBottom: 0 }}
+                value={practice.mode}
+                onChange={(e) => setPractice({ ...practice, mode: e.target.value })}
+              >
+                <option value="dynamic">Dynamic length</option>
+                <option value="fixed">Fixed length</option>
+              </select>
+            </div>
+            <button className="btn" disabled={practiceBusy}>
+              {practiceBusy ? "Preparing practice questions..." : "Start practice interview"}
+            </button>
+          </form>
+        )}
+
         <input
           placeholder="Search by title, company or skill"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          style={{ marginBottom: 16 }}
+          style={{ marginTop: 16, marginBottom: 16 }}
         />
         {visible.length === 0 && <p className="muted">No open jobs right now.</p>}
         <div className="job-grid">
@@ -173,6 +294,7 @@ export default function CandidateHome() {
             >
               <div>
                 {i.role}{" "}
+                {i.isPractice && <span className="tag">Practice</span>}
                 {i.experience && <span className="tag">{EXPERIENCE_LABEL[i.experience]}</span>}
                 <span className="muted small"> {dateOf(i.createdAt)}</span>
               </div>

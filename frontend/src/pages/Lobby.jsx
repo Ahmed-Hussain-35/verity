@@ -116,9 +116,9 @@ export default function Lobby() {
               <h3 style={{ marginTop: 0 }}>Before you start</h3>
               <ul className="rules">
                 <li>An AI interviewer asks questions based on the job and your resume.</li>
-                <li>You get no feedback during the interview. Your report appears afterwards.</li>
-                <li>You have one attempt. Use a quiet, well-lit place.</li>
-                <li>Answer in your own words, as you would in a real interview.</li>
+                <li>Your browser runs live face, eye, and tab-switch integrity checks during the interview (no raw video is uploaded; only timestamped events and a risk score go to the recruiter).</li>
+                <li>You get no feedback during the interview. Your results appear afterwards if enabled by the company.</li>
+                <li>You have one attempt. Use a quiet, well-lit place with only your face in view.</li>
                 <li>You can use End interview at any time. Unanswered questions are skipped.</li>
               </ul>
             </div>
@@ -150,7 +150,7 @@ export default function Lobby() {
             <label className="check-row">
               <input type="checkbox" checked={agree} onChange={(e) => setAgree(e.target.checked)} />
               <span className="muted">
-                I understand this interview is run by an AI, and that my camera and microphone may be used for voice answers and to check the integrity of the interview.
+                I understand this interview is run by an AI, and that my camera (face and eye tracking), microphone, and tab activity may be monitored for integrity with events shared with the recruiter.
               </span>
             </label>
             {error && <div className="error">{error}</div>}

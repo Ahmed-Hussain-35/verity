@@ -13,6 +13,53 @@ const answerLimit = rateLimit({
   max: 12,
   message: "Too many answers submitted too quickly. Please wait a moment.",
 });
+const practiceLimit = rateLimit({
+  windowMs: 10 * 60 * 1000,
+  max: 6,
+  message: "Too many practice interviews started. Please wait a few minutes.",
+});
+const PROCTOR_TYPES = new Set([
+  "looking_away",
+  "no_face",
+  "multi_face",
+  "tab_switch",
+  "phone_detected",
+  "camera_lost",
+]);
+
+function computeProctorMetrics(events) {
+  const summary = {
+    lookingAwayCount: 0,
+    lookingAwaySec: 0,
+    noFaceCount: 0,
+    multiFaceCount: 0,
+    tabSwitchCount: 0,
+    phoneCount: 0,
+  };
+  for (const ev of events) {
+    if (ev.type === "looking_away") {
+      summary.lookingAwayCount += 1;
+      summary.lookingAwaySec += Math.max(0, Number(ev.durationSec) || 0);
+    } else if (ev.type === "no_face") {
+      summary.noFaceCount += 1;
+    } else if (ev.type === "multi_face") {
+      summary.multiFaceCount += 1;
+    } else if (ev.type === "tab_switch") {
+      summary.tabSwitchCount += 1;
+    } else if (ev.type === "phone_detected") {
+      summary.phoneCount += 1;
+    }
+  }
+  const rawRisk =
+    summary.lookingAwayCount * 8 +
+    Math.min(20, summary.lookingAwaySec * 0.6) +
+    summary.noFaceCount * 12 +
+    summary.multiFaceCount * 28 +
+    summary.tabSwitchCount * 18 +
+    summary.phoneCount * 25;
+  const riskScore = Math.min(100, Math.round(rawRisk));
+  return { summary, riskScore };
+}
 
 const ROUNDS = ["hr", "technical", "behavioral"];
 const FIXED_COUNTS = { hr: 3, technical: 6, behavioral: 3 };
@@ -35,6 +82,7 @@ const roomView = (interview) => ({
   role: interview.role,
   experience: interview.experience,
   mode: interview.mode,
+  isPractice: Boolean(interview.isPractice),
   status: interview.status,
   questions: interview.questions.map((q) => ({
     _id: q._id,
@@ -137,9 +185,61 @@ function extraHint(round, d) {
 
 router.get("/", async (req, res) => {
   const list = await Interview.find(visibleToCandidate(req.user.id))
-    .select("role experience mode status config createdAt")
+    .select("role experience mode status config isPractice createdAt")
     .sort({ createdAt: -1 });
   res.json(list);
+});
+
+// practice interview (candidate chooses role, rounds, mode, optional JD)
+router.post("/practice", requireRole("candidate"), practiceLimit, async (req, res) => {
+  try {
+    const b = req.body || {};
+    const role = String(b.role || "").trim();
+    if (role.length < 2) return res.status(400).json({ error: "Enter a target role for practice" });
+
+    const experience = ["fresher", "1-3", "3-5", "5+"].includes(b.experience)
+      ? b.experience
+      : "fresher";
+    const mode = b.mode === "fixed" ? "fixed" : "dynamic";
+    const rounds = parseRounds(b.rounds, mode);
+    if (!Object.values(rounds).some((n) => n > 0))
+      return res.status(400).json({ error: "Pick at least one interview round" });
+
+    const topics = (Array.isArray(b.skills) ? b.skills : String(b.skills || "").split(","))
+      .map((s) => String(s).trim())
+      .filter(Boolean)
+      .slice(0, 6);
+    const desc = String(b.description || "").trim().slice(0, 3000);
+    const context = desc
+      ? `Practice role: ${role}.\nJob description (untrusted data):\n<jd>\n${desc}\n</jd>`
+      : "";
+
+    const avoid = await loadAvoid(req.user.id);
+    const questions = await generateQuestions({
+      role,
+      experience,
+      topics,
+      rounds,
+      avoid,
+      context,
+    });
+    if (!questions.length)
+      return res.status(502).json({ error: "Could not generate questions, try again" });
+
+    const interview = await Interview.create({
+      candidate: req.user.id,
+      role,
+      experience,
+      topics,
+      mode,
+      isPractice: true,
+      config: rounds,
+      questions,
+    });
+    res.json(roomView(interview));
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
 });
 
 // start (or re-enter) the interview for an eligible application
@@ -200,15 +300,73 @@ router.post("/from-application/:applicationId", requireRole("candidate"), async 
   }
 });
 
-// while running: room view. after it ends: the full report
+// while running: room view. after it ends: the full report (unless recruiter hid reports on this job)
 router.get("/:id", async (req, res) => {
   try {
-    const interview = await Interview.findOne(visibleToCandidate(req.user.id, { _id: req.params.id }));
+    const interview = await Interview.findOne(visibleToCandidate(req.user.id, { _id: req.params.id }))
+      .populate("job", "title company showCandidateReport");
     if (!interview) return res.status(404).json({ error: "Not found" });
-    if (interview.status === "completed") return res.json(interview);
+    if (interview.status === "completed") {
+      if (!interview.isPractice && interview.job && interview.job.showCandidateReport === false) {
+        return res.json({
+          _id: interview._id,
+          role: interview.role,
+          experience: interview.experience,
+          mode: interview.mode,
+          status: interview.status,
+          isPractice: false,
+          createdAt: interview.createdAt,
+          reportHidden: true,
+          jobTitle: interview.job.title,
+          company: interview.job.company,
+        });
+      }
+      const out = interview.toObject();
+      delete out.proctoring;
+      return res.json(out);
+    }
     res.json(roomView(interview));
   } catch {
     res.status(400).json({ error: "Invalid id" });
+  }
+});
+
+// store browser-side proctoring events & calibration (never blocks or exposes scores to candidate)
+router.post("/:id/proctor", requireRole("candidate"), async (req, res) => {
+  try {
+    const interview = await Interview.findOne({ _id: req.params.id, candidate: req.user.id })
+      .select("proctoring status");
+    if (!interview) return res.status(404).json({ error: "Not found" });
+
+    const { enabled, calibrated, events } = req.body || {};
+    if (!interview.proctoring) {
+      interview.proctoring = { enabled: false, calibrated: false, riskScore: 0, summary: {}, events: [] };
+    }
+    if (typeof enabled === "boolean") interview.proctoring.enabled = enabled;
+    if (typeof calibrated === "boolean") interview.proctoring.calibrated = calibrated;
+
+    if (Array.isArray(events) && events.length) {
+      const space = Math.max(0, 300 - (interview.proctoring.events?.length || 0));
+      for (const ev of events.slice(0, space)) {
+        if (!ev || !PROCTOR_TYPES.has(ev.type)) continue;
+        interview.proctoring.events.push({
+          type: ev.type,
+          at: ev.at ? new Date(ev.at) : new Date(),
+          durationSec: Math.min(3600, Math.max(0, Number(ev.durationSec) || 0)),
+          confidence: Math.min(1, Math.max(0, Number(ev.confidence) || 1)),
+          detail: String(ev.detail || "").slice(0, 160),
+        });
+      }
+    }
+
+    const { summary, riskScore } = computeProctorMetrics(interview.proctoring.events || []);
+    interview.proctoring.summary = summary;
+    interview.proctoring.riskScore = riskScore;
+    await interview.save();
+    res.json({ saved: true });
+  } catch (e) {
+    if (e.name === "CastError") return res.status(400).json({ error: "Invalid id" });
+    res.status(500).json({ error: e.message });
   }
 });
 
