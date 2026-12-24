@@ -98,13 +98,23 @@ export async function chatJSON({ system, user, temperature }) {
   }
 }
 
-export async function transcribeAudio({ buffer, mime = "audio/webm", filename = "answer.webm" }) {
+export async function transcribeAudio({
+  buffer,
+  mime = "audio/webm",
+  filename = "answer.webm",
+  hint = "",
+}) {
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       const form = new FormData();
       form.append("file", new Blob([buffer], { type: mime }), filename);
       form.append("model", WHISPER_MODEL);
+      form.append("language", "en");
+      form.append("temperature", "0");
       form.append("response_format", "json");
+      if (hint) {
+        form.append("prompt", hint.slice(0, 400));
+      }
 
       const res = await fetch(`${BASE_URL}/audio/transcriptions`, {
         method: "POST",
@@ -123,7 +133,11 @@ export async function transcribeAudio({ buffer, mime = "audio/webm", filename = 
       }
 
       const data = await res.json();
-      return String(data.text || "").trim();
+      const text = String(data.text || "").trim();
+      if (/^(thank you( for watching)?|thanks for watching|subtitles by.*|you\.?|bye\.?)$/i.test(text)) {
+        return "";
+      }
+      return text;
     } catch (e) {
       if (attempt === 0 && (e instanceof SyntaxError || e.name === "TypeError")) {
         await new Promise((r) => setTimeout(r, 800));

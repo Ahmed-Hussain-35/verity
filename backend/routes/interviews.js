@@ -495,10 +495,18 @@ router.post(
       if (!q) return res.status(404).json({ error: "Question not found" });
       if (q.transcript) return res.status(400).json({ error: "Question already answered" });
 
+      if (!req.file.buffer || req.file.buffer.length < 1500) {
+        return res.status(400).json({
+          error: "Recording was too short or quiet. Please speak clearly and try again.",
+        });
+      }
+
+      const hint = `English job interview for ${interview.role}. Topics: ${(interview.topics || []).join(", ")}. Question: ${q.text}`;
       const transcript = await transcribeAudio({
         buffer: req.file.buffer,
         mime: req.file.mimetype || "audio/webm",
         filename: req.file.originalname || "answer.webm",
+        hint,
       });
       if (!transcript || transcript.length < 2) {
         return res.status(400).json({

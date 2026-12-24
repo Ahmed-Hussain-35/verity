@@ -209,7 +209,13 @@ export default function InterviewRoom() {
     const startListening = async () => {
       if (cancelled) return;
       try {
-        stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+          },
+        });
         if (cancelled) {
           stream.getTracks().forEach((t) => t.stop());
           return;
@@ -217,7 +223,11 @@ export default function InterviewRoom() {
         setAiState("listening");
         setLiveCaption("");
 
-        const mime = MediaRecorder.isTypeSupported("audio/webm") ? "audio/webm" : "";
+        const mime = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
+          ? "audio/webm;codecs=opus"
+          : MediaRecorder.isTypeSupported("audio/webm")
+          ? "audio/webm"
+          : "";
         const recorder = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
         recorderRef.current = recorder;
         chunks = [];
@@ -231,18 +241,21 @@ export default function InterviewRoom() {
         let lastSpeechAt = Date.now();
         let inPause = false;
         let pauses = 0;
+        const noiseSamples = [];
+        let threshold = 18;
 
         const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
         if (SR) {
           try {
             recognition = new SR();
+            recognition.lang = navigator.language?.startsWith("en") ? navigator.language : "en-US";
             recognition.continuous = true;
             recognition.interimResults = true;
             recognition.onresult = (ev) => {
               const text = Array.from(ev.results)
                 .map((r) => r[0].transcript)
                 .join(" ");
-              if (!cancelled) setLiveCaption(text.slice(-240));
+              if (!cancelled) setLiveCaption(text.slice(-260));
             };
             recognition.start();
           } catch {}
@@ -252,17 +265,17 @@ export default function InterviewRoom() {
           stream?.getTracks().forEach((t) => t.stop());
           audioCtx?.close().catch(() => {});
           try {
-            recognition?.stop();
+            recognition?.abort();
           } catch {}
           cancelAnimationFrame(rafId);
           if (cancelled) return;
           const durationSec = (Date.now() - startedAt) / 1000;
           const blob = new Blob(chunks, { type: recorder.mimeType || "audio/webm" });
-          if (blob.size > 0 && hasSpoken) {
+          if (blob.size >= 1500 && hasSpoken) {
             submitVoiceBlob(blob, current._id, durationSec, pauses);
           } else {
             setAiState("idle");
-            setError("No speech detected. Click 'Use voice' or switch to typing.");
+            setError("No clear speech detected. Click 'Replay question' or 'Done speaking', or switch to typing.");
           }
         };
 
@@ -272,7 +285,8 @@ export default function InterviewRoom() {
         audioCtx.createMediaStreamSource(stream).connect(analyser);
         const data = new Uint8Array(analyser.frequencyBinCount);
 
-        recorder.start(250);
+        // Single clean container without tiny timeslice fragments
+        recorder.start();
 
         const tick = () => {
           if (cancelled) return;
@@ -282,21 +296,29 @@ export default function InterviewRoom() {
           setMicLevel(lvl);
 
           const now = Date.now();
-          if (lvl >= 12) {
+          if (now - startedAt < 450) {
+            noiseSamples.push(lvl);
+            if (noiseSamples.length >= 6) {
+              const base = noiseSamples.reduce((a, b) => a + b, 0) / noiseSamples.length;
+              threshold = Math.min(45, Math.max(16, Math.round(base + 10)));
+            }
+          }
+
+          if (lvl >= threshold) {
             speechFrames += 1;
-            if (speechFrames >= 4) hasSpoken = true;
+            if (speechFrames >= 7) hasSpoken = true;
             if (inPause && hasSpoken) pauses += 1;
             inPause = false;
             lastSpeechAt = now;
             setSilenceCountdown(null);
           } else if (hasSpoken) {
             const silentMs = now - lastSpeechAt;
-            if (silentMs >= 1100) inPause = true;
-            if (silentMs >= 1200) {
-              const rem = Math.max(0, Math.ceil((2600 - silentMs) / 1000));
+            if (silentMs >= 1200) inPause = true;
+            if (silentMs >= 1300) {
+              const rem = Math.max(0, Math.ceil((3000 - silentMs) / 1000));
               setSilenceCountdown(rem);
             }
-            if (silentMs >= 2600 && recorder.state === "recording") {
+            if (silentMs >= 3000 && recorder.state === "recording") {
               recorder.stop();
               return;
             }
@@ -330,7 +352,7 @@ export default function InterviewRoom() {
       utteranceRef.current = null;
     };
 
-    // Read question aloud via browser TTS (delay after cancel() so Chrome/Windows doesn't clip opening words)
+    // Read question aloud via browser TTS (600ms delay after cancel/mic-release prevents Q2+ start clipping)
     if ("speechSynthesis" in window) {
       setAiState("speaking");
       window.speechSynthesis.cancel();
@@ -341,11 +363,11 @@ export default function InterviewRoom() {
         const enVoice = voices.find((v) => v.lang?.startsWith("en") && v.localService) ||
           voices.find((v) => v.lang?.startsWith("en"));
         if (enVoice) u.voice = enVoice;
-        u.rate = 0.98;
+        u.rate = 0.96;
         u.onend = () => {
           afterSpeakTimer = setTimeout(() => {
             if (!cancelled) startListening();
-          }, 180);
+          }, 220);
         };
         u.onerror = () => {
           if (!cancelled) startListening();
@@ -353,7 +375,7 @@ export default function InterviewRoom() {
         utteranceRef.current = u;
         window.speechSynthesis.resume?.();
         window.speechSynthesis.speak(u);
-      }, 350);
+      }, 600);
     } else {
       startListening();
     }
@@ -530,6 +552,19 @@ export default function InterviewRoom() {
                 {aiState === "listening" && (
                   <button type="button" className="btn small-btn" onClick={finishVoiceEarly}>
                     Done speaking
+                  </button>
+                )}
+                {aiState === "idle" && !busy && (
+                  <button
+                    type="button"
+                    className="btn ghost small-btn"
+                    onClick={() => {
+                      setError("");
+                      setVoiceMode(false);
+                      setTimeout(() => setVoiceMode(true), 50);
+                    }}
+                  >
+                    Replay question & answer
                   </button>
                 )}
               </div>
