@@ -35,6 +35,7 @@ export default function InterviewRoom() {
     text: "Starting integrity monitor...",
     calibrated: false,
   });
+  const [gazeState, setGazeState] = useState("Centered");
   const [warning, setWarning] = useState("");
 
   const videoRef = useRef(null);
@@ -124,6 +125,9 @@ export default function InterviewRoom() {
         setProctorStatus(st);
         if (st.calibrated) flushProctor();
       },
+      onGaze: (g) => {
+        if (active) setGazeState(g);
+      },
       onWarning: (msg) => {
         if (!active) return;
         setWarning(msg);
@@ -133,6 +137,7 @@ export default function InterviewRoom() {
       onEvent: (ev) => {
         if (!active) return;
         eventQueueRef.current.push(ev);
+        flushProctor();
       },
     }).then((fn) => {
       if (active) stopFn = fn;
@@ -501,6 +506,11 @@ export default function InterviewRoom() {
                 />
                 {proctorStatus.text}
               </span>
+              {proctorStatus.calibrated && (
+                <span className={`chip ${gazeState === "Centered" ? "ok" : "warn"}`}>
+                  Gaze: {gazeState}
+                </span>
+              )}
             </div>
             <p className="muted small" style={{ margin: 0 }}>
               Face, iris, and tab-switch integrity monitoring runs locally in your browser. No video is uploaded.

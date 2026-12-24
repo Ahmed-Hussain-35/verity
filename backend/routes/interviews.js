@@ -57,13 +57,15 @@ function computeProctorMetrics(events) {
       summary.phoneCount += 1;
     }
   }
+  const patternBonus = summary.lookingAwayCount >= 3 ? 18 : 0;
   const rawRisk =
-    summary.lookingAwayCount * 8 +
-    Math.min(20, summary.lookingAwaySec * 0.6) +
-    summary.noFaceCount * 12 +
-    summary.multiFaceCount * 28 +
-    summary.tabSwitchCount * 18 +
-    summary.phoneCount * 25;
+    summary.lookingAwayCount * 12 +
+    patternBonus +
+    Math.min(20, summary.lookingAwaySec * 0.8) +
+    summary.noFaceCount * 14 +
+    summary.multiFaceCount * 30 +
+    summary.tabSwitchCount * 20 +
+    summary.phoneCount * 35;
   const riskScore = Math.min(100, Math.round(rawRisk));
   return { summary, riskScore };
 }
