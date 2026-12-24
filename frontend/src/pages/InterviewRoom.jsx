@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api } from "../api";
 import { useUI } from "../UIContext";
-import { startProctoring } from "../utils/proctor";
 import AiOrb from "../components/AiOrb";
+import ProctorMonitor from "../components/ProctorMonitor";
 
 const ROUND_LABEL = {
   hr: "HR round",
@@ -13,6 +13,8 @@ const ROUND_LABEL = {
 
 export default function InterviewRoom() {
   const { id } = useParams();
+  const [searchParams] = useSearchParams();
+  const testMode = searchParams.get("test") === "1";
   const navigate = useNavigate();
   const { confirm, toast } = useUI();
 
@@ -21,28 +23,18 @@ export default function InterviewRoom() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [tabConflict, setTabConflict] = useState(false);
+  const [testEvents, setTestEvents] = useState([]);
 
   const [voiceMode, setVoiceMode] = useState(
     () => typeof window !== "undefined" && Boolean(window.MediaRecorder && navigator.mediaDevices)
   );
-  const [aiState, setAiState] = useState("idle"); // idle | speaking | listening | processing
-  const [micLevel, setMicLevel] = useState(0);
+  const [aiState, setAiState] = useState("idle");
   const [liveCaption, setLiveCaption] = useState("");
   const [silenceCountdown, setSilenceCountdown] = useState(null);
 
-  const [proctorStatus, setProctorStatus] = useState({
-    state: "idle",
-    text: "Starting integrity monitor...",
-    calibrated: false,
-  });
-  const [gazeState, setGazeState] = useState("Centered");
-  const [warning, setWarning] = useState("");
-
-  const videoRef = useRef(null);
-  const canvasRef = useRef(null);
+  const ringRef = useRef(null);
   const eventQueueRef = useRef([]);
   const calibratedRef = useRef(false);
-  const warnTimerRef = useRef(null);
 
   const voiceCleanupRef = useRef(null);
   const recorderRef = useRef(null);
@@ -67,6 +59,7 @@ export default function InterviewRoom() {
   const current = interview?.questions?.find((q) => !q.answered);
   const answeredCount = interview?.questions?.filter((q) => q.answered).length || 0;
   const draftKey = current ? `verity_draft_${id}_${current._id}` : null;
+  const proctorEnabled = Boolean(interview && (!interview.isPractice || testMode));
 
   useEffect(() => {
     if (!draftKey) return;
@@ -99,7 +92,7 @@ export default function InterviewRoom() {
   }, [id]);
 
   const flushProctor = useCallback(async () => {
-    if (!interview || interview.isPractice) return;
+    if (!proctorEnabled) return;
     const batch = eventQueueRef.current.splice(0, 50);
     try {
       await api(`/api/interviews/${id}/proctor`, {
@@ -109,56 +102,35 @@ export default function InterviewRoom() {
     } catch {
       if (batch.length) eventQueueRef.current.unshift(...batch);
     }
-  }, [id, interview]);
+  }, [id, proctorEnabled]);
 
   useEffect(() => {
-    if (!interview || interview.isPractice) return;
-    if (!videoRef.current || !canvasRef.current) return;
-
-    let stopFn = () => {};
-    let active = true;
-
-    startProctoring({
-      videoEl: videoRef.current,
-      canvasEl: canvasRef.current,
-      onStatus: (st) => {
-        if (!active) return;
-        calibratedRef.current = Boolean(st.calibrated);
-        setProctorStatus(st);
-        if (st.calibrated) flushProctor();
-      },
-      onGaze: (g) => {
-        if (active) setGazeState(g);
-      },
-      onWarning: (msg) => {
-        if (!active) return;
-        setWarning(msg);
-        clearTimeout(warnTimerRef.current);
-        warnTimerRef.current = setTimeout(() => setWarning(""), 4500);
-      },
-      onEvent: (ev) => {
-        if (!active) return;
-        eventQueueRef.current.push(ev);
-        flushProctor();
-      },
-    }).then((fn) => {
-      if (active) stopFn = fn;
-      else fn?.();
-    });
-
+    if (!proctorEnabled) return;
     const timer = setInterval(() => {
       if (eventQueueRef.current.length > 0) flushProctor();
     }, 10000);
+    return () => clearInterval(timer);
+  }, [proctorEnabled, flushProctor]);
 
-    return () => {
-      active = false;
-      clearInterval(timer);
-      clearTimeout(warnTimerRef.current);
-      stopFn?.();
-    };
-  }, [interview?.isPractice, interview?._id, flushProctor]);
+  const onProctorStatus = useCallback(
+    (st) => {
+      calibratedRef.current = Boolean(st.calibrated);
+      if (st.calibrated) flushProctor();
+    },
+    [flushProctor]
+  );
 
-  // Release persistent mic/audio stream when leaving voice mode or unmounting
+  const onProctorEvent = useCallback(
+    (ev) => {
+      eventQueueRef.current.push(ev);
+      if (testMode) {
+        setTestEvents((prev) => [ev, ...prev].slice(0, 12));
+      }
+      flushProctor();
+    },
+    [flushProctor, testMode]
+  );
+
   const releaseMic = useCallback(() => {
     micStreamRef.current?.getTracks().forEach((t) => t.stop());
     micStreamRef.current = null;
@@ -177,7 +149,7 @@ export default function InterviewRoom() {
     } catch {}
     voiceCleanupRef.current?.();
     voiceCleanupRef.current = null;
-    setMicLevel(0);
+    if (ringRef.current) ringRef.current.style.transform = "scale(1)";
     setSilenceCountdown(null);
   }, []);
 
@@ -219,7 +191,7 @@ export default function InterviewRoom() {
     [id, flushProctor, load, navigate, releaseMic, toast]
   );
 
-  // Voice Q&A lifecycle: wake audio sink -> speak question -> listen -> auto-advance on 2.8s silence
+  // Voice Q&A lifecycle: zero 60fps React re-renders (ringRef updated directly via DOM)
   useEffect(() => {
     if (!voiceMode || !current || busy) return;
 
@@ -250,7 +222,6 @@ export default function InterviewRoom() {
       return { stream: micStreamRef.current, audioCtx: audioCtxRef.current };
     };
 
-    // Wake speakers/Bluetooth sink with a 300ms ultra-quiet tone so TTS never clips opening words
     const wakeAudioOutput = (audioCtx) => {
       try {
         const osc = audioCtx.createOscillator();
@@ -295,6 +266,8 @@ export default function InterviewRoom() {
         let pauses = 0;
         const noiseSamples = [];
         let threshold = 16;
+        let lastMeterAt = 0;
+        let lastCountdown = null;
 
         const source = audioCtx.createMediaStreamSource(stream);
         const analyser = audioCtx.createAnalyser();
@@ -320,17 +293,27 @@ export default function InterviewRoom() {
 
         recorder.start();
 
-        const tick = () => {
+        const tick = (frameTs) => {
           if (cancelled) return;
+          rafId = requestAnimationFrame(tick);
+
+          // Throttle meter & VAD checks to ~15 FPS so UI stays silky smooth
+          if (frameTs - lastMeterAt < 66) return;
+          lastMeterAt = frameTs;
+
           analyser.getByteFrequencyData(data);
           const avg = data.reduce((a, b) => a + b, 0) / data.length;
           const lvl = Math.min(100, Math.round(avg * 2.6));
-          setMicLevel(lvl);
+
+          if (ringRef.current) {
+            const scale = 1 + Math.min(0.24, (lvl / 100) * 0.24);
+            ringRef.current.style.transform = `scale(${scale.toFixed(3)})`;
+          }
 
           const now = Date.now();
           if (now - startedAt < 400) {
             noiseSamples.push(lvl);
-            if (noiseSamples.length >= 6) {
+            if (noiseSamples.length >= 4) {
               const base = noiseSamples.reduce((a, b) => a + b, 0) / noiseSamples.length;
               threshold = Math.min(42, Math.max(15, Math.round(base + 9)));
             }
@@ -338,24 +321,28 @@ export default function InterviewRoom() {
 
           if (lvl >= threshold) {
             speechFrames += 1;
-            if (speechFrames >= 6) hasSpoken = true;
+            if (speechFrames >= 3) hasSpoken = true;
             if (inPause && hasSpoken) pauses += 1;
             inPause = false;
             lastSpeechAt = now;
-            setSilenceCountdown(null);
+            if (lastCountdown !== null) {
+              lastCountdown = null;
+              setSilenceCountdown(null);
+            }
           } else if (hasSpoken) {
             const silentMs = now - lastSpeechAt;
             if (silentMs >= 1100) inPause = true;
             if (silentMs >= 1200) {
               const rem = Math.max(0, Math.ceil((2800 - silentMs) / 1000));
-              setSilenceCountdown(rem);
+              if (rem !== lastCountdown) {
+                lastCountdown = rem;
+                setSilenceCountdown(rem);
+              }
             }
             if (silentMs >= 2800 && recorder.state === "recording") {
               recorder.stop();
-              return;
             }
           }
-          rafId = requestAnimationFrame(tick);
         };
         rafId = requestAnimationFrame(tick);
       } catch {
@@ -376,7 +363,6 @@ export default function InterviewRoom() {
       utteranceRef.current = null;
     };
 
-    // Keep mic & AudioContext open across questions and wake audio output before speaking
     ensureAudio()
       .then(({ audioCtx }) => {
         if (cancelled) return;
@@ -422,9 +408,7 @@ export default function InterviewRoom() {
   }, [voiceMode, current?._id, busy, stopVoiceSession, submitVoiceBlob, toast]);
 
   function finishVoiceEarly() {
-    if (recorderRef.current?.state === "recording") {
-      recorderRef.current.stop();
-    }
+    if (recorderRef.current?.state === "recording") recorderRef.current.stop();
   }
 
   function skipTtsNow() {
@@ -506,7 +490,8 @@ export default function InterviewRoom() {
       <header className="topbar">
         <span className="brand">Verity</span>
         <div className="topbar-right">
-          {interview.isPractice && <span className="chip accent">Practice</span>}
+          {testMode && <span className="chip warn">Temporary Test Mode</span>}
+          {interview.isPractice && !testMode && <span className="chip accent">Practice</span>}
           <span className="muted">{interview.role}</span>
         </div>
       </header>
@@ -517,37 +502,19 @@ export default function InterviewRoom() {
         </div>
       )}
 
-      {!interview.isPractice && (
-        <div className="card proctor-bar">
-          <div className="proctor-stage">
-            <video ref={videoRef} className="proctor-video" autoPlay muted playsInline />
-            <canvas ref={canvasRef} className="proctor-canvas" />
-          </div>
-          <div className="stack" style={{ flex: 1, minWidth: 200 }}>
-            <div className="row" style={{ alignItems: "center", justifyContent: "space-between" }}>
-              <span className="chip">
-                <span
-                  className={`status-dot ${
-                    proctorStatus.state === "active"
-                      ? "dot-ok"
-                      : proctorStatus.state === "unavailable"
-                      ? "dot-warn"
-                      : "dot-pulse"
-                  }`}
-                />
-                {proctorStatus.text}
-              </span>
-              {proctorStatus.calibrated && (
-                <span className={`chip ${gazeState === "Centered" ? "ok" : "warn"}`}>
-                  Gaze: {gazeState}
-                </span>
-              )}
+      {proctorEnabled && (
+        <ProctorMonitor onStatusChange={onProctorStatus} onEvent={onProctorEvent} />
+      )}
+
+      {testMode && testEvents.length > 0 && (
+        <div className="card stack">
+          <div className="round-title" style={{ marginTop: 0 }}>Test Mode — Live Flagged Events</div>
+          {testEvents.map((ev, idx) => (
+            <div className="list-item" key={idx}>
+              <span><strong>{ev.type}</strong> — {ev.detail}</span>
+              <span className="muted small" style={{ margin: 0 }}>{new Date(ev.at).toLocaleTimeString()}</span>
             </div>
-            <p className="muted small" style={{ margin: 0 }}>
-              Face, iris, and tab-switch integrity monitoring runs locally in your browser. No video is uploaded.
-            </p>
-            {warning && <div className="proctor-warning">{warning}</div>}
-          </div>
+          ))}
         </div>
       )}
 
@@ -581,7 +548,7 @@ export default function InterviewRoom() {
 
           {voiceMode ? (
             <div className="stack" style={{ alignItems: "center", padding: "12px 0" }}>
-              <AiOrb state={aiState} micLevel={micLevel} label={orbLabel} />
+              <AiOrb state={aiState} ringRef={ringRef} label={orbLabel} />
               {liveCaption && <div className="answer-box" style={{ width: "100%" }}>{liveCaption}</div>}
               {error && <div className="error" style={{ width: "100%" }}>{error}</div>}
               <div className="actions">

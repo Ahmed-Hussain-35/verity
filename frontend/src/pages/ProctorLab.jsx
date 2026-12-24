@@ -22,6 +22,7 @@ export default function ProctorLab() {
   const [recording, setRecording] = useState(null);
   const [samples, setSamples] = useState([]);
   const [customActive, setCustomActive] = useState(() => hasCustomGazeModel());
+  const [forceCalib, setForceCalib] = useState(false);
   const [runKey, setRunKey] = useState(0);
 
   useEffect(() => {
@@ -36,7 +37,9 @@ export default function ProctorLab() {
     startProctoring({
       videoEl: videoRef.current,
       canvasEl: canvasRef.current,
+      forceCalibrate: forceCalib,
       onStatus: (s) => active && setStatus(s.text),
+      onBaseline: () => active && toast("Eye center calibration saved", "ok"),
       onGaze: (g) => active && setGaze(g),
       onFeatures: (x, pred) => {
         if (!active) return;
@@ -119,6 +122,18 @@ export default function ProctorLab() {
             <div className="chips" style={{ margin: 0 }}>
               <span className="chip">{status}</span>
               <span className={`chip ${gaze === "Centered" ? "ok" : "warn"}`}>Gaze: {gaze}</span>
+            </div>
+            <div>
+              <button
+                type="button"
+                className="btn ghost small-btn"
+                onClick={() => {
+                  setForceCalib(true);
+                  setRunKey((k) => k + 1);
+                }}
+              >
+                Re-calibrate eye center
+              </button>
             </div>
             <div className="stat-grid">
               <div className="stat-box">

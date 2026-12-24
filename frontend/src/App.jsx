@@ -9,6 +9,7 @@ import CandidateHome from "./pages/CandidateHome";
 import JobPublic from "./pages/JobPublic";
 import Profile from "./pages/Profile";
 import ProctorLab from "./pages/ProctorLab";
+import TestMode from "./pages/TestMode";
 import Lobby from "./pages/Lobby";
 import InterviewRoom from "./pages/InterviewRoom";
 import InterviewReport from "./pages/InterviewReport";
@@ -31,6 +32,7 @@ export default function App() {
       <Route path="/jobs/:idOrCode" element={<JobPublic />} />
       <Route path="/profile" element={guard(<Profile />)} />
       <Route path="/proctor-lab" element={guard(<ProctorLab />)} />
+      <Route path="/test-mode" element={guard(<TestMode />)} />
       <Route path="/jobs/:jobId/applicants" element={guard(<Applicants />, "recruiter")} />
       <Route path="/applications/:id" element={guard(<ApplicantDetail />, "recruiter")} />
       <Route path="/lobby/:applicationId" element={guard(<Lobby />, "candidate")} />

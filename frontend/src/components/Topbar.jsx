@@ -12,6 +12,12 @@ export default function Topbar() {
         <span className="muted small" style={{ margin: 0 }}>
           {user.name} · {user.role}
         </span>
+        <Link className="btn ghost small-btn" to="/proctor-lab">
+          Calibrate
+        </Link>
+        <Link className="btn ghost small-btn" to="/test-mode">
+          Test Mode
+        </Link>
         <Link className="btn ghost small-btn" to="/profile">
           Profile
         </Link>
