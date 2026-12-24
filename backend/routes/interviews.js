@@ -3,10 +3,16 @@ import Interview from "../models/Interview.js";
 import Job from "../models/Job.js";
 import Application from "../models/Application.js";
 import { requireAuth, requireRole } from "../middleware/auth.js";
+import { rateLimit } from "../middleware/rateLimit.js";
 import { generateQuestions, generateExtraQuestion, scoreAnswer } from "../services/llm.js";
 
 const router = Router();
 router.use(requireAuth);
+const answerLimit = rateLimit({
+  windowMs: 60 * 1000,
+  max: 12,
+  message: "Too many answers submitted too quickly. Please wait a moment.",
+});
 
 const ROUNDS = ["hr", "technical", "behavioral"];
 const FIXED_COUNTS = { hr: 3, technical: 6, behavioral: 3 };
@@ -207,7 +213,7 @@ router.get("/:id", async (req, res) => {
 });
 
 // submit an answer. Scores are stored but NOT returned until the interview ends
-router.post("/:id/answer", requireRole("candidate"), async (req, res) => {
+router.post("/:id/answer", requireRole("candidate"), answerLimit, async (req, res) => {
   try {
     const { questionId, answer } = req.body;
     if (!questionId || !answer?.trim())
@@ -279,16 +285,17 @@ router.post("/:id/answer", requireRole("candidate"), async (req, res) => {
 // the candidate ends the interview early (or it ends by itself when all questions are answered)
 router.post("/:id/finish", requireRole("candidate"), async (req, res) => {
   try {
-    const interview = await Interview.findOne(visibleToCandidate(req.user.id, { _id: req.params.id }));
+    const interview = await Interview.findOne(visibleToCandidate(req.user.id, { _id: req.params.id }))
+      .select("_id status application");
     if (!interview) return res.status(404).json({ error: "Not found" });
     if (interview.status !== "completed") {
-      interview.status = "completed";
-      await interview.save();
+      await Interview.updateOne({ _id: interview._id }, { $set: { status: "completed" } });
       await onCompleted(interview);
     }
-    res.json({ status: interview.status });
-  } catch {
-    res.status(400).json({ error: "Invalid id" });
+    res.json({ status: "completed" });
+  } catch (e) {
+    if (e.name === "CastError") return res.status(400).json({ error: "Invalid id" });
+    res.status(500).json({ error: e.message || "Could not end interview" });
   }
 });
 

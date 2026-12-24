@@ -309,6 +309,14 @@ export default function RecruiterHome() {
   async function create(e) {
     e.preventDefault();
     setError("");
+    const skillList = String(form.skills || "")
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (skillList.length < 3) {
+      setError("Add at least 3 required skills (separated by commas).");
+      return;
+    }
     setBusy(true);
 
     try {
@@ -324,17 +332,27 @@ export default function RecruiterHome() {
   }
 
   async function toggleStatus(job) {
-    await api(`/api/jobs/${job._id}`, {
-      method: "PATCH",
-      body: { status: job.status === "open" ? "closed" : "open" },
-    });
-    load();
+    setError("");
+    try {
+      await api(`/api/jobs/${job._id}`, {
+        method: "PATCH",
+        body: { status: job.status === "open" ? "closed" : "open" },
+      });
+      load();
+    } catch (err) {
+      setError(err.message);
+    }
   }
 
   async function remove(job) {
     if (!window.confirm(`Delete "${job.title}"? This cannot be undone.`)) return;
-    await api(`/api/jobs/${job._id}`, { method: "DELETE" });
-    load();
+    setError("");
+    try {
+      await api(`/api/jobs/${job._id}`, { method: "DELETE" });
+      load();
+    } catch (err) {
+      setError(err.message);
+    }
   }
 
   return (
@@ -413,9 +431,10 @@ export default function RecruiterHome() {
           />
 
           <input
-            placeholder="Required skills, separated by commas (optional, AI also reads the description)"
+            placeholder="Required skills, separated by commas (at least 3, e.g. React, Node.js, MongoDB)"
             value={form.skills}
             onChange={set("skills")}
+            required
           />
 
           <div className="two-col">
@@ -513,6 +532,8 @@ export default function RecruiterHome() {
           </button>
         </form>
       )}
+
+      {error && !showForm && <div className="error">{error}</div>}
 
       {jobs.length === 0 && !showForm && (
         <div className="card">

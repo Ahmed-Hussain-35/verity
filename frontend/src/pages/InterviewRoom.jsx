@@ -112,7 +112,10 @@ export default function InterviewRoom() {
       ) : (
         <div className="card">
           <p className="muted">All questions are answered.</p>
-          <button className="btn" onClick={endInterview}>View your report</button>
+          {error && <div className="error">{error}</div>}
+          <button className="btn" onClick={endInterview} disabled={busy}>
+            {busy ? "Finishing..." : "View your report"}
+          </button>
         </div>
       )}
     </div>

@@ -61,7 +61,7 @@ export async function analyzeResume({ resumeText, job }) {
   const aiScore = clamp(p.matchScore, 0, 100);
   const score =
     skillScore == null
-      ? aiScore
+      ? Math.min(aiScore, 40)
       : Math.round(0.5 * skillScore + 0.5 * Math.min(aiScore, skillScore + 15));
 
   const cgpa = p.cgpa == null || p.cgpa === "" ? undefined : clamp(p.cgpa, 0, 10);

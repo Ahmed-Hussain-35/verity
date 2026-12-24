@@ -3,13 +3,19 @@ import multer from "multer";
 import Application from "../models/Application.js";
 import Job from "../models/Job.js";
 import { requireAuth, requireRole } from "../middleware/auth.js";
+import { rateLimit } from "../middleware/rateLimit.js";
 import { fileToText, analyzeResume } from "../services/resume.js";
 
 const router = Router();
 router.use(requireAuth);
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } });
+const applyLimit = rateLimit({
+  windowMs: 10 * 60 * 1000,
+  max: 10,
+  message: "Too many resume submissions. Please wait a few minutes and try again.",
+});
 
-router.post("/apply/:jobId", requireRole("candidate"), upload.single("resume"), async (req, res) => {
+router.post("/apply/:jobId", requireRole("candidate"), applyLimit, upload.single("resume"), async (req, res) => {
   try {
     if (!req.file) return res.status(400).json({ error: "Attach your resume as a PDF or Word file" });
     const job = await Job.findById(req.params.jobId);

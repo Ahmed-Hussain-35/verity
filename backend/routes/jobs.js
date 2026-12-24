@@ -194,6 +194,11 @@ router.post("/", requireRole("recruiter"), async (req, res) => {
       ? b.skills
       : String(b.skills || "").split(",");
     skills = skills.map((s) => String(s).trim()).filter(Boolean).slice(0, 25);
+    if (skills.length < 3) {
+      return res
+        .status(400)
+        .json({ error: "Add at least 3 required skills" });
+    }
 
     const rounds = Array.isArray(b.rounds)
       ? ROUNDS.filter((r) => b.rounds.includes(r))
