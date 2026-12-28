@@ -4,9 +4,9 @@ import { MAX_CALIBRATION_BOUNDS, getSavedBaseline, sampleStableGazeMetrics, save
 const STEPS = [
   {
     id: "center",
-    label: "1. Neutral Center",
-    hint: "Hold your head straight, look right at this dot near your webcam, and click it.",
-    posClass: "pos-top-center",
+    label: "1. Screen Center",
+    hint: "Sit naturally looking straight at this center dot (above your camera preview) and click it.",
+    posClass: "pos-screen-center",
     lockHead: false,
   },
   {
@@ -83,13 +83,18 @@ export default function ScreenCalibrator({ open, videoEl, onClose, onSaved }) {
   const currStep = STEPS[stepIdx];
 
   async function captureStep(step, ignoreHeadLock = false) {
-    if (busy || !videoEl) return;
+    const targetVideo = previewRef.current?.readyState >= 2 ? previewRef.current : videoEl;
+    if (busy || !targetVideo) return;
+    if (targetVideo.readyState < 2) {
+      setErr("Camera feed is still warming up — wait 1 second and click again.");
+      return;
+    }
     setBusy(true);
     setErr("");
     try {
-      const m = await sampleStableGazeMetrics(videoEl, 7);
+      const m = await sampleStableGazeMetrics(targetVideo, 6);
       if (!m) {
-        setErr("Face not clearly visible — center yourself in the preview and click again.");
+        setErr("Face not detected cleanly — adjust lighting or center your face in the preview and click again.");
         return;
       }
 

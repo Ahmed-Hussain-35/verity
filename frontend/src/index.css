@@ -1355,6 +1355,7 @@ a:not(.btn):hover { color: var(--accent-hover); }
   box-shadow: 0 0 0 4px rgba(255, 255, 255, 0.25);
 }
 .screen-calib-dot.pos-top-center { top: 18px; left: 50%; transform: translateX(-50%); }
+.screen-calib-dot.pos-screen-center { top: 20%; left: 50%; transform: translateX(-50%); }
 .screen-calib-dot.pos-bottom-center { bottom: 16px; left: 50%; transform: translateX(-50%); }
 .screen-calib-dot.pos-mid-left { left: 16px; top: 50%; transform: translateY(-50%); }
 .screen-calib-dot.pos-mid-right { right: 16px; top: 50%; transform: translateY(-50%); }

@@ -98,15 +98,17 @@ export function saveBaseline(baseline) {
   } catch {}
 }
 
-export async function sampleStableGazeMetrics(videoEl, frames = 7) {
-  const samples = [];
-  for (let i = 0; i < frames + 3 && samples.length < frames; i++) {
+export async function sampleStableGazeMetrics(videoEl, frames = 6) {
+  const allPts = [];
+  for (let i = 0; i < frames + 4 && allPts.length < frames; i++) {
     const pt = await sampleVideoGazeMetrics(videoEl).catch(() => null);
-    // Reject blink frames so eyelid closure never skews eyeball calibration
-    if (pt && (pt.blink ?? 0) < 0.25) samples.push(pt);
-    if (samples.length < frames) await new Promise((r) => setTimeout(r, 45));
+    if (pt) allPts.push(pt);
+    if (allPts.length < frames) await new Promise((r) => setTimeout(r, 45));
   }
-  if (!samples.length) return null;
+  if (!allPts.length) return null;
+  // Prefer open-eye frames, but fall back cleanly if glasses/squint raise blink score
+  const clean = allPts.filter((p) => (p.blink ?? 0) < 0.38);
+  const samples = clean.length ? clean : allPts;
   const med = (key) => {
     const arr = samples.map((s) => s[key]).sort((a, b) => a - b);
     return arr[Math.floor(arr.length / 2)];
@@ -122,10 +124,17 @@ export async function sampleStableGazeMetrics(videoEl, frames = 7) {
   };
 }
 
+let lastDetectTs = 0;
+function nextDetectTs() {
+  const nowMs = Math.round(performance.now());
+  lastDetectTs = nowMs > lastDetectTs ? nowMs : lastDetectTs + 1;
+  return lastDetectTs;
+}
+
 export async function sampleVideoGazeMetrics(videoEl) {
   if (!videoEl || videoEl.readyState < 2) return null;
   const { faceLandmarker } = await loadModels();
-  const res = faceLandmarker.detectForVideo(videoEl, performance.now());
+  const res = faceLandmarker.detectForVideo(videoEl, nextDetectTs());
   const face = res?.faceLandmarks?.[0];
   if (!face) return null;
   const m = eyeIrisMetrics(face);
@@ -603,7 +612,7 @@ export async function startProctoring({
 
       let result;
       try {
-        result = faceLandmarker.detectForVideo(videoEl, now);
+        result = faceLandmarker.detectForVideo(videoEl, nextDetectTs());
       } catch {
         return;
       }
@@ -737,40 +746,59 @@ export async function startProctoring({
         const irisCornerDown = Math.max(0, (m.irisCornerY || 0) - baseCornerY);
         const b = sanitizeBounds(baseline?.bounds);
 
-        // Only expand screen allowance when the candidate explicitly calibrated their monitor edges (hard-capped against gaming)
-        const insideUserScreen = Boolean(
-          b?.userCalibrated &&
-            pitchDown <= b.maxPitchDown + 0.025 &&
-            irisDown <= b.maxIrisDown + 0.04 &&
-            irisCornerDown <= b.maxIrisCornerDown + 0.018 &&
-            lookDown <= b.maxLookDown + 0.07 &&
-            yawAbs <= b.maxYawSide + 0.025 &&
-            irisSide <= b.maxIrisSide + 0.04 &&
-            lookSide <= b.maxLookSide + 0.07 &&
-            pitchUp <= 0.065 &&
-            irisUp <= 0.13
-        );
+        // Per-axis safe laptop screen envelopes (never shrink thresholds tighter than calibrated edges)
+        const downSafePitch = b?.userCalibrated ? Math.max(0.085, b.maxPitchDown + 0.035) : 0.085;
+        const downSafeIris = b?.userCalibrated ? Math.max(0.14, b.maxIrisDown + 0.045) : 0.14;
+        const downSafeCorner = b?.userCalibrated ? Math.max(0.052, b.maxIrisCornerDown + 0.025) : 0.052;
+        const downSafeLook = b?.userCalibrated ? Math.max(0.46, b.maxLookDown + 0.08) : 0.48;
 
-        const targetProbs = insideUserScreen
-          ? { on_screen: 1, off_screen_side: 0, looking_down_lap: 0 }
-          : pred.probs;
+        const sideSafeYaw = b?.userCalibrated ? Math.max(0.105, b.maxYawSide + 0.035) : 0.10;
+        const sideSafeIris = b?.userCalibrated ? Math.max(0.12, b.maxIrisSide + 0.045) : 0.115;
+        const sideSafeLook = b?.userCalibrated ? Math.max(0.38, b.maxLookSide + 0.08) : 0.38;
 
-        const alpha = 0.52;
+        const insideDownZone =
+          pitchDown <= downSafePitch &&
+          irisDown <= downSafeIris &&
+          irisCornerDown <= downSafeCorner &&
+          lookDown <= downSafeLook;
+
+        const insideSideZone =
+          yawAbs <= sideSafeYaw &&
+          irisSide <= sideSafeIris &&
+          lookSide <= sideSafeLook;
+
+        const targetProbs = {
+          on_screen: insideDownZone && insideSideZone ? 1 : pred.probs.on_screen,
+          off_screen_side: insideSideZone ? 0 : pred.probs.off_screen_side,
+          looking_down_lap: insideDownZone ? 0 : pred.probs.looking_down_lap,
+        };
+
+        const alpha = 0.46;
         ema = {
           on_screen: ema.on_screen * (1 - alpha) + targetProbs.on_screen * alpha,
           off_screen_side: ema.off_screen_side * (1 - alpha) + targetProbs.off_screen_side * alpha,
           looking_down_lap: ema.looking_down_lap * (1 - alpha) + targetProbs.looking_down_lap * alpha,
         };
 
-        const sideIrisGate = b?.eyeballCalibrated ? Math.min(0.11, Math.max(0.06, b.maxIrisSide * 0.72)) : 0.10;
-        const cornerDownGate = b?.eyeballCalibrated ? Math.min(0.065, Math.max(0.032, b.maxIrisCornerDown * 0.85)) : 0.048;
+        const multiDownAgree =
+          (pitchDown > downSafePitch && (irisCornerDown > downSafeCorner || irisDown > downSafeIris || lookDown > 0.42)) ||
+          (irisCornerDown > downSafeCorner && lookDown > Math.max(0.42, downSafeLook * 0.85));
 
-        const rawSide = yawAbs > 0.085 || irisSide > sideIrisGate || lookSide > 0.34;
-        const rawDown = pitchDown > 0.075 || irisDown > 0.13 || irisCornerDown > cornerDownGate || lookDown > 0.44;
-        const rawUp = pitchUp > 0.06 || irisUp > 0.12 || lookUp > 0.38;
+        const rawDown =
+          !insideDownZone &&
+          (lookDown > Math.max(0.56, downSafeLook) || multiDownAgree);
 
-        const isDown = !insideUserScreen && (rawDown || ema.looking_down_lap >= 0.62);
-        const isSide = !insideUserScreen && (rawSide || rawUp || ema.off_screen_side >= 0.62);
+        const rawSide =
+          !insideSideZone &&
+          (yawAbs > sideSafeYaw ||
+            lookSide > Math.max(0.46, sideSafeLook) ||
+            (irisSide > sideSafeIris && lookSide > 0.32));
+
+        // Only flag genuine above-camera gazes, never normal reading of the top Question header
+        const rawUp = pitchUp > 0.12 || (irisUp > 0.22 && lookUp > 0.48);
+
+        const isDown = !insideDownZone && (rawDown || (ema.looking_down_lap >= 0.72 && lookDown > 0.42));
+        const isSide = !insideSideZone && (rawSide || rawUp || (ema.off_screen_side >= 0.72 && (irisSide > 0.095 || yawAbs > 0.08)));
         emitGaze(
           isDown
             ? `Looking down (${Math.round(Math.max(ema.looking_down_lap, lookDown) * 100)}%)`
@@ -783,7 +811,7 @@ export async function startProctoring({
 
         if (isDown) {
           if (!downStartTs) downStartTs = ts;
-          if (ts - downStartTs >= 450 && ts - lastDownCounted >= 3500) {
+          if (ts - downStartTs >= 550 && ts - lastDownCounted >= 4000) {
             lastDownCounted = ts;
             downGlanceTimes = downGlanceTimes.filter((t) => ts - t <= 300000);
             downGlanceTimes.push(ts);
@@ -827,8 +855,8 @@ export async function startProctoring({
 
           if (!awayStartTs) awayStartTs = ts;
           const elapsed = ts - awayStartTs;
-          const requiredMs = 700;
-          if (elapsed >= requiredMs && ts - lastAwayEmit >= 3500) {
+          const requiredMs = 1100;
+          if (elapsed >= requiredMs && ts - lastAwayEmit >= 5500) {
             lastAwayEmit = ts;
             const conf = isDown ? Math.max(0.7, ema.looking_down_lap) : Math.max(0.7, ema.off_screen_side);
             const detail = isDown
