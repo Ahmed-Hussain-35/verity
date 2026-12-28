@@ -33,7 +33,6 @@ export default function CandidateHome() {
   const [history, setHistory] = useState([]);
   const [search, setSearch] = useState("");
   const [typeFilter, setTypeFilter] = useState("all");
-  const [joinCode, setJoinCode] = useState("");
   const [error, setError] = useState("");
   const [applyJob, setApplyJob] = useState(null);
 
@@ -187,31 +186,13 @@ export default function CandidateHome() {
               value={search}
               onChange={(e) => setSearch(e.target.value)}
             />
-            <div className="row">
-              <select value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)}>
-                <option value="all">All job types</option>
-                <option value="full-time">Full-time</option>
-                <option value="internship">Internship</option>
-                <option value="part-time">Part-time</option>
-                <option value="contract">Contract</option>
-              </select>
-              <form
-                className="row"
-                style={{ flex: 1 }}
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  if (joinCode.trim()) navigate(`/jobs/${encodeURIComponent(joinCode.trim())}`);
-                }}
-              >
-                <input
-                  placeholder="Join code (e.g. VRT-A1B2)"
-                  value={joinCode}
-                  onChange={(e) => setJoinCode(e.target.value)}
-                  style={{ flex: 1 }}
-                />
-                <button className="btn ghost small-btn" type="submit">Go</button>
-              </form>
-            </div>
+            <select value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)}>
+              <option value="all">All job types</option>
+              <option value="full-time">Full-time</option>
+              <option value="internship">Internship</option>
+              <option value="part-time">Part-time</option>
+              <option value="contract">Contract</option>
+            </select>
           </div>
 
           {loading ? (

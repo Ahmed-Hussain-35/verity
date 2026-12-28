@@ -1,12 +1,14 @@
 import { useState } from "react";
-import { Link, useLocation } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../AuthContext";
 import VerityLogo from "./Logo";
 
 export default function Topbar() {
   const { user, logout } = useAuth();
   const { pathname } = useLocation();
+  const navigate = useNavigate();
   const [menuOpen, setMenuOpen] = useState(false);
+  const [joinCode, setJoinCode] = useState("");
 
   const initials = (user?.name || "V")
     .split(/\s+/)
@@ -14,6 +16,15 @@ export default function Topbar() {
     .join("")
     .slice(0, 2)
     .toUpperCase();
+
+  function openByCode(e) {
+    e.preventDefault();
+    const clean = joinCode.trim().toUpperCase();
+    if (!clean) return;
+    setMenuOpen(false);
+    setJoinCode("");
+    navigate(`/jobs/${encodeURIComponent(clean)}`);
+  }
 
   return (
     <header className="topbar sticky-nav no-print">
@@ -23,6 +34,24 @@ export default function Topbar() {
       </Link>
 
       <div className="topbar-right desktop-only-flex">
+        <form className="nav-code-form" onSubmit={openByCode} role="search" aria-label="Search job by invite code">
+          <svg className="nav-code-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <circle cx="11" cy="11" r="7" />
+            <path d="m21 21-4.3-4.3" />
+          </svg>
+          <input
+            type="text"
+            className="nav-code-input"
+            placeholder="Job ID (VRT-XXXX)"
+            value={joinCode}
+            onChange={(e) => setJoinCode(e.target.value)}
+            aria-label="Job ID code"
+          />
+          {joinCode.trim() && (
+            <button type="submit" className="nav-code-go">Go</button>
+          )}
+        </form>
+
         <Link className={`btn ghost small-btn ${pathname === "/" ? "nav-active" : ""}`} to="/">
           Dashboard
         </Link>
@@ -65,11 +94,27 @@ export default function Topbar() {
       </div>
 
       {menuOpen && (
-        <div className="mobile-drawer topbar-drawer" onClick={() => setMenuOpen(false)}>
-          <Link to="/">Dashboard</Link>
-          <Link to="/roles">Open Roles</Link>
-          <Link to="/profile">Profile</Link>
-          <button type="button" className="btn ghost small-btn" style={{ marginTop: 6 }} onClick={logout}>
+        <div className="mobile-drawer topbar-drawer">
+          <form className="nav-code-form nav-code-form-mobile" onSubmit={openByCode} role="search">
+            <svg className="nav-code-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <circle cx="11" cy="11" r="7" />
+              <path d="m21 21-4.3-4.3" />
+            </svg>
+            <input
+              type="text"
+              className="nav-code-input"
+              placeholder="Search Job ID (VRT-XXXX)"
+              value={joinCode}
+              onChange={(e) => setJoinCode(e.target.value)}
+            />
+            <button type="submit" className="nav-code-go">Go</button>
+          </form>
+          <Link to="/" onClick={() => setMenuOpen(false)}>Dashboard</Link>
+          <Link to="/roles" onClick={() => setMenuOpen(false)}>Open Roles</Link>
+          <Link to="/proctor-lab" onClick={() => setMenuOpen(false)}>Calibrate</Link>
+          <Link to="/test-mode" onClick={() => setMenuOpen(false)}>Test Mode</Link>
+          <Link to="/profile" onClick={() => setMenuOpen(false)}>Profile</Link>
+          <button type="button" className="btn ghost small-btn" style={{ marginTop: 6 }} onClick={() => { setMenuOpen(false); logout(); }}>
             Log out
           </button>
         </div>

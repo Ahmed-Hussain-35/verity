@@ -11,35 +11,35 @@ const STATS = [
   { value: "98%", label: "Success Rate" },
   { value: "50k+", label: "Active Users" },
   { value: "200+", label: "Companies" },
-  { value: "4.9", label: "User Rating", stars: 5 },
+  { value: "4.9", label: "", stars: 5 },
 ];
 
 const STEPS = [
   {
     num: "01",
-    tone: "copper",
+    tone: "emerald",
     title: "Select Job Profile",
-    body: "Choose from software, product, marketing, or finance roles — or enter a recruiter invite code from any device.",
+    body: "Choose from our extensive library of roles or customize your own target position.",
   },
   {
     num: "02",
     tone: "sky",
     title: "Practice Mock Interview",
-    body: "Engage in a realistic desktop voice or video interview where our AI listens and dynamically responds to your answers.",
+    body: "Engage with our AI in a realistic voice-based conversation tailored to your role.",
   },
   {
     num: "03",
-    tone: "emerald",
+    tone: "copper",
     title: "Get Actionable Feedback",
-    body: "Review structured scorecards breaking down correctness, clarity, pacing, résumé fit, and proctored integrity.",
+    body: "Receive instant performance analysis and tips to improve your answers.",
   },
 ];
 
 const FEATURES = [
   {
-    tone: "copper",
+    tone: "emerald",
     title: "Realistic AI Interviews",
-    body: "Experience dynamic audio-video interviews that adapt seamlessly to your responses in real time.",
+    body: "Practice with our lifelike AI interviewer that asks relevant questions and responds to your answers naturally.",
     icon: (
       <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
         <path d="m16 13 5.223 3.482a.5.5 0 0 0 .777-.416V7.87a.5.5 0 0 0-.752-.432L16 10.5" />
@@ -50,7 +50,7 @@ const FEATURES = [
   {
     tone: "sky",
     title: "Industry-Specific Questions",
-    body: "Prompts tailored to your target role, required stack, experience level, and projects extracted from your résumé.",
+    body: "Access thousands of questions curated for different industries, roles, and seniority levels.",
     icon: (
       <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
         <circle cx="12" cy="12" r="10" />
@@ -62,7 +62,7 @@ const FEATURES = [
   {
     tone: "amber",
     title: "Instant AI Feedback",
-    body: "Receive comprehensive reports grading technical accuracy, vocabulary clarity, and structured depth within seconds.",
+    body: "Get personalized feedback on your responses, including content, delivery, and areas for improvement.",
     icon: (
       <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
         <path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z" />
@@ -72,7 +72,7 @@ const FEATURES = [
   {
     tone: "violet",
     title: "Behavioral Analysis",
-    body: "Analyze confidence markers, pacing, filler-word cadence, and camera eye-contact calibration for executive presence.",
+    body: "Receive insights on your communication skills, confidence level, and overall interview performance.",
     icon: (
       <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
         <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
@@ -85,7 +85,7 @@ const FEATURES = [
   {
     tone: "rose",
     title: "Interview Scheduling",
-    body: "Practice on demand at 2 AM or invite applicants with one shareable link and instant fullscreen verification.",
+    body: "Set up regular practice sessions and track your progress with our comprehensive dashboard.",
     icon: (
       <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
         <rect x="3" y="4" width="18" height="18" rx="2" />
@@ -94,9 +94,9 @@ const FEATURES = [
     ),
   },
   {
-    tone: "emerald",
+    tone: "copper",
     title: "Time Management",
-    body: "Learn to pace concise 90-second answers automatically so you never run long or miss key architectural points.",
+    body: "Learn to deliver concise and impactful responses within appropriate time frames.",
     icon: (
       <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
         <circle cx="12" cy="12" r="10" />
@@ -110,61 +110,68 @@ const PRICING = [
   {
     name: "Free",
     price: "$0",
-    period: "/forever",
-    desc: "Everything you need to test realistic AI interviews.",
+    period: "forever",
+    desc: "Perfect for getting started",
     cta: "Start Free",
     to: "/login?mode=register",
     popular: false,
     items: [
-      "3 mock interviews / month",
-      "Basic performance metrics",
-      "Standard HR & behavioral tracks",
-      "Community support",
+      "1 AI mock interview per month",
+      "Basic job roles library",
+      "Standard AI feedback",
+      "Limited question bank",
     ],
   },
   {
     name: "Student",
     price: "$7",
-    period: "/mo",
-    desc: "Built for active job seekers and campus placements.",
-    cta: "Get Student",
+    period: "per month",
+    desc: "For serious job seekers",
+    cta: "Get Pro",
     to: "/login?mode=register",
     popular: true,
     items: [
-      "15 mock interviews / month",
-      "Detailed speech & pacing analytics",
-      "Résumé skill extraction & match",
-      "Priority email support",
+      "Apply to actual Jobs",
+      "5 AI mock interviews per month",
+      "Full job roles library",
+      "Advanced AI feedback",
+      "Complete question bank",
+      "Progress tracking",
     ],
   },
   {
     name: "Pro",
     price: "$13",
-    period: "/mo",
-    desc: "Unlimited prep with full integrity & custom prompts.",
-    cta: "Go Pro",
+    period: "per month",
+    desc: "For serious job seekers",
+    cta: "Get Max",
     to: "/login?mode=register",
     popular: false,
     items: [
-      "Unlimited mock interviews",
-      "Full video, gaze & posture analysis",
-      "Custom role & round selection",
-      "Company-specific prep packs",
+      "Apply to actual Jobs",
+      "10 AI mock interviews per month",
+      "Full job roles library",
+      "Advanced AI feedback",
+      "Complete question bank",
+      "Progress tracking",
     ],
   },
   {
     name: "Enterprise",
     price: "$99",
-    period: "/mo",
-    desc: "End-to-end AI screening for recruiting teams.",
+    period: "per month",
+    desc: "For large organizations",
     cta: "Contact Sales",
     href: "mailto:sales@verity.app?subject=Verity%20Enterprise",
     popular: false,
     items: [
-      "Unlimited candidate invites",
-      "Live status & proctored snapshots",
-      "Custom rubrics & ATS screening",
-      "24/7 dedicated team support",
+      "50 Candidate interviews",
+      "Advanced analytics & insights",
+      "Custom integrations",
+      "White-label solution",
+      "Priority support",
+      "Training & onboarding",
+      "SLA guarantees",
     ],
   },
 ];
@@ -172,27 +179,27 @@ const PRICING = [
 const TESTIMONIALS = [
   {
     name: "Priya Sharma",
-    role: "Final Year CSE · Placed at TechCorp",
+    role: "Product Manager @ BharatCore Labs",
     initials: "PS",
     rating: 5,
     quote:
-      "I always froze when asked system design questions. After 8 voice rounds on Verity, I walked into my final interview completely calm and nailed the architecture round.",
+      "\"Verity prepared me thoroughly for the Product Manager role. The AI-driven feedback was so detailed that my responses became far more impactful and structured.\"",
   },
   {
     name: "Rohit Gupta",
-    role: "MBA Graduate · Product Role",
+    role: "Software Engineer @ InnoVista Systems",
     initials: "RG",
     rating: 4,
     quote:
-      "The behavioral scorecard highlighted filler words and rushed explanations I never noticed myself. Tuning my pacing bumped my callback rate immediately.",
+      "\"The platform's data-structures and system-design questions were exactly what I faced in my campus drive, and the AI tips helped me articulate answers clearly.\"",
   },
   {
     name: "Ananya Singh",
-    role: "Frontend Engineer · 2 YOE",
+    role: "Marketing Specialist @ UrbanPalate",
     initials: "AS",
     rating: 5,
     quote:
-      "Every mock felt shockingly real. Uploading my résumé and hearing tailored follow-up questions about my actual React projects made all the difference.",
+      "\"I used to get nervous in interviews, but Verity's realistic mock sessions completely changed my game. Practicing HR drills helped me express myself with clarity.\"",
   },
 ];
 
@@ -202,11 +209,11 @@ function StarRow({ count = 5 }) {
       {Array.from({ length: 5 }).map((_, i) => (
         <svg
           key={i}
-          width="14"
-          height="14"
+          width="15"
+          height="15"
           viewBox="0 0 24 24"
-          fill={i < count ? "currentColor" : "none"}
-          stroke="currentColor"
+          fill={i < count ? "#f59e0b" : "none"}
+          stroke="#f59e0b"
           strokeWidth="2"
         >
           <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
@@ -239,15 +246,15 @@ export default function Landing() {
       <PublicNav />
 
       <main className="hm-main">
-        {/* 1. HERO SECTION */}
+        {/* 1. HERO SECTION (rendered immediately visible above the fold) */}
         <section className="hm-hero">
           <div className="landing-inner hm-hero-inner">
-            <div className="hm-pill reveal">
+            <div className="hm-pill">
               <span className="hm-pill-dot" aria-hidden="true" />
               New Generation Interviewing
             </div>
 
-            <h1 className="hm-h1 reveal">
+            <h1 className="hm-h1">
               Master Your Interview
               <br />
               <span className="hm-highlight-wrap">
@@ -256,16 +263,13 @@ export default function Landing() {
               </span>
             </h1>
 
-            <p className="hm-hero-sub reveal">
-              Practice with AI interviews tailored to your dream role, upload your résumé for instant semantic matching, and turn company screening rounds into confident job offers.
+            <p className="hm-hero-sub">
+              Join thousands of professionals who switched to AI-driven preparation. Get instant feedback, confidence analysis, and curated industry questions.
             </p>
 
-            <div className="hm-hero-ctas reveal">
+            <div className="hm-hero-ctas">
               <Link className="btn hm-btn-pill" to="/login?mode=register">
                 Start For Free
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M5 12h14M13 6l6 6-6 6" />
-                </svg>
               </Link>
               <Link className="btn ghost hm-btn-pill" to="/roles">
                 View Job Library
@@ -273,26 +277,27 @@ export default function Landing() {
             </div>
 
             {/* 4-Column Proof Bar */}
-            <div className="hm-stat-bar reveal">
+            <div className="hm-stat-bar">
               {STATS.map((s) => (
-                <div key={s.label} className="hm-stat-item">
-                  <div className="hm-stat-val hm-stat-val-row">
-                    <span>{s.value}</span>
-                    {s.stars && <StarRow count={s.stars} />}
-                  </div>
-                  <div className="hm-stat-lbl">{s.label}</div>
+                <div key={s.label || s.value} className="hm-stat-item">
+                  <div className="hm-stat-val">{s.value}</div>
+                  {s.stars ? (
+                    <div style={{ marginTop: 4 }}><StarRow count={s.stars} /></div>
+                  ) : (
+                    <div className="hm-stat-lbl">{s.label}</div>
+                  )}
                 </div>
               ))}
             </div>
 
-            {/* Framed Hero Artwork Card */}
+            {/* Framed Path to Success Illustration Card */}
             <ErrorBoundary title="Hero preview">
-              <div className="hm-hero-artwork-wrap reveal">
+              <div className="hm-hero-artwork-wrap">
                 <div className="hm-hero-artwork-glow" aria-hidden="true" />
                 <div className="hm-hero-artwork-card">
                   <img
                     src="/hero-success.svg"
-                    alt="Verity AI Voice Interview room with live iris proctoring, 94% ATS résumé fit, and hire readiness score"
+                    alt="Path to success illustration showing candidate progression from interview preparation to job offer"
                     className="hm-hero-img"
                   />
                 </div>
@@ -301,27 +306,31 @@ export default function Landing() {
           </div>
         </section>
 
-        {/* 2. HOW IT WORKS + AUTO-PLAYING WALKTHROUGH */}
+        {/* 2. HOW IT WORKS + GLOSSY DEVICE WALKTHROUGH */}
         <section id="how-it-works" className="hm-section">
           <div className="landing-inner">
-            <div className="hm-sec-head reveal">
+            <div className="hm-sec-head reveal" data-reveal="">
               <span className="hm-eyebrow">SIMPLE PROCESS</span>
-              <h2 className="hm-h2">From Setup to Success</h2>
+              <h2 className="hm-h2">
+                From Setup to <span className="hm-accent">Success</span>
+              </h2>
               <p className="hm-sec-sub">
-                Get interview-ready in minutes with three streamlined steps.
+                Our streamlined process ensures you spend less time configuring and more time practicing your interview skills.
               </p>
             </div>
 
-            <div className="hm-mockup-wrap reveal">
+            <div className="hm-mockup-wrap reveal" data-reveal="">
               <div className="hm-mockup-glow" aria-hidden="true" />
-              <ErrorBoundary title="Product Walkthrough">
-                <WalkthroughStage />
-              </ErrorBoundary>
+              <div className="hm-device-bezel">
+                <ErrorBoundary title="Product Walkthrough">
+                  <WalkthroughStage />
+                </ErrorBoundary>
+              </div>
             </div>
 
             <div className="hm-steps-grid">
               {STEPS.map((s) => (
-                <article key={s.num} className="hm-step-card reveal">
+                <article key={s.num} className="hm-step-card reveal" data-reveal="">
                   <div className={`hm-step-num tone-${s.tone}`}>{s.num}</div>
                   <h3>{s.title}</h3>
                   <p className="muted" style={{ margin: 0, lineHeight: 1.65 }}>{s.body}</p>
@@ -334,17 +343,19 @@ export default function Landing() {
         {/* 3. FEATURES SECTION */}
         <section id="features" className="hm-section">
           <div className="landing-inner">
-            <div className="hm-sec-head reveal">
+            <div className="hm-sec-head reveal" data-reveal="">
               <span className="hm-eyebrow">POWER PACKED</span>
-              <h2 className="hm-h2">Everything You Need to Excel</h2>
+              <h2 className="hm-h2">
+                Everything You Need to <span className="hm-accent">Excel</span>
+              </h2>
               <p className="hm-sec-sub">
-                Engineered for real-world hiring workflows — adaptive AI voice interviews, instant ATS résumé analysis, and fullscreen integrity protection.
+                Verity combines cutting-edge AI technology with expert interview knowledge to give you the competitive edge.
               </p>
             </div>
 
             <div className="hm-features-grid">
               {FEATURES.map((f) => (
-                <article key={f.title} className="hm-feature-card reveal">
+                <article key={f.title} className="hm-feature-card reveal" data-reveal="">
                   <div className={`hm-feature-icon tone-solid-${f.tone}`}>{f.icon}</div>
                   <h3>{f.title}</h3>
                   <p className="muted" style={{ margin: 0, lineHeight: 1.6 }}>{f.body}</p>
@@ -357,11 +368,13 @@ export default function Landing() {
         {/* 4. PRICING SECTION */}
         <section id="pricing" className="hm-section">
           <div className="landing-inner">
-            <div className="hm-sec-head reveal">
+            <div className="hm-sec-head reveal" data-reveal="">
               <span className="hm-eyebrow">FLEXIBLE PLANS</span>
-              <h2 className="hm-h2">Simple, Transparent Pricing</h2>
+              <h2 className="hm-h2">
+                Simple, <span className="hm-accent">Transparent</span> Pricing
+              </h2>
               <p className="hm-sec-sub">
-                Start preparing or hiring for free, and upgrade only when your team is ready to scale.
+                Choose the plan that fits your needs. All plans include core features to help you ace your interviews.
               </p>
             </div>
 
@@ -370,23 +383,26 @@ export default function Landing() {
                 <article
                   key={plan.name}
                   className={`hm-price-card reveal ${plan.popular ? "hm-price-popular" : ""}`}
+                  data-reveal=""
                 >
                   {plan.popular && <span className="hm-popular-pill">MOST POPULAR</span>}
                   <div className="hm-price-head">
-                    <h3>{plan.name}</h3>
+                    <h3 className={plan.popular ? "hm-accent" : undefined}>{plan.name}</h3>
+                    <p className="muted small" style={{ margin: "0 0 14px" }}>{plan.desc}</p>
                     <div className="hm-price-row">
                       <span className="hm-price-num">{plan.price}</span>
                       <span className="hm-price-period">{plan.period}</span>
                     </div>
-                    <p className="muted small" style={{ margin: 0 }}>{plan.desc}</p>
                   </div>
 
                   <ul className="hm-price-list">
                     {plan.items.map((item) => (
                       <li key={item}>
-                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                          <polyline points="20 6 9 17 4 12" />
-                        </svg>
+                        <span className="hm-price-check" aria-hidden="true">
+                          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
+                            <polyline points="20 6 9 17 4 12" />
+                          </svg>
+                        </span>
                         <span>{item}</span>
                       </li>
                     ))}
@@ -410,27 +426,31 @@ export default function Landing() {
         {/* 5. TESTIMONIALS SECTION */}
         <section id="testimonials" className="hm-section">
           <div className="landing-inner">
-            <div className="hm-sec-head reveal">
+            <div className="hm-sec-head reveal" data-reveal="">
               <span className="hm-eyebrow">SUCCESS STORIES</span>
-              <h2 className="hm-h2">Loved by Job Seekers</h2>
+              <h2 className="hm-h2">
+                Loved by <span className="hm-accent">Job Seekers</span>
+              </h2>
               <p className="hm-sec-sub">
-                Real outcomes from candidates who turned preparation into confident offers.
+                Hear from professionals who landed their dream jobs using Verity.
               </p>
             </div>
 
             <div className="hm-testimonials-grid">
               {TESTIMONIALS.map((t) => (
-                <article key={t.name} className="hm-testi-card reveal">
-                  <span className="hm-testi-quote-mark" aria-hidden="true">“</span>
+                <article key={t.name} className="hm-testi-card reveal" data-reveal="">
+                  <div className="hm-testi-top">
+                    <StarRow count={t.rating} />
+                    <span className="hm-testi-quote-mark" aria-hidden="true">❞</span>
+                  </div>
+                  <p className="hm-testi-body">{t.quote}</p>
                   <div className="hm-testi-head">
                     <div className="hm-testi-avatar" aria-hidden="true">{t.initials}</div>
                     <div>
                       <div className="hm-testi-name">{t.name}</div>
                       <div className="hm-testi-role">{t.role}</div>
-                      <StarRow count={t.rating} />
                     </div>
                   </div>
-                  <p className="hm-testi-body">{t.quote}</p>
                 </article>
               ))}
             </div>
@@ -441,10 +461,12 @@ export default function Landing() {
         {jobs.length > 0 && (
           <section className="hm-section">
             <div className="landing-inner">
-              <div className="hm-roles-header reveal">
+              <div className="hm-roles-header reveal" data-reveal="">
                 <div>
                   <span className="hm-eyebrow">HIRING NOW</span>
-                  <h2 className="hm-h2" style={{ textAlign: "left" }}>Open Roles</h2>
+                  <h2 className="hm-h2" style={{ textAlign: "left" }}>
+                    Open <span className="hm-accent">Roles</span>
+                  </h2>
                 </div>
                 <Link className="btn ghost pill-btn small-btn" to="/roles">
                   Browse all roles →
@@ -453,7 +475,7 @@ export default function Landing() {
 
               <div className="jobs-grid-landing">
                 {jobs.map((j) => (
-                  <Link key={j._id} to={`/jobs/${j.joinCode || j._id}`} className="card landing-job-card reveal">
+                  <Link key={j._id} to={`/jobs/${j.joinCode || j._id}`} className="card landing-job-card reveal" data-reveal="">
                     <div className="row" style={{ justifyContent: "space-between", alignItems: "flex-start", gap: 8 }}>
                       <div>
                         <span className="kicker">{j.company || "Hiring team"}</span>
@@ -478,16 +500,18 @@ export default function Landing() {
 
         {/* 7. BOTTOM CTA */}
         <section className="hm-cta-section">
-          <div className="landing-inner hm-cta-inner reveal">
-            <h2 className="hm-h2">Ready to Launch Your Career?</h2>
+          <div className="landing-inner hm-cta-inner reveal" data-reveal="">
+            <h2 className="hm-h2">
+              Ready to <span className="hm-accent">Launch Your Career?</span>
+            </h2>
             <p className="hm-sec-sub" style={{ maxWidth: 560, margin: "12px auto 28px" }}>
-              Join thousands of candidates practicing smarter and hiring teams running fairer AI-first screens.
+              Join thousands of successful job seekers who have transformed their interview skills with Verity. Start your journey today.
             </p>
             <Link className="btn hm-btn-pill hm-cta-btn" to="/login?mode=register">
               Get Started Free →
             </Link>
             <div className="muted small" style={{ marginTop: 14 }}>
-              No credit card required · Free tier forever · Instant voice &amp; ATS setup
+              No credit card required · Cancel anytime · Free plan available
             </div>
           </div>
         </section>

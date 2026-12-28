@@ -1,102 +1,145 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 560" fill="none">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 520" fill="none">
   <defs>
-    <radialGradient id="bgGlow" cx="50%" cy="46%" r="58%">
-      <stop offset="0%" stop-color="#4f46e5" stop-opacity="0.11" />
-      <stop offset="55%" stop-color="#818cf8" stop-opacity="0.04" />
-      <stop offset="100%" stop-color="#fbfbfd" stop-opacity="0" />
+    <radialGradient id="skyWash" cx="54%" cy="38%" r="60%">
+      <stop offset="0%" stop-color="#e0e7ff" stop-opacity="0.7" />
+      <stop offset="55%" stop-color="#f1f5f9" stop-opacity="0.55" />
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0" />
     </radialGradient>
-    <linearGradient id="cardGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#ffffff" />
-      <stop offset="100%" stop-color="#f8fafc" />
+    <linearGradient id="pathSide" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#4f46e5" />
+      <stop offset="100%" stop-color="#6366f1" />
     </linearGradient>
-    <linearGradient id="indigoGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#6366f1" />
-      <stop offset="55%" stop-color="#4f46e5" />
-      <stop offset="100%" stop-color="#3730a3" />
+    <linearGradient id="pathTop" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#f8fafc" />
+      <stop offset="100%" stop-color="#ffffff" />
     </linearGradient>
-    <linearGradient id="emeraldGrad" x1="0%" y1="0%" x2="100%" y2="0%">
-      <stop offset="0%" stop-color="#059669" />
-      <stop offset="100%" stop-color="#10b981" />
-    </linearGradient>
-    <filter id="softShadow" x="-10%" y="-10%" width="120%" height="125%">
-      <feDropShadow dx="0" dy="18" stdDeviation="20" flood-color="#0f172a" flood-opacity="0.09" />
+    <filter id="cardDrop" x="-10%" y="-10%" width="120%" height="125%">
+      <feDropShadow dx="0" dy="8" stdDeviation="10" flood-color="#0f172a" flood-opacity="0.08" />
     </filter>
-    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
-      <path d="M 32 0 L 0 0 0 32" stroke="#0f172a" stroke-opacity="0.04" stroke-width="1" />
-    </pattern>
   </defs>
 
-  <rect width="960" height="560" fill="#f8fafc" />
-  <rect width="960" height="560" fill="url(#grid)" />
-  <ellipse cx="480" cy="270" rx="430" ry="240" fill="url(#bgGlow)" />
+  <!-- Crisp bright background wash + clouds -->
+  <rect width="960" height="520" fill="#fbfdff" />
+  <ellipse cx="520" cy="240" rx="450" ry="230" fill="url(#skyWash)" />
 
-  <!-- Subtle architectural horizon arcs -->
-  <circle cx="480" cy="290" r="245" stroke="#4f46e5" stroke-opacity="0.11" stroke-dasharray="6 8" />
-  <circle cx="480" cy="290" r="185" stroke="#0f172a" stroke-opacity="0.06" />
+  <!-- Soft geometric clouds -->
+  <path d="M110 156 h92 a16 16 0 0 0 0-32 a24 24 0 0 0-44-12 a20 20 0 0 0-36 10 a14 14 0 0 0-12 34 z" fill="#e2e8f0" fill-opacity="0.55" />
+  <path d="M276 112 h68 a11 11 0 0 0 0-22 a17 17 0 0 0-31-8 a14 14 0 0 0-26 7 a10 10 0 0 0-11 23 z" fill="#e2e8f0" fill-opacity="0.45" />
+  <path d="M718 198 h84 a13 13 0 0 0 0-26 a20 20 0 0 0-38-10 a16 16 0 0 0-32 8 a12 12 0 0 0-14 28 z" fill="#e2e8f0" fill-opacity="0.55" />
 
-  <!-- Central Main Studio Frame (Dark webcam proctor tiles inside crisp Apple Light shell) -->
-  <g transform="translate(160, 74)" filter="url(#softShadow)">
-    <rect width="640" height="390" rx="22" fill="url(#cardGrad)" stroke="#e2e8f0" stroke-width="1.5" />
-    <!-- Top Chrome -->
-    <circle cx="28" cy="24" r="5" fill="#ef4444" fill-opacity="0.85" />
-    <circle cx="46" cy="24" r="5" fill="#f59e0b" fill-opacity="0.85" />
-    <circle cx="64" cy="24" r="5" fill="#10b981" fill-opacity="0.85" />
-    <rect x="240" y="15" width="160" height="18" rx="9" fill="#f1f5f9" stroke="#e2e8f0" />
-    <text x="320" y="27" text-anchor="middle" fill="#475569" font-family="sans-serif" font-size="10" font-weight="600" letter-spacing="1.4">VERITY AI SESSION</text>
-    <line x1="0" y1="46" x2="640" y2="46" stroke="#e2e8f0" />
+  <!-- 3D Winding Path Side Wall (Depth extrusion) -->
+  <path
+    d="M170 520 C 280 460, 560 440, 580 375 C 598 320, 355 340, 350 265 C 345 190, 570 210, 585 155 C 595 120, 550 112, 550 112 L 735 126 L 735 520 Z"
+    fill="#eef2ff"
+    stroke="#1e293b"
+    stroke-width="2"
+    stroke-linejoin="round"
+  />
+  <!-- Curved indigo foreground wall accent -->
+  <path
+    d="M350 265 C 352 330, 580 320, 580 375 L 580 432 C 510 432, 350 400, 350 325 Z"
+    fill="url(#pathSide)"
+    fill-opacity="0.88"
+    stroke="#1e293b"
+    stroke-width="2"
+  />
 
-    <!-- Left Tile: Verity Voice AI -->
-    <rect x="24" y="68" width="286" height="222" rx="16" fill="#0f172a" stroke="#1e293b" />
-    <circle cx="167" cy="166" r="54" stroke="#818cf8" stroke-opacity="0.28" stroke-width="1.5" />
-    <circle cx="167" cy="166" r="40" fill="#4f46e5" fill-opacity="0.22" stroke="url(#indigoGrad)" stroke-width="2" />
-    <rect x="148" y="156" width="5" height="20" rx="2.5" fill="#a5b4fc" />
-    <rect x="157" y="146" width="5" height="40" rx="2.5" fill="#c7d2fe" />
-    <rect x="166" y="138" width="5" height="56" rx="2.5" fill="#ffffff" />
-    <rect x="175" y="148" width="5" height="36" rx="2.5" fill="#c7d2fe" />
-    <rect x="184" y="158" width="5" height="16" rx="2.5" fill="#a5b4fc" />
-    <rect x="40" y="84" width="76" height="20" rx="10" fill="#4f46e5" fill-opacity="0.35" />
-    <text x="78" y="97" text-anchor="middle" fill="#e0e7ff" font-family="sans-serif" font-size="10" font-weight="700">VERITY AI</text>
-    <text x="167" y="256" text-anchor="middle" fill="#f8fafc" font-family="sans-serif" font-size="12" font-weight="600">"Explain how you scaled</text>
-    <text x="167" y="272" text-anchor="middle" fill="#94a3b8" font-family="sans-serif" font-size="12">the distributed cache?"</text>
+  <!-- Top Surface of Winding Career Path -->
+  <path
+    d="M170 520 C 280 460, 560 440, 580 375 C 598 320, 355 340, 350 265 C 345 190, 570 210, 585 155 C 595 120, 550 112, 550 112 L 668 95 C 668 95, 725 104, 735 126 C 745 158, 635 208, 628 242 C 622 276, 700 326, 682 390 C 664 456, 420 486, 360 520 Z"
+    fill="url(#pathTop)"
+    stroke="#1e293b"
+    stroke-width="2.2"
+    stroke-linejoin="round"
+  />
+  <!-- Center path guide arrow -->
+  <path
+    d="M270 510 C 370 468, 622 440, 632 380 C 642 325, 412 320, 410 262 C 408 205, 628 190, 632 135"
+    stroke="#4f46e5"
+    stroke-width="2.5"
+    stroke-linecap="round"
+    stroke-dasharray="7 7"
+  />
+  <path d="M624 142 L633 130 L640 144" stroke="#4f46e5" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" />
 
-    <!-- Right Tile: Candidate Camera + Iris Lock -->
-    <rect x="330" y="68" width="286" height="222" rx="16" fill="#0f172a" stroke="#10b981" stroke-opacity="0.4" />
-    <rect x="346" y="84" width="96" height="20" rx="10" fill="#10b981" fill-opacity="0.18" />
-    <circle cx="358" cy="94" r="3.5" fill="#10b981" />
-    <text x="400" y="97" text-anchor="middle" fill="#6ee7b7" font-family="sans-serif" font-size="10" font-weight="700">GAZE LOCKED</text>
-
-    <circle cx="473" cy="150" r="30" fill="#1e293b" stroke="#818cf8" stroke-opacity="0.45" stroke-width="1.5" />
-    <path d="M416 238 C416 202 530 202 530 238" fill="#1e293b" stroke="#334155" />
-    <path d="M428 118 L428 106 L440 106" stroke="#10b981" stroke-width="2" stroke-linecap="round" />
-    <path d="M518 118 L518 106 L506 106" stroke="#10b981" stroke-width="2" stroke-linecap="round" />
-    <path d="M428 184 L428 196 L440 196" stroke="#10b981" stroke-width="2" stroke-linecap="round" />
-    <path d="M518 184 L518 196 L506 196" stroke="#10b981" stroke-width="2" stroke-linecap="round" />
-    <text x="473" y="268" text-anchor="middle" fill="#cbd5e1" font-family="sans-serif" font-size="11">98% Eye Contact · Live Stream Verified</text>
-
-    <!-- Bottom Prompt & Live Waveform Bar -->
-    <rect x="24" y="306" width="592" height="62" rx="14" fill="#f8fafc" stroke="#e2e8f0" />
-    <rect x="42" y="324" width="110" height="26" rx="13" fill="url(#indigoGrad)" />
-    <text x="97" y="341" text-anchor="middle" fill="#ffffff" font-family="sans-serif" font-size="11" font-weight="800">TECHNICAL 2/5</text>
-    <rect x="172" y="329" width="260" height="6" rx="3" fill="#e2e8f0" />
-    <rect x="172" y="329" width="174" height="6" rx="3" fill="url(#emeraldGrad)" />
-    <rect x="172" y="343" width="210" height="6" rx="3" fill="#e2e8f0" />
-    <text x="596" y="341" text-anchor="end" fill="#059669" font-family="sans-serif" font-size="12" font-weight="700">INTEGRITY: 99%</text>
+  <!-- Milestone Card 1 (Left bottom): Schedule / Setup -->
+  <g transform="translate(274, 294)" filter="url(#cardDrop)">
+    <path d="M22 42 L22 96 L48 96" stroke="#1e293b" stroke-width="1.8" />
+    <rect width="52" height="44" rx="10" fill="#ffffff" stroke="#1e293b" stroke-width="1.8" />
+    <rect x="8" y="8" width="26" height="6" rx="3" fill="#e0e7ff" />
+    <line x1="8" y1="20" x2="36" y2="20" stroke="#94a3b8" stroke-width="2" />
+    <line x1="8" y1="28" x2="28" y2="28" stroke="#cbd5e1" stroke-width="2" />
+    <circle cx="42" cy="34" r="11" fill="#4f46e5" stroke="#1e293b" stroke-width="1.6" />
+    <path d="M42 29 L42 34 L46 36" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" />
   </g>
 
-  <!-- Floating Left Metric Card -->
-  <g transform="translate(56, 178)" filter="url(#softShadow)">
-    <rect width="176" height="92" rx="16" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.2" />
-    <text x="18" y="30" fill="#64748b" font-family="sans-serif" font-size="10" font-weight="700" letter-spacing="1.2">ATS RESUME FIT</text>
-    <text x="18" y="64" fill="#4f46e5" font-family="sans-serif" font-size="28" font-weight="800">94%</text>
-    <rect x="86" y="48" width="72" height="18" rx="9" fill="#d1fae5" />
-    <text x="122" y="60" text-anchor="middle" fill="#065f46" font-family="sans-serif" font-size="10" font-weight="700">SHORTLIST</text>
+  <!-- Milestone Card 2 (Middle upper): AI Interview Feedback 👍 -->
+  <g transform="translate(494, 200)" filter="url(#cardDrop)">
+    <path d="M26 42 L26 84" stroke="#1e293b" stroke-width="1.8" />
+    <rect width="54" height="40" rx="10" fill="#ffffff" stroke="#1e293b" stroke-width="1.8" />
+    <path d="M18 40 L24 47 L30 40" fill="#ffffff" stroke="#1e293b" stroke-width="1.8" />
+    <line x1="10" y1="14" x2="26" y2="14" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round" />
+    <line x1="10" y1="22" x2="24" y2="22" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round" />
+    <rect x="30" y="9" width="18" height="20" rx="5" fill="#4f46e5" />
+    <path d="M35 20 L38 23 L44 15" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
   </g>
 
-  <!-- Floating Right Metric Card -->
-  <g transform="translate(726, 266)" filter="url(#softShadow)">
-    <rect width="184" height="106" rx="16" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.2" />
-    <text x="18" y="30" fill="#64748b" font-family="sans-serif" font-size="10" font-weight="700" letter-spacing="1.2">HIRE READINESS</text>
-    <text x="18" y="66" fill="#111827" font-family="sans-serif" font-size="26" font-weight="800">9.2 / 10</text>
-    <text x="18" y="88" fill="#059669" font-family="sans-serif" font-size="11" font-weight="600">✓ Strong Technical Clarity</text>
+  <!-- Milestone Card 3 (Lower right curve): Readiness Check -->
+  <g transform="translate(534, 344)" filter="url(#cardDrop)">
+    <rect width="54" height="40" rx="10" fill="#ffffff" stroke="#1e293b" stroke-width="1.8" />
+    <line x1="10" y1="15" x2="30" y2="15" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round" />
+    <line x1="10" y1="24" x2="26" y2="24" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round" />
+    <circle cx="40" cy="20" r="9" fill="#10b981" />
+    <path d="M36 20 L39 23 L44 17" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+  </g>
+
+  <!-- Character 1 (Bottom-left: Starting prep) -->
+  <g transform="translate(178, 340)">
+    <!-- Legs -->
+    <path d="M24 88 L20 132 L14 134 M36 88 L40 132 L46 134" stroke="#1e293b" stroke-width="7.5" stroke-linecap="round" stroke-linejoin="round" />
+    <!-- Torso -->
+    <rect x="16" y="42" width="28" height="48" rx="10" fill="#4f46e5" stroke="#1e293b" stroke-width="2" />
+    <!-- Arms -->
+    <path d="M16 48 L10 82 M44 48 L50 82" stroke="#1e293b" stroke-width="6.5" stroke-linecap="round" />
+    <!-- Head & Hair -->
+    <circle cx="30" cy="24" r="15" fill="#1e293b" />
+    <circle cx="30" cy="26" r="11" fill="#f3c6a5" stroke="#1e293b" stroke-width="1.8" />
+    <path d="M20 22 C24 14, 38 14, 41 24" fill="#1e293b" />
+  </g>
+
+  <!-- Character 2 (Mid-path: Confident & preparing) -->
+  <g transform="translate(382, 168)">
+    <!-- Legs -->
+    <path d="M24 86 L21 130 L15 132 M36 86 L39 130 L45 132" stroke="#1e293b" stroke-width="7.5" stroke-linecap="round" stroke-linejoin="round" />
+    <!-- Torso -->
+    <rect x="16" y="42" width="28" height="46" rx="10" fill="#6366f1" stroke="#1e293b" stroke-width="2" />
+    <!-- Arms -->
+    <path d="M16 48 L9 80 M44 48 L51 80" stroke="#1e293b" stroke-width="6.5" stroke-linecap="round" />
+    <!-- Head -->
+    <circle cx="30" cy="24" r="15" fill="#1e293b" />
+    <circle cx="30" cy="26" r="11" fill="#f3c6a5" stroke="#1e293b" stroke-width="1.8" />
+    <path d="M21 21 C25 14, 38 15, 41 23" fill="#1e293b" />
+  </g>
+
+  <!-- Character 3 (Summit peak: Jumping in celebration with confetti!) -->
+  <g transform="translate(598, 22)">
+    <!-- Confetti sparkles -->
+    <rect x="-12" y="10" width="5" height="11" rx="2" transform="rotate(-24 -12 10)" fill="#4f46e5" />
+    <rect x="78" y="8" width="5" height="11" rx="2" transform="rotate(28 78 8)" fill="#10b981" />
+    <circle cx="6" cy="-4" r="4" fill="#f59e0b" />
+    <circle cx="70" cy="48" r="3.5" fill="#4f46e5" />
+    <path d="M-16 36 L-6 40 M76 32 L86 28" stroke="#1e293b" stroke-width="2" stroke-linecap="round" />
+    <!-- Jumping bent legs -->
+    <path d="M26 78 L16 102 L26 116 M40 78 L52 96 L42 114" stroke="#1e293b" stroke-width="7.5" stroke-linecap="round" stroke-linejoin="round" />
+    <!-- Torso -->
+    <rect x="20" y="38" width="28" height="44" rx="10" fill="#10b981" stroke="#1e293b" stroke-width="2" />
+    <!-- Raised arms V -->
+    <path d="M20 44 L2 20 M48 44 L66 20" stroke="#4f46e5" stroke-width="6.5" stroke-linecap="round" />
+    <circle cx="2" cy="18" r="4.5" fill="#f3c6a5" stroke="#1e293b" stroke-width="1.5" />
+    <circle cx="66" cy="18" r="4.5" fill="#f3c6a5" stroke="#1e293b" stroke-width="1.5" />
+    <!-- Head -->
+    <circle cx="34" cy="20" r="14" fill="#1e293b" />
+    <circle cx="34" cy="22" r="11" fill="#f3c6a5" stroke="#1e293b" stroke-width="1.8" />
+    <path d="M29 25 C31 28, 37 28, 39 25" stroke="#1e293b" stroke-width="1.6" stroke-linecap="round" />
   </g>
 </svg>
