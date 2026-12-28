@@ -65,8 +65,8 @@ COLUMBIA_DIR = os.environ.get("COLUMBIA_DIR", "")
 COLUMBIA_ZIP = os.environ.get("COLUMBIA_ZIP", "")
 _DEFAULT_DRIVE_DIR = "/content/drive/MyDrive/verity_proctor" if os.path.isdir("/content/drive/MyDrive") else "."
 SAVE_DIR = os.environ.get("SAVE_DIR", _DEFAULT_DRIVE_DIR)
-CACHE_PATH = os.environ.get("CACHE_PATH", os.path.join(SAVE_DIR, "columbia_crops_cache.npz"))
-CKPT_PATH = os.environ.get("CKPT_PATH", os.path.join(SAVE_DIR, "verity_proctor_ckpt.pt"))
+CACHE_PATH = os.environ.get("CACHE_PATH", os.path.join(SAVE_DIR, "columbia_eye_cache_v2.npz"))
+CKPT_PATH = os.environ.get("CKPT_PATH", os.path.join(SAVE_DIR, "verity_proctor_ckpt_v2.pt"))
 OUT_ONNX = os.environ.get("OUT_ONNX", "./verity_proctor_cnn.onnx")
 OUT_META = os.environ.get("OUT_META", "./verity_proctor_meta.json")
 
@@ -122,16 +122,25 @@ def crop_face_region(bgr, detector):
         return None
 
     lm = res.face_landmarks[0]
-    xs = [p.x * w for p in lm]
-    ys = [p.y * h for p in lm]
-    x1, x2 = min(xs), max(xs)
-    y1, y2 = min(ys), max(ys)
+    r_outer = lm[33]
+    l_outer = lm[263]
+    eye_span = float(np.hypot((l_outer.x - r_outer.x) * w, (l_outer.y - r_outer.y) * h))
 
-    bw = max(20.0, x2 - x1)
-    bh = max(20.0, y2 - y1)
-    side = max(bw, bh) * 1.28  # square crop covering full face, eyebrows, and chin
-    cx = (x1 + x2) / 2.0
-    cy = (y1 + y2) / 2.0
+    if eye_span >= 18.0:
+        # Tight periocular + upper-face crop (~2.2x higher iris resolution than full-head crop)
+        cx = ((r_outer.x + l_outer.x) * 0.5) * w
+        cy = ((r_outer.y + l_outer.y) * 0.5) * h + 0.06 * eye_span
+        side = eye_span * 1.75
+    else:
+        xs = [p.x * w for p in lm]
+        ys = [p.y * h for p in lm]
+        x1, x2 = min(xs), max(xs)
+        y1, y2 = min(ys), max(ys)
+        bw = max(20.0, x2 - x1)
+        bh = max(20.0, y2 - y1)
+        side = max(bw, bh) * 0.82
+        cx = (x1 + x2) / 2.0
+        cy = y1 + bh * 0.36
 
     sx1 = max(0, int(cx - side / 2.0))
     sy1 = max(0, int(cy - side / 2.0))
@@ -145,13 +154,13 @@ def crop_face_region(bgr, detector):
 
 
 def label_columbia(head_p, vert_v, horiz_h):
-    # head_p: head yaw (-30..+30), vert_v: vertical pitch (-10, 0, +10), horiz_h: eye yaw (-15..+15)
-    total_side = abs(head_p + horiz_h)
-    if total_side >= 20 or abs(horiz_h) >= 15:
+    # In Columbia Gaze, H (-15..+15) and V (-10, 0, +10) are ALREADY camera-relative angles
+    # (0V_0H means eye contact with the camera even when head pose P = +-30).
+    if abs(horiz_h) >= 15:
         return 1  # off_screen_side
-    if vert_v <= -10 and total_side < 20:
+    if vert_v <= -10:
         return 2  # looking_down_lap
-    if abs(head_p) <= 15 and abs(horiz_h) <= 10 and vert_v >= 0:
+    if abs(horiz_h) <= 10 and vert_v >= 0:
         return 0  # on_screen
     return None
 
