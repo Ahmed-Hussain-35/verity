@@ -788,7 +788,8 @@ export default function InterviewRoom() {
       : "Ready";
 
   return (
-    <div className="interview-room-shell">
+    <div className="interview-studio-wrap">
+      <div className="interview-room-shell">
       <header className="topbar sticky-nav room-topbar">
         <div className="row" style={{ alignItems: "center", gap: 14 }}>
           <span className="brand-link">
@@ -1057,6 +1058,7 @@ export default function InterviewRoom() {
           </div>
         )}
       </main>
+      </div>
     </div>
   );
 }

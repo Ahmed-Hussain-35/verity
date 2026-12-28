@@ -3,12 +3,12 @@ export default function ScoreRing({ value = 0, max = 100, label = "", suffix = "
   const r = 30;
   const circ = 2 * Math.PI * r;
   const offset = circ - (pct / 100) * circ;
-  const color = pct >= 70 ? "#10b981" : pct >= 45 ? "#ffad76" : "#ef4444";
+  const color = pct >= 70 ? "#059669" : pct >= 45 ? "#4f46e5" : "#dc2626";
 
   return (
     <div className="score-ring-wrap">
       <svg width={size} height={size} viewBox="0 0 72 72" className="score-ring-svg">
-        <circle cx="36" cy="36" r={r} stroke="rgba(255,255,255,0.09)" strokeWidth="4.5" fill="none" />
+        <circle cx="36" cy="36" r={r} stroke="var(--ring-track, rgba(15, 23, 42, 0.09))" strokeWidth="4.5" fill="none" />
         <circle
           cx="36"
           cy="36"

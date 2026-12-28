@@ -52,8 +52,8 @@ export default function VoiceMesh() {
         const alpha = 0.08 + Math.sin(ratio * Math.PI) * 0.34;
         ctx.strokeStyle =
           r % 3 === 0
-            ? `rgba(255, 214, 178, ${alpha.toFixed(3)})`
-            : `rgba(255, 173, 118, ${(alpha * 0.92).toFixed(3)})`;
+            ? `rgba(79, 70, 229, ${(alpha * 1.1).toFixed(3)})`
+            : `rgba(99, 102, 241, ${(alpha * 0.92).toFixed(3)})`;
         ctx.lineWidth = 1;
         ctx.beginPath();
 

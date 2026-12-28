@@ -184,7 +184,7 @@ export default function InterviewReport() {
         <>
           <div className="two-col">
             <div className="card glass-card stack">
-              <div className="round-title" style={{ marginTop: 0, color: "#6ee7b7" }}>Notable Strengths</div>
+              <div className="round-title" style={{ marginTop: 0, color: "var(--ok)" }}>Notable Strengths</div>
               {strengths.length > 0 ? (
                 <ul className="rules" style={{ color: "var(--text)" }}>
                   {strengths.map((s) => <li key={s}>Strong clarity &amp; depth on <strong>{s}</strong></li>)}
