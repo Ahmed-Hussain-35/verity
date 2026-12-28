@@ -463,8 +463,8 @@ export default function Landing() {
             <div className="landing-inner">
               <div className="hm-roles-header reveal" data-reveal="">
                 <div>
-                  <span className="hm-eyebrow">HIRING NOW</span>
-                  <h2 className="hm-h2" style={{ textAlign: "left" }}>
+                  <span className="hm-eyebrow" style={{ marginBottom: 10 }}>HIRING NOW</span>
+                  <h2 className="hm-h2" style={{ textAlign: "left", marginBottom: 0 }}>
                     Open <span className="hm-accent">Roles</span>
                   </h2>
                 </div>
@@ -473,23 +473,40 @@ export default function Landing() {
                 </Link>
               </div>
 
-              <div className="jobs-grid-landing">
+              <div className="job-grid">
                 {jobs.map((j) => (
-                  <Link key={j._id} to={`/jobs/${j.joinCode || j._id}`} className="card landing-job-card reveal" data-reveal="">
-                    <div className="row" style={{ justifyContent: "space-between", alignItems: "flex-start", gap: 8 }}>
+                  <Link
+                    key={j._id}
+                    to={`/jobs/${j.joinCode || j._id}`}
+                    className="job-card-link reveal"
+                    data-reveal=""
+                  >
+                    <div className="job-card-head">
                       <div>
-                        <span className="kicker">{j.company || "Hiring team"}</span>
-                        <h3 style={{ marginTop: 4 }}>{j.title}</h3>
+                        <div className="muted small" style={{ marginBottom: 2 }}>
+                          {j.company || "Hiring team"}
+                        </div>
+                        <h3 style={{ margin: 0 }}>{j.title}</h3>
                       </div>
-                      <span className="chip">{j.joinCode || j.experienceLevel}</span>
+                      <span className="company-monogram">
+                        {(j.company || "V").slice(0, 2).toUpperCase()}
+                      </span>
                     </div>
-                    <p className="muted small" style={{ margin: "10px 0 14px" }}>
-                      {j.location ? `${j.location} · ` : ""}{j.workMode || "Remote"} · Minimum ATS {j.atsCutoff ?? 50}%
-                    </p>
-                    <div className="skills">
-                      {(j.requiredSkills || []).slice(0, 4).map((s) => (
+
+                    {j.description && <p className="job-desc">{j.description}</p>}
+
+                    <div className="chips" style={{ margin: 0 }}>
+                      {j.joinCode && <span className="chip accent">{j.joinCode}</span>}
+                      {j.jobType && <span className="tag">{j.jobType}</span>}
+                      {j.experience && <span className="tag">{j.experience}</span>}
+                      {(j.skills || []).slice(0, 3).map((s) => (
                         <span key={s} className="tag">{s}</span>
                       ))}
+                    </div>
+
+                    <div className="job-card-foot">
+                      <span>{j.location || "Remote"} · ATS {j.atsCutoff ?? 50}%+</span>
+                      <span style={{ color: "var(--accent)", fontWeight: 600 }}>View role →</span>
                     </div>
                   </Link>
                 ))}
