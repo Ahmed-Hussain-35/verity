@@ -40,6 +40,13 @@ const PROCTOR_TYPES = new Set([
   "fullscreen_exit",
   "close_attempt",
   "shortcut_attempt",
+  "virtual_camera",
+  "static_feed",
+  "extended_monitor",
+  "window_resize",
+  "mic_lost",
+  "multi_session",
+  "audio_anomaly",
 ]);
 
 function computeProctorMetrics(events) {
@@ -52,6 +59,12 @@ function computeProctorMetrics(events) {
     phoneCount: 0,
     lockdownAttemptCount: 0,
   };
+  let hasVirtualCam = false;
+  let hasStaticFeed = false;
+  let hasMultiSession = false;
+  let hasExtMonitor = false;
+  let hasMicLost = false;
+  let hasAudioAnomaly = false;
   for (const ev of events) {
     if (ev.type === "looking_away") {
       summary.lookingAwayCount += 1;
@@ -67,11 +80,31 @@ function computeProctorMetrics(events) {
     } else if (
       ev.type === "fullscreen_exit" ||
       ev.type === "close_attempt" ||
-      ev.type === "shortcut_attempt"
+      ev.type === "shortcut_attempt" ||
+      ev.type === "window_resize"
     ) {
       summary.lockdownAttemptCount += 1;
+    } else if (ev.type === "virtual_camera") {
+      hasVirtualCam = true;
+    } else if (ev.type === "static_feed") {
+      hasStaticFeed = true;
+    } else if (ev.type === "multi_session") {
+      hasMultiSession = true;
+    } else if (ev.type === "extended_monitor") {
+      hasExtMonitor = true;
+    } else if (ev.type === "mic_lost") {
+      hasMicLost = true;
+    } else if (ev.type === "audio_anomaly") {
+      hasAudioAnomaly = true;
     }
   }
+  const extraRisk =
+    (hasVirtualCam ? 35 : 0) +
+    (hasStaticFeed ? 35 : 0) +
+    (hasMultiSession ? 35 : 0) +
+    (hasExtMonitor ? 15 : 0) +
+    (hasMicLost ? 15 : 0) +
+    (hasAudioAnomaly ? 15 : 0);
   const patternBonus = summary.lookingAwayCount >= 3 ? 18 : 0;
   const rawRisk =
     summary.lookingAwayCount * 12 +
@@ -81,7 +114,8 @@ function computeProctorMetrics(events) {
     summary.multiFaceCount * 30 +
     summary.tabSwitchCount * 20 +
     summary.lockdownAttemptCount * 15 +
-    summary.phoneCount * 35;
+    summary.phoneCount * 35 +
+    extraRisk;
   const riskScore = Math.min(100, Math.round(rawRisk));
   return { summary, riskScore };
 }
@@ -419,7 +453,7 @@ router.post("/:id/proctor", requireRole("candidate"), async (req, res) => {
   try {
     const baseFilter = { _id: req.params.id, candidate: req.user.id };
     const existing = await Interview.findOne(baseFilter)
-      .select("status isPractice questions proctoring.snapshots")
+      .select("status isPractice questions proctoring.snapshots liveState")
       .lean();
     if (!existing) return res.status(404).json({ error: "Not found" });
     if (existing.status === "completed") {
@@ -437,20 +471,40 @@ router.post("/:id/proctor", requireRole("candidate"), async (req, res) => {
     }
     if (typeof calibrated === "boolean") setOps["proctoring.calibrated"] = calibrated;
 
+    let sessionConflict = false;
     if (liveState && existing.status !== "completed") {
-      if (existing.status === "created" && liveState.active) {
-        setOps.status = "in_progress";
+      const incomingNonce = String(liveState.sessionNonce || "").slice(0, 64);
+      const prevNonce = existing.liveState?.sessionNonce || "";
+      const prevHb = existing.liveState?.lastHeartbeatAt
+        ? new Date(existing.liveState.lastHeartbeatAt).getTime()
+        : 0;
+      const otherFresh =
+        Boolean(incomingNonce && prevNonce && prevNonce !== incomingNonce) &&
+        Boolean(existing.liveState?.active) &&
+        Date.now() - prevHb < 20000;
+      if (otherFresh) {
+        // Conflicting second session must NOT extend the active heartbeat timestamp
+        sessionConflict = true;
+      } else {
+        if (existing.status === "created" && liveState.active) {
+          setOps.status = "in_progress";
+        }
+        if (incomingNonce) {
+          setOps["liveState.sessionNonce"] = incomingNonce;
+        } else if (liveState.resetSession) {
+          setOps["liveState.sessionNonce"] = "";
+        }
+        setOps["liveState.active"] = Boolean(liveState.active);
+        setOps["liveState.lastHeartbeatAt"] = new Date();
+        setOps["liveState.currentQuestionIndex"] = Math.max(0, Number(liveState.currentQuestionIndex) || 0);
+        setOps["liveState.totalQuestions"] = Math.max(
+          0,
+          Number(liveState.totalQuestions) || existing.questions?.length || 0
+        );
+        setOps["liveState.currentRound"] = String(liveState.currentRound || "").slice(0, 32);
+        setOps["liveState.cameraOk"] = Boolean(liveState.cameraOk);
+        setOps["liveState.fullscreenOk"] = Boolean(liveState.fullscreenOk);
       }
-      setOps["liveState.active"] = Boolean(liveState.active);
-      setOps["liveState.lastHeartbeatAt"] = new Date();
-      setOps["liveState.currentQuestionIndex"] = Math.max(0, Number(liveState.currentQuestionIndex) || 0);
-      setOps["liveState.totalQuestions"] = Math.max(
-        0,
-        Number(liveState.totalQuestions) || existing.questions?.length || 0
-      );
-      setOps["liveState.currentRound"] = String(liveState.currentRound || "").slice(0, 32);
-      setOps["liveState.cameraOk"] = Boolean(liveState.cameraOk);
-      setOps["liveState.fullscreenOk"] = Boolean(liveState.fullscreenOk);
     }
 
     const pushOps = {};
@@ -518,7 +572,7 @@ router.post("/:id/proctor", requireRole("candidate"), async (req, res) => {
       }
     }
 
-    res.json({ saved: true });
+    res.json({ saved: true, sessionConflict });
   } catch (e) {
     if (e.name === "CastError") return res.status(400).json({ error: "Invalid id" });
     res.status(500).json({ error: e.message });
@@ -650,17 +704,18 @@ async function processSubmittedAnswer({ interview, q, answer, codeSnippet = "", 
   return { status: finalDoc.status, transcript: answer };
 }
 
-// submit a typed answer (practice interviews only). Scores are stored but NOT returned until the interview ends
+// submit a typed or written code answer.
+// Company interviews only accept typed/code submission on Technical questions with proctoring active.
 router.post("/:id/answer", requireRole("candidate"), answerLimit, async (req, res) => {
   try {
-    const { questionId, answer, codeSnippet } = req.body;
-    if (!questionId || !answer?.trim())
-      return res.status(400).json({ error: "questionId and answer are required" });
+    const { questionId, answer, codeSnippet } = req.body || {};
+    const cleanAnswer = String(answer || "").trim();
+    const cleanCode = String(codeSnippet || "").trim();
+    if (!questionId || (!cleanAnswer && !cleanCode))
+      return res.status(400).json({ error: "questionId and an answer or code snippet are required" });
 
     const interview = await Interview.findOne(visibleToCandidate(req.user.id, { _id: req.params.id }));
     if (!interview) return res.status(404).json({ error: "Not found" });
-    if (!interview.isPractice)
-      return res.status(403).json({ error: "Live company interviews require voice responses." });
     if (interview.status === "completed")
       return res.status(400).json({ error: "This interview has already ended" });
 
@@ -668,11 +723,24 @@ router.post("/:id/answer", requireRole("candidate"), answerLimit, async (req, re
     if (!q) return res.status(404).json({ error: "Question not found" });
     if (q.transcript) return res.status(400).json({ error: "Question already answered" });
 
+    if (!interview.isPractice) {
+      if (q.round !== "technical") {
+        return res.status(403).json({
+          error: "HR and behavioral questions in live company interviews require voice responses.",
+        });
+      }
+      if (!interview.proctoring?.enabled || !(interview.proctoring?.snapshots || []).some((s) => s.kind === "baseline")) {
+        return res.status(403).json({
+          error: "Pre-interview webcam verification from Lobby is required before submitting answers.",
+        });
+      }
+    }
+
     const out = await processSubmittedAnswer({
       interview,
       q,
-      answer: answer.trim(),
-      codeSnippet,
+      answer: cleanAnswer || "[Submitted written code / technical response in editor]",
+      codeSnippet: cleanCode,
       userId: req.user.id,
     });
     res.json({ status: out.status });
@@ -697,6 +765,15 @@ router.post(
       if (!interview) return res.status(404).json({ error: "Not found" });
       if (interview.status === "completed")
         return res.status(400).json({ error: "This interview has already ended" });
+      if (
+        !interview.isPractice &&
+        (!interview.proctoring?.enabled ||
+          !(interview.proctoring?.snapshots || []).some((s) => s.kind === "baseline"))
+      ) {
+        return res.status(403).json({
+          error: "Pre-interview webcam verification from Lobby is required before submitting answers.",
+        });
+      }
 
       const q = interview.questions.id(questionId);
       if (!q) return res.status(404).json({ error: "Question not found" });

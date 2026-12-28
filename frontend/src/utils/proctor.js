@@ -3,16 +3,71 @@ import { extractGazeFeatures, getActiveGazeModel, predictGaze } from "./gazeMode
 
 const LOCAL_WASM_URL = "/wasm";
 const CDN_WASM_URL = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0/wasm";
-const FACE_MODEL_URL =
+const LOCAL_FACE_MODEL_URL = "/models/face_landmarker.task";
+const CDN_FACE_MODEL_URL =
   "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task";
-const OBJECT_MODEL_URL =
+const LOCAL_OBJECT_MODEL_URL = "/models/efficientdet_lite0.tflite";
+const CDN_OBJECT_MODEL_URL =
   "https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/float16/1/efficientdet_lite0.tflite";
 const BASELINE_KEY = "verity_gaze_baseline";
+const VIRTUAL_CAM_RE =
+  /\b(obs|snap\s?camera|manycam|camtwist|youcam|xsplit|iriun|droidcam|virtual\s?cam|epoccam)\b/i;
+
+export const MAX_CALIBRATION_BOUNDS = {
+  maxPitchDown: 0.10,
+  maxIrisDown: 0.15,
+  maxLookDown: 0.44,
+  maxYawSide: 0.14,
+  maxIrisSide: 0.16,
+  maxLookSide: 0.40,
+};
+
+export function sanitizeBounds(b) {
+  if (!b || typeof b !== "object") return undefined;
+  return {
+    userCalibrated: Boolean(b.userCalibrated),
+    maxPitchDown: Math.min(MAX_CALIBRATION_BOUNDS.maxPitchDown, Math.max(0.05, Number(b.maxPitchDown) || 0.06)),
+    maxIrisDown: Math.min(MAX_CALIBRATION_BOUNDS.maxIrisDown, Math.max(0.1, Number(b.maxIrisDown) || 0.12)),
+    maxLookDown: Math.min(MAX_CALIBRATION_BOUNDS.maxLookDown, Math.max(0.32, Number(b.maxLookDown) || 0.36)),
+    maxYawSide: Math.min(MAX_CALIBRATION_BOUNDS.maxYawSide, Math.max(0.08, Number(b.maxYawSide) || 0.1)),
+    maxIrisSide: Math.min(MAX_CALIBRATION_BOUNDS.maxIrisSide, Math.max(0.1, Number(b.maxIrisSide) || 0.12)),
+    maxLookSide: Math.min(MAX_CALIBRATION_BOUNDS.maxLookSide, Math.max(0.34, Number(b.maxLookSide) || 0.36)),
+  };
+}
 
 export function getSavedBaseline() {
   try {
     const raw = localStorage.getItem(BASELINE_KEY);
-    return raw ? JSON.parse(raw) : null;
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    const yaw = Number(parsed?.yaw);
+    const pitch = Number(parsed?.pitch);
+    const irisX = Number(parsed?.irisX);
+    const irisY = Number(parsed?.irisY);
+    // Reject tampered/corrupt/off-axis localStorage center baselines
+    if (
+      !Number.isFinite(yaw) ||
+      !Number.isFinite(pitch) ||
+      !Number.isFinite(irisX) ||
+      !Number.isFinite(irisY) ||
+      Math.abs(yaw) > 0.14 ||
+      pitch < 0.04 ||
+      pitch > 0.32 ||
+      irisX < 0.32 ||
+      irisX > 0.68 ||
+      irisY < 0.32 ||
+      irisY > 0.68
+    ) {
+      localStorage.removeItem(BASELINE_KEY);
+      return null;
+    }
+    return {
+      yaw,
+      pitch,
+      irisX,
+      irisY,
+      bounds: sanitizeBounds(parsed.bounds),
+    };
   } catch {
     return null;
   }
@@ -20,7 +75,14 @@ export function getSavedBaseline() {
 
 export function saveBaseline(baseline) {
   try {
-    localStorage.setItem(BASELINE_KEY, JSON.stringify(baseline));
+    const clean = {
+      yaw: Number(baseline.yaw) || 0,
+      pitch: Number(baseline.pitch) || 0.16,
+      irisX: Number(baseline.irisX) || 0.5,
+      irisY: Number(baseline.irisY) || 0.5,
+      bounds: sanitizeBounds(baseline.bounds),
+    };
+    localStorage.setItem(BASELINE_KEY, JSON.stringify(clean));
   } catch {}
 }
 
@@ -44,6 +106,15 @@ export async function sampleVideoGazeMetrics(videoEl) {
 }
 
 let visionPromise = null;
+async function resolveModelAsset(localUrl, cdnUrl) {
+  try {
+    const r = await fetch(localUrl, { method: "HEAD" });
+    const ct = (r.headers.get("content-type") || "").toLowerCase();
+    if (r.ok && !ct.includes("text/html")) return localUrl;
+  } catch {}
+  return cdnUrl;
+}
+
 async function loadModels() {
   if (!visionPromise) {
     visionPromise = (async () => {
@@ -54,8 +125,13 @@ async function loadModels() {
         fileset = await FilesetResolver.forVisionTasks(CDN_WASM_URL);
       }
 
-      const baseOpts = (delegate) => ({
-        baseOptions: { modelAssetPath: FACE_MODEL_URL, delegate },
+      const [faceModelUrl, objectModelUrl] = await Promise.all([
+        resolveModelAsset(LOCAL_FACE_MODEL_URL, CDN_FACE_MODEL_URL),
+        resolveModelAsset(LOCAL_OBJECT_MODEL_URL, CDN_OBJECT_MODEL_URL),
+      ]);
+
+      const baseOpts = (delegate, url) => ({
+        baseOptions: { modelAssetPath: url, delegate },
         runningMode: "VIDEO",
         numFaces: 3,
         outputFaceBlendshapes: true,
@@ -66,21 +142,35 @@ async function loadModels() {
 
       let faceLandmarker;
       try {
-        faceLandmarker = await FaceLandmarker.createFromOptions(fileset, baseOpts("GPU"));
+        faceLandmarker = await FaceLandmarker.createFromOptions(fileset, baseOpts("GPU", faceModelUrl));
       } catch {
-        faceLandmarker = await FaceLandmarker.createFromOptions(fileset, baseOpts("CPU"));
+        try {
+          faceLandmarker = await FaceLandmarker.createFromOptions(fileset, baseOpts("CPU", faceModelUrl));
+        } catch {
+          faceLandmarker = await FaceLandmarker.createFromOptions(fileset, baseOpts("CPU", CDN_FACE_MODEL_URL));
+        }
       }
 
       let objectDetector = null;
       try {
         objectDetector = await ObjectDetector.createFromOptions(fileset, {
-          baseOptions: { modelAssetPath: OBJECT_MODEL_URL, delegate: "CPU" },
+          baseOptions: { modelAssetPath: objectModelUrl, delegate: "CPU" },
           runningMode: "VIDEO",
           scoreThreshold: 0.28,
-          categoryAllowlist: ["cell phone"],
-          maxResults: 2,
+          categoryAllowlist: ["cell phone", "laptop", "book"],
+          maxResults: 3,
         });
-      } catch {}
+      } catch {
+        try {
+          objectDetector = await ObjectDetector.createFromOptions(fileset, {
+            baseOptions: { modelAssetPath: CDN_OBJECT_MODEL_URL, delegate: "CPU" },
+            runningMode: "VIDEO",
+            scoreThreshold: 0.28,
+            categoryAllowlist: ["cell phone", "laptop", "book"],
+            maxResults: 3,
+          });
+        } catch {}
+      }
 
       return { faceLandmarker, objectDetector };
     })().catch((err) => {
@@ -234,6 +324,8 @@ export async function startProctoring({
   let onVisChange = null;
   let onBlur = null;
   let onFocus = null;
+  let onResize = null;
+  let extCheckTimer = null;
   let lastVideoTime = -1;
   let lastFrameAt = 0;
   let lastPhoneCheck = 0;
@@ -243,10 +335,12 @@ export async function startProctoring({
     stopped = true;
     clearTimeout(blurTimer);
     clearTimeout(settleTimer);
+    clearInterval(extCheckTimer);
     cancelAnimationFrame(rafId);
     if (onVisChange) document.removeEventListener("visibilitychange", onVisChange);
     if (onBlur) window.removeEventListener("blur", onBlur);
     if (onFocus) window.removeEventListener("focus", onFocus);
+    if (onResize) window.removeEventListener("resize", onResize);
     stream?.getTracks().forEach((t) => t.stop());
     stream = null;
   };
@@ -271,6 +365,17 @@ export async function startProctoring({
   let lastMultiEmit = 0;
   let lastPhoneEmit = 0;
   let lastTabEmit = 0;
+  let lastExtEmit = 0;
+  let lastResizeEmit = 0;
+  let irisHistory = [];
+  let prevLuma = null;
+  let staticStartTs = null;
+  let lastStaticEmit = 0;
+  let secondaryObjStreak = 0;
+  const motionCanvas = document.createElement("canvas");
+  motionCanvas.width = 32;
+  motionCanvas.height = 24;
+  const motionCtx = motionCanvas.getContext("2d", { willReadFrequently: true });
 
   const emitGaze = (txt) => {
     if (txt !== lastGazeText) {
@@ -297,6 +402,25 @@ export async function startProctoring({
     });
   }
 
+  onResize = () => {
+    if (!readyForBlur || stopped) return;
+    const availW = window.screen?.availWidth || window.innerWidth;
+    const availH = window.screen?.availHeight || window.innerHeight;
+    if (window.innerWidth < availW * 0.72 || window.innerHeight < availH * 0.72) {
+      const now = Date.now();
+      if (now - lastResizeEmit >= 6000) {
+        lastResizeEmit = now;
+        emitWarning("Split-screen or resized window detected during interview.");
+        onEvent?.({
+          type: "window_resize",
+          at: new Date().toISOString(),
+          durationSec: 0,
+          confidence: 0.9,
+          detail: `Window shrunk to ${window.innerWidth}x${window.innerHeight}`,
+        });
+      }
+    }
+  };
   onVisChange = () => {
     if (document.hidden && readyForBlur) {
       handleTabSignal("Page hidden / switched tab");
@@ -315,6 +439,28 @@ export async function startProctoring({
   document.addEventListener("visibilitychange", onVisChange);
   window.addEventListener("blur", onBlur);
   window.addEventListener("focus", onFocus);
+  window.addEventListener("resize", onResize);
+
+  const checkExtendedScreen = () => {
+    if (stopped || !readyForBlur) return;
+    try {
+      if (window.screen?.isExtended) {
+        const now = Date.now();
+        if (now - lastExtEmit >= 60000) {
+          lastExtEmit = now;
+          emitWarning("Secondary display detected — keep attention strictly on the main screen.");
+          onEvent?.({
+            type: "extended_monitor",
+            at: new Date().toISOString(),
+            durationSec: 0,
+            confidence: 0.95,
+            detail: "Extended / secondary monitor connected",
+          });
+        }
+      }
+    } catch {}
+  };
+  extCheckTimer = setInterval(checkExtendedScreen, 5000);
 
   try {
     onStatus?.({ state: "loading", text: "Starting camera...", calibrated: false });
@@ -328,6 +474,16 @@ export async function startProctoring({
     }
     const vTrack = stream.getVideoTracks()[0];
     if (vTrack) {
+      if (VIRTUAL_CAM_RE.test(vTrack.label || "")) {
+        emitWarning(`Virtual camera software detected (${vTrack.label}).`);
+        onEvent?.({
+          type: "virtual_camera",
+          at: new Date().toISOString(),
+          durationSec: 0,
+          confidence: 0.95,
+          detail: `Virtual camera device: ${vTrack.label}`.slice(0, 150),
+        });
+      }
       vTrack.addEventListener("ended", () => {
         if (stopped) return;
         onStatus?.({ state: "lost", text: "Camera disconnected", calibrated: false });
@@ -345,10 +501,31 @@ export async function startProctoring({
 
     // Give browser fullscreen / permission transition 2.5s to settle before counting blur/tab switches
     settleTimer = setTimeout(() => {
-      if (!stopped) readyForBlur = true;
+      if (!stopped) {
+        readyForBlur = true;
+        checkExtendedScreen();
+      }
     }, 2500);
 
-    const { faceLandmarker, objectDetector } = await loadModels();
+    let faceLandmarker = null;
+    let objectDetector = null;
+    try {
+      const loaded = await loadModels();
+      faceLandmarker = loaded.faceLandmarker;
+      objectDetector = loaded.objectDetector;
+    } catch {
+      // Camera IS working — degrade cleanly to photo-only proctoring rather than falsely claiming "Camera unavailable"
+      onStatus?.({
+        state: "active",
+        text: "Camera active (photo integrity mode)",
+        calibrated: false,
+      });
+      emitWarning("AI vision models blocked on this network — periodic photo proctoring remains active.");
+      return () => {
+        stopNow();
+        signal?.removeEventListener("abort", stopNow);
+      };
+    }
     if (stopped) {
       stream.getTracks().forEach((t) => t.stop());
       return () => {};
@@ -391,6 +568,43 @@ export async function startProctoring({
       drawFastOverlay(ctx, canvasEl.width, canvasEl.height, faces);
 
       const ts = Date.now();
+
+      // Static-frame / photo-spoof check (~every 1s)
+      if (motionCtx && ts - (prevLuma?.ts || 0) >= 1000) {
+        try {
+          motionCtx.drawImage(videoEl, 0, 0, 32, 24);
+          const d = motionCtx.getImageData(0, 0, 32, 24).data;
+          const samples = [];
+          let diffSum = 0;
+          for (let i = 0; i < d.length; i += 32) {
+            const lum = (d[i] + d[i + 1] + d[i + 2]) / 3;
+            samples.push(lum);
+          }
+          if (prevLuma?.samples?.length === samples.length) {
+            for (let i = 0; i < samples.length; i++) {
+              diffSum += Math.abs(samples[i] - prevLuma.samples[i]);
+            }
+            const meanDiff = diffSum / samples.length;
+            if (meanDiff < 0.65) {
+              if (!staticStartTs) staticStartTs = ts;
+              if (ts - staticStartTs >= 10000 && ts - lastStaticEmit >= 15000) {
+                lastStaticEmit = ts;
+                emitWarning("No natural video movement detected — ensure live webcam feed is active.");
+                onEvent?.({
+                  type: "static_feed",
+                  at: new Date().toISOString(),
+                  durationSec: Math.round((ts - staticStartTs) / 1000),
+                  confidence: 0.85,
+                  detail: "Static / frozen webcam feed (possible photo or looped feed spoof)",
+                });
+              }
+            } else {
+              staticStartTs = null;
+            }
+          }
+          prevLuma = { ts, samples };
+        } catch {}
+      }
 
       if (faces.length === 0) {
         awayStartTs = null;
@@ -471,17 +685,17 @@ export async function startProctoring({
         const lookSide = feats[6];
         const lookDown = feats[7];
         const lookUp = feats[8];
-        const b = baseline?.bounds;
+        const b = sanitizeBounds(baseline?.bounds);
 
-        // Only expand screen allowance when the candidate explicitly calibrated their monitor edges
+        // Only expand screen allowance when the candidate explicitly calibrated their monitor edges (hard-capped against gaming)
         const insideUserScreen = Boolean(
           b?.userCalibrated &&
-            pitchDown <= (b.maxPitchDown ?? 0.06) + 0.025 &&
-            irisDown <= (b.maxIrisDown ?? 0.12) + 0.045 &&
-            lookDown <= (b.maxLookDown ?? 0.36) + 0.1 &&
-            yawAbs <= (b.maxYawSide ?? 0.09) + 0.025 &&
-            irisSide <= (b.maxIrisSide ?? 0.12) + 0.045 &&
-            lookSide <= (b.maxLookSide ?? 0.34) + 0.1 &&
+            pitchDown <= b.maxPitchDown + 0.02 &&
+            irisDown <= b.maxIrisDown + 0.035 &&
+            lookDown <= b.maxLookDown + 0.08 &&
+            yawAbs <= b.maxYawSide + 0.02 &&
+            irisSide <= b.maxIrisSide + 0.035 &&
+            lookSide <= b.maxLookSide + 0.08 &&
             pitchUp <= 0.06 &&
             irisUp <= 0.12
         );
@@ -538,6 +752,25 @@ export async function startProctoring({
         }
 
         if (isDown || isSide) {
+          irisHistory.push({ ts, x: m.irisX });
+          irisHistory = irisHistory.filter((p) => ts - p.ts <= 2500);
+          let dirChanges = 0;
+          let prevDir = 0;
+          let minX = 1;
+          let maxX = 0;
+          for (let i = 1; i < irisHistory.length; i++) {
+            const dx = irisHistory[i].x - irisHistory[i - 1].x;
+            minX = Math.min(minX, irisHistory[i].x);
+            maxX = Math.max(maxX, irisHistory[i].x);
+            if (Math.abs(dx) > 0.012) {
+              const dir = dx > 0 ? 1 : -1;
+              if (prevDir && dir !== prevDir) dirChanges += 1;
+              prevDir = dir;
+            }
+          }
+          const sweepNote =
+            dirChanges >= 3 && maxX - minX > 0.07 ? " · sweeping scan pattern" : "";
+
           if (!awayStartTs) awayStartTs = ts;
           const elapsed = ts - awayStartTs;
           const requiredMs = 700;
@@ -545,10 +778,10 @@ export async function startProctoring({
             lastAwayEmit = ts;
             const conf = isDown ? Math.max(0.7, ema.looking_down_lap) : Math.max(0.7, ema.off_screen_side);
             const detail = isDown
-              ? `Looking down off-screen (${Math.round(conf * 100)}% conf)`
+              ? `Looking down off-screen (${Math.round(conf * 100)}% conf)${sweepNote}`
               : rawUp
-              ? `Looking up off-screen (${Math.round(conf * 100)}% conf)`
-              : `Looking off-screen (${Math.round(conf * 100)}% conf)`;
+              ? `Looking up off-screen (${Math.round(conf * 100)}% conf)${sweepNote}`
+              : `Looking off-screen (${Math.round(conf * 100)}% conf)${sweepNote}`;
             emitWarning(`Gaze alert: ${detail}`);
             onEvent?.({
               type: "looking_away",
@@ -561,26 +794,48 @@ export async function startProctoring({
           }
         } else {
           awayStartTs = null;
+          irisHistory = [];
         }
       }
 
-      if (objectDetector && ts - lastPhoneCheck >= 1500) {
+      if (objectDetector && ts - lastPhoneCheck >= 1200) {
         lastPhoneCheck = ts;
         try {
           const obj = objectDetector.detectForVideo(videoEl, now);
-          const phone = (obj?.detections || []).find((d) =>
-            (d.categories || []).some((c) => c.categoryName === "cell phone")
-          );
-          if (phone && ts - lastPhoneEmit >= 5000) {
+          let phoneHit = null;
+          let secondaryHit = null;
+          for (const d of obj?.detections || []) {
+            for (const c of d.categories || []) {
+              const name = c.categoryName;
+              const score = c.score || 0;
+              if (name === "cell phone" && score >= 0.28) {
+                phoneHit = { label: "Mobile phone", score };
+                break;
+              }
+              if ((name === "laptop" || name === "book") && score >= 0.56) {
+                secondaryHit = {
+                  label: name === "laptop" ? "Secondary laptop/tablet" : "Book or written notes",
+                  score,
+                };
+              }
+            }
+            if (phoneHit) break;
+          }
+          if (secondaryHit) {
+            secondaryObjStreak += 1;
+          } else {
+            secondaryObjStreak = 0;
+          }
+          const finalHit = phoneHit || (secondaryObjStreak >= 2 ? secondaryHit : null);
+          if (finalHit && ts - lastPhoneEmit >= 5000) {
             lastPhoneEmit = ts;
-            const score = phone.categories?.[0]?.score ?? 0.35;
-            emitWarning("Phone detected in camera view.");
+            emitWarning(`${finalHit.label} detected in camera view.`);
             onEvent?.({
               type: "phone_detected",
               at: new Date().toISOString(),
               durationSec: 0,
-              confidence: Number(score.toFixed(2)),
-              detail: `Mobile phone detected (${Math.round(score * 100)}% conf)`,
+              confidence: Number(finalHit.score.toFixed(2)),
+              detail: `${finalHit.label} detected (${Math.round(finalHit.score * 100)}% conf)`,
             });
           }
         } catch {}

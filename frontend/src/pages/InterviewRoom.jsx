@@ -56,6 +56,14 @@ export default function InterviewRoom() {
   codeSnippetRef.current = codeSnippet;
   const scratchTypingUntilRef = useRef(0);
   const questionMetaRef = useRef({ questionIndex: 0, questionTopic: "" });
+  const suppressAutoVoiceRef = useRef(false);
+  const timeoutHandledRef = useRef(false);
+  const lastMultiSessionAtRef = useRef(0);
+  const sessionNonceRef = useRef(
+    typeof crypto !== "undefined" && crypto.randomUUID
+      ? crypto.randomUUID()
+      : `${Date.now()}-${Math.random().toString(36).slice(2)}`
+  );
   const eventQueueRef = useRef([]);
   const calibratedRef = useRef(false);
   const completedRef = useRef(false);
@@ -107,6 +115,7 @@ export default function InterviewRoom() {
   useEffect(() => {
     setCodeSnippet("");
     scratchTypingUntilRef.current = 0;
+    timeoutHandledRef.current = false;
     if (current?._id) {
       setQuestionSecLeft(current.round === "technical" ? 180 : 120);
     } else {
@@ -127,11 +136,18 @@ export default function InterviewRoom() {
   }, [current?._id, busy, lockedOut, cameraBlocked, micBlocked, sessionEnded, aiState, effectiveVoiceMode]);
 
   useEffect(() => {
-    if (questionSecLeft === 0 && aiState === "listening" && recorderRef.current?.state === "recording") {
+    if (questionSecLeft !== 0 || timeoutHandledRef.current || busy) return;
+    timeoutHandledRef.current = true;
+    if (current?.round === "technical" && codeSnippetRef.current?.trim()) {
+      toast("Question time budget reached — submitting your code & technical response.", "info");
+      submitTechnicalWritten();
+      return;
+    }
+    if (aiState === "listening" && recorderRef.current?.state === "recording") {
       toast("Question time budget reached — submitting your answer.", "info");
       recorderRef.current.stop();
     }
-  }, [questionSecLeft, aiState, toast]);
+  }, [questionSecLeft, aiState, busy, current?.round, toast]);
 
   useEffect(() => {
     const r = current?.round;
@@ -193,6 +209,7 @@ export default function InterviewRoom() {
       const m = liveMetaRef.current;
       return {
         active: Boolean(active && !completedRef.current),
+        sessionNonce: sessionNonceRef.current,
         currentQuestionIndex: m.answeredCount + 1,
         totalQuestions: m.totalQuestions,
         currentRound: m.currentRound,
@@ -207,7 +224,7 @@ export default function InterviewRoom() {
     if (!proctorEnabled || completedRef.current) return;
     const batch = eventQueueRef.current.splice(0, 50);
     try {
-      await api(`/api/interviews/${id}/proctor`, {
+      const res = await api(`/api/interviews/${id}/proctor`, {
         method: "POST",
         body: {
           enabled: true,
@@ -216,6 +233,22 @@ export default function InterviewRoom() {
           liveState: buildLiveState(true),
         },
       });
+      if (res?.sessionConflict) {
+        setTabConflict(true);
+        const now = Date.now();
+        if (now - lastMultiSessionAtRef.current >= 60000) {
+          lastMultiSessionAtRef.current = now;
+          eventQueueRef.current.push({
+            type: "multi_session",
+            at: new Date().toISOString(),
+            durationSec: 0,
+            confidence: 1,
+            detail: "Interview accessed from another browser or incognito window",
+            questionIndex: questionMetaRef.current.questionIndex,
+            questionTopic: questionMetaRef.current.questionTopic,
+          });
+        }
+      }
     } catch {
       if (batch.length) eventQueueRef.current.unshift(...batch);
     }
@@ -495,9 +528,21 @@ export default function InterviewRoom() {
       if (!proctorEnabled || completedRef.current) return;
       const k = (e.key || "").toLowerCase();
       const mod = e.ctrlKey || e.metaKey;
+      const inEditor =
+        e.target?.tagName === "TEXTAREA" || e.target?.tagName === "INPUT";
       const isDevTools =
         e.key === "F12" ||
         (mod && e.shiftKey && ["i", "j", "c", "k"].includes(k));
+      // Inside the technical code editor allow Ctrl+C / Ctrl+X; handle external Ctrl+V with a paste block without 3-strike auto-exit
+      if (inEditor && mod && ["c", "x"].includes(k) && !e.shiftKey) {
+        return;
+      }
+      if (inEditor && mod && k === "v" && !e.shiftKey) {
+        e.preventDefault();
+        e.stopPropagation();
+        toast("Pasting external code/text is disabled in the technical editor.", "error");
+        return;
+      }
       const isBlockedNav =
         e.key === "F5" ||
         e.key === "F11" ||
@@ -633,6 +678,23 @@ export default function InterviewRoom() {
             autoGainControl: true,
           },
         });
+        const audioTrack = micStreamRef.current.getAudioTracks()[0];
+        if (audioTrack) {
+          audioTrack.addEventListener("ended", () => {
+            if (completedRef.current) return;
+            eventQueueRef.current.push({
+              type: "mic_lost",
+              at: new Date().toISOString(),
+              durationSec: 0,
+              confidence: 1,
+              detail: "Microphone disconnected during interview",
+              questionIndex: questionMetaRef.current.questionIndex,
+              questionTopic: questionMetaRef.current.questionTopic,
+            });
+            flushProctor();
+            if (proctorEnabled) setMicBlocked(true);
+          });
+        }
       }
       if (!audioCtxRef.current || audioCtxRef.current.state === "closed") {
         audioCtxRef.current = new (window.AudioContext || window.webkitAudioContext)();
@@ -701,7 +763,10 @@ export default function InterviewRoom() {
             source.disconnect();
           } catch {}
           cancelAnimationFrame(rafId);
-          if (cancelled) return;
+          if (cancelled || suppressAutoVoiceRef.current) {
+            suppressAutoVoiceRef.current = false;
+            return;
+          }
           const durationSec = (Date.now() - startedAt) / 1000;
           const blob = new Blob(chunks, { type: recorder.mimeType || "audio/webm" });
           if (blob.size >= 1500 && hasSpoken) {
@@ -905,6 +970,54 @@ export default function InterviewRoom() {
       setError(err.message);
       toast("Could not save answer — your draft is kept safely.", "error");
     } finally {
+      setBusy(false);
+    }
+  }
+
+  async function submitTechnicalWritten() {
+    if (!current || !codeSnippet.trim() || busy) return;
+    setError("");
+    setBusy(true);
+    try {
+      suppressAutoVoiceRef.current = true;
+      stopVoiceSession();
+      setAiState("processing");
+      const r = await api(`/api/interviews/${id}/answer`, {
+        method: "POST",
+        body: {
+          questionId: current._id,
+          answer: codeSnippet.trim(),
+          codeSnippet: codeSnippet.trim(),
+        },
+      });
+      setCodeSnippet("");
+      if (r.status === "completed") {
+        const pendingEvents = proctorEnabled ? eventQueueRef.current.splice(0, 50) : [];
+        completedRef.current = true;
+        setSessionEnded(true);
+        exitFullscreenSafe();
+        releaseMic();
+        if (proctorEnabled) {
+          await api(`/api/interviews/${id}/proctor`, {
+            method: "POST",
+            body: {
+              enabled: true,
+              calibrated: calibratedRef.current,
+              events: pendingEvents,
+              liveState: buildLiveState(false),
+            },
+          }).catch(() => {});
+        }
+        navigate(`/interview/${id}/report${testMode ? "?test=1" : ""}`, { replace: true });
+        return;
+      }
+      await load();
+    } catch (err) {
+      setError(err.message);
+      setAiState("idle");
+      toast(err.message, "error");
+    } finally {
+      suppressAutoVoiceRef.current = false;
       setBusy(false);
     }
   }
@@ -1170,6 +1283,8 @@ export default function InterviewRoom() {
                             className="btn ghost small-btn"
                             onClick={() => {
                               setError("");
+                              timeoutHandledRef.current = false;
+                              setQuestionSecLeft((s) => (!s || s <= 0 ? 45 : s));
                               setVoiceRetryKey((k) => k + 1);
                             }}
                           >
@@ -1272,23 +1387,41 @@ export default function InterviewRoom() {
                 <div className="stack" style={{ marginTop: 12, gap: 6 }}>
                   <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
                     <label className="small muted" style={{ margin: 0 }}>
-                      Code / SQL / Architecture Scratchpad (optional — evaluated with your spoken answer)
+                      Code / SQL / Written Technical Answer (speak aloud OR type &amp; submit directly for coding problems)
                     </label>
                     <span className="muted small" style={{ margin: 0 }}>
-                      Time budget: {Math.round(questionBudgetSec / 60)} min · Silence auto-submit pauses while typing
+                      Time budget: {Math.round(questionBudgetSec / 60)} min · Silence timer pauses while typing
                     </span>
                   </div>
                   <textarea
-                    rows={5}
+                    rows={6}
                     className="mono"
                     style={{ fontSize: "0.88rem", lineHeight: 1.45, marginBottom: 0 }}
-                    placeholder="// Optional: write code snippet, SQL query, schema, or complexity breakdown here while explaining aloud..."
+                    placeholder="// Type your code snippet, SQL query, algorithm, or written technical answer here..."
                     value={codeSnippet}
+                    onPaste={(e) => {
+                      if (proctorEnabled) {
+                        e.preventDefault();
+                        toast("Pasting external code/text is disabled in the technical editor.", "error");
+                      }
+                    }}
                     onChange={(e) => {
                       setCodeSnippet(e.target.value);
                       scratchTypingUntilRef.current = Date.now() + 4500;
                     }}
                   />
+                  {effectiveVoiceMode && codeSnippet.trim().length > 0 && (
+                    <div className="actions" style={{ justifyContent: "flex-end" }}>
+                      <button
+                        type="button"
+                        className="btn ghost small-btn"
+                        disabled={busy}
+                        onClick={submitTechnicalWritten}
+                      >
+                        {busy ? "Evaluating..." : "Submit written code / answer →"}
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
             </div>

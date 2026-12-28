@@ -4,7 +4,7 @@ import { api } from "../api";
 import VerityLogo from "../components/Logo";
 import DesktopRequired from "../components/DesktopRequired";
 import { useIsMobile } from "../utils/device";
-import { captureCompressedSnapshot, getSavedBaseline, sampleVideoGazeMetrics, saveBaseline } from "../utils/proctor";
+import { captureCompressedSnapshot, getSavedBaseline, MAX_CALIBRATION_BOUNDS, sampleVideoGazeMetrics, saveBaseline } from "../utils/proctor";
 
 const ROUND_LABEL = { hr: "HR", technical: "Technical", behavioral: "Behavioral" };
 
@@ -194,9 +194,18 @@ export default function Lobby() {
           bounds: {
             ...prevBounds,
             userCalibrated: true,
-            maxPitchDown: Math.max(0.05, Number((pt.pitch - curr.pitch).toFixed(4))),
-            maxIrisDown: Math.max(0.1, Number((pt.irisY - curr.irisY).toFixed(4))),
-            maxLookDown: Math.max(0.32, Number(pt.lookDown.toFixed(4))),
+            maxPitchDown: Math.min(
+              MAX_CALIBRATION_BOUNDS.maxPitchDown,
+              Math.max(0.05, Number((pt.pitch - curr.pitch).toFixed(4)))
+            ),
+            maxIrisDown: Math.min(
+              MAX_CALIBRATION_BOUNDS.maxIrisDown,
+              Math.max(0.1, Number((pt.irisY - curr.irisY).toFixed(4)))
+            ),
+            maxLookDown: Math.min(
+              MAX_CALIBRATION_BOUNDS.maxLookDown,
+              Math.max(0.32, Number(pt.lookDown.toFixed(4)))
+            ),
           },
         };
         setCalibMsg("Bottom screen edge calibrated — reading the bottom UI won't false-flag.");
@@ -206,12 +215,21 @@ export default function Lobby() {
           bounds: {
             ...prevBounds,
             userCalibrated: true,
-            maxYawSide: Math.max(0.1, Number(Math.abs(pt.yaw - curr.yaw).toFixed(4))),
-            maxIrisSide: Math.max(0.12, Number(Math.abs(pt.irisX - curr.irisX).toFixed(4))),
-            maxLookSide: Math.max(0.36, Number(pt.lookSide.toFixed(4))),
+            maxYawSide: Math.min(
+              MAX_CALIBRATION_BOUNDS.maxYawSide,
+              Math.max(0.08, Number(Math.abs(pt.yaw - curr.yaw).toFixed(4)))
+            ),
+            maxIrisSide: Math.min(
+              MAX_CALIBRATION_BOUNDS.maxIrisSide,
+              Math.max(0.1, Number(Math.abs(pt.irisX - curr.irisX).toFixed(4)))
+            ),
+            maxLookSide: Math.min(
+              MAX_CALIBRATION_BOUNDS.maxLookSide,
+              Math.max(0.34, Number(pt.lookSide.toFixed(4)))
+            ),
           },
         };
-        setCalibMsg("Side screen edge calibrated.");
+        setCalibMsg("Side screen edge calibrated (clamped to valid display bounds).");
       }
       saveBaseline(next);
       setCalibCenter(next);
@@ -249,6 +267,7 @@ export default function Lobby() {
         method: "POST",
         body: {
           enabled: true,
+          liveState: { active: false, resetSession: true },
           snapshot: {
             kind: "baseline",
             detail: "Pre-interview verification photo",
