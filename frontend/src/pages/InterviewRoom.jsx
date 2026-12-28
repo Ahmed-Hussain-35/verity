@@ -33,6 +33,7 @@ export default function InterviewRoom() {
   const [escapeCount, setEscapeCount] = useState(0);
   const [cameraState, setCameraState] = useState("loading");
   const [cameraRetryKey, setCameraRetryKey] = useState(0);
+  const [sessionEnded, setSessionEnded] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
 
   const [voiceMode, setVoiceMode] = useState(
@@ -113,20 +114,36 @@ export default function InterviewRoom() {
     return () => ch.close();
   }, [id]);
 
+  const liveMetaRef = useRef({
+    answeredCount: 0,
+    totalQuestions: 0,
+    currentRound: "",
+    cameraState: "loading",
+  });
+  liveMetaRef.current = {
+    answeredCount,
+    totalQuestions: interview?.questions?.length || 0,
+    currentRound: current?.round || "",
+    cameraState,
+  };
+
   const buildLiveState = useCallback(
-    (active = true) => ({
-      active: Boolean(active && !completedRef.current),
-      currentQuestionIndex: answeredCount + 1,
-      totalQuestions: interview?.questions?.length || 0,
-      currentRound: current?.round || "",
-      cameraOk: cameraState === "active" || cameraState === "calibrating",
-      fullscreenOk: typeof document !== "undefined" ? Boolean(document.fullscreenElement) : false,
-    }),
-    [answeredCount, cameraState, current?.round, interview?.questions?.length]
+    (active = true) => {
+      const m = liveMetaRef.current;
+      return {
+        active: Boolean(active && !completedRef.current),
+        currentQuestionIndex: m.answeredCount + 1,
+        totalQuestions: m.totalQuestions,
+        currentRound: m.currentRound,
+        cameraOk: m.cameraState === "active" || m.cameraState === "calibrating",
+        fullscreenOk: typeof document !== "undefined" ? Boolean(document.fullscreenElement) : false,
+      };
+    },
+    []
   );
 
   const flushProctor = useCallback(async () => {
-    if (!proctorEnabled) return;
+    if (!proctorEnabled || completedRef.current) return;
     const batch = eventQueueRef.current.splice(0, 50);
     try {
       await api(`/api/interviews/${id}/proctor`, {
@@ -144,13 +161,13 @@ export default function InterviewRoom() {
   }, [buildLiveState, id, proctorEnabled]);
 
   useEffect(() => {
-    if (!proctorEnabled) return;
+    if (!proctorEnabled || sessionEnded) return;
     flushProctor();
     const timer = setInterval(() => {
       flushProctor();
     }, 8000);
     return () => clearInterval(timer);
-  }, [proctorEnabled, flushProctor]);
+  }, [proctorEnabled, sessionEnded, flushProctor]);
 
   const onProctorStatus = useCallback(
     (st) => {
@@ -218,15 +235,17 @@ export default function InterviewRoom() {
   const submitFinish = useCallback(
     async (reason = "") => {
       completedRef.current = true;
+      setSessionEnded(true);
+      setLockedOut(false);
       exitFullscreenSafe();
       try {
         window.speechSynthesis?.cancel();
       } catch {}
       voiceCleanupRef.current?.();
       releaseMic();
+      flushProctorKeepalive();
       setBusy(true);
       try {
-        await flushProctor().catch(() => {});
         await api(`/api/interviews/${id}/finish`, {
           method: "POST",
           body: reason ? { reason } : undefined,
@@ -234,11 +253,12 @@ export default function InterviewRoom() {
         navigate(`/interview/${id}/report${testMode ? "?test=1" : ""}`, { replace: true });
       } catch (err) {
         completedRef.current = false;
+        setSessionEnded(false);
         setError(err.message);
         setBusy(false);
       }
     },
-    [exitFullscreenSafe, flushProctor, id, navigate, releaseMic, testMode]
+    [exitFullscreenSafe, flushProctorKeepalive, id, navigate, releaseMic, testMode]
   );
 
   const registerEscapeViolation = useCallback(
@@ -446,9 +466,10 @@ export default function InterviewRoom() {
         }
         if (r.status === "completed") {
           completedRef.current = true;
+          setSessionEnded(true);
           exitFullscreenSafe();
           releaseMic();
-          await flushProctor().catch(() => {});
+          flushProctorKeepalive();
           navigate(`/interview/${id}/report${testMode ? "?test=1" : ""}`, { replace: true });
           return;
         }
@@ -465,16 +486,19 @@ export default function InterviewRoom() {
     [id, exitFullscreenSafe, flushProctor, load, navigate, releaseMic, testMode, toast]
   );
 
+  const submitVoiceRef = useRef(submitVoiceBlob);
+  submitVoiceRef.current = submitVoiceBlob;
+
   useEffect(() => {
-    if (lockedOut || cameraBlocked) {
+    if (lockedOut || cameraBlocked || sessionEnded) {
       stopVoiceSession();
       setAiState("idle");
     }
-  }, [lockedOut, cameraBlocked, stopVoiceSession]);
+  }, [lockedOut, cameraBlocked, sessionEnded, stopVoiceSession]);
 
   // Voice Q&A lifecycle: zero 60fps React re-renders (ringRef updated directly via DOM)
   useEffect(() => {
-    if (isMobile || !effectiveVoiceMode || !current || busy || lockedOut || cameraBlocked) return;
+    if (isMobile || !effectiveVoiceMode || !current || busy || lockedOut || cameraBlocked || sessionEnded) return;
 
     let cancelled = false;
     let rafId = null;
@@ -565,7 +589,7 @@ export default function InterviewRoom() {
           const durationSec = (Date.now() - startedAt) / 1000;
           const blob = new Blob(chunks, { type: recorder.mimeType || "audio/webm" });
           if (blob.size >= 1500 && hasSpoken) {
-            submitVoiceBlob(blob, current._id, durationSec, pauses);
+            submitVoiceRef.current(blob, current._id, durationSec, pauses);
           } else {
             setAiState("idle");
             setError("No clear speech detected. Click 'Replay question & answer' or switch to typing.");
@@ -686,7 +710,7 @@ export default function InterviewRoom() {
       cancelled = true;
       stopVoiceSession();
     };
-  }, [voiceMode, current?._id, busy, stopVoiceSession, submitVoiceBlob, toast]);
+  }, [isMobile, effectiveVoiceMode, current?._id, busy, lockedOut, cameraBlocked, sessionEnded, stopVoiceSession, toast]);
 
   function finishVoiceEarly() {
     if (recorderRef.current?.state === "recording") recorderRef.current.stop();
@@ -925,7 +949,7 @@ export default function InterviewRoom() {
                 )}
               </div>
 
-              {proctorEnabled && (
+              {proctorEnabled && !sessionEnded && (
                 <div className="stage-tile stage-tile-enlarged">
                   <div className="stage-tile-head">
                     <span className="kicker">Your Camera</span>

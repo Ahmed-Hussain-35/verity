@@ -205,14 +205,33 @@ export async function startProctoring({
   onFeatures,
   onWarning,
   onEvent,
+  signal,
 }) {
-  let stopped = false;
+  let stopped = Boolean(signal?.aborted);
   let stream = null;
   let rafId = null;
+  let blurTimer = null;
+  let settleTimer = null;
+  let onVisChange = null;
+  let onBlur = null;
+  let onFocus = null;
   let lastVideoTime = -1;
   let lastFrameAt = 0;
   let lastPhoneCheck = 0;
   let lastGazeText = "";
+
+  const stopNow = () => {
+    stopped = true;
+    clearTimeout(blurTimer);
+    clearTimeout(settleTimer);
+    cancelAnimationFrame(rafId);
+    if (onVisChange) document.removeEventListener("visibilitychange", onVisChange);
+    if (onBlur) window.removeEventListener("blur", onBlur);
+    if (onFocus) window.removeEventListener("focus", onFocus);
+    stream?.getTracks().forEach((t) => t.stop());
+    stream = null;
+  };
+  signal?.addEventListener("abort", stopNow, { once: true });
 
   const saved = forceCalibrate ? null : getSavedBaseline();
   let calibrated = Boolean(saved);
@@ -242,8 +261,6 @@ export async function startProctoring({
   };
   const emitWarning = (msg) => onWarning?.(msg);
 
-  let blurTimer = null;
-  let settleTimer = null;
   let readyForBlur = false;
 
   function handleTabSignal(detail) {
@@ -261,12 +278,12 @@ export async function startProctoring({
     });
   }
 
-  const onVisChange = () => {
+  onVisChange = () => {
     if (document.hidden && readyForBlur) {
       handleTabSignal("Page hidden / switched tab");
     }
   };
-  const onBlur = () => {
+  onBlur = () => {
     if (!readyForBlur || stopped) return;
     clearTimeout(blurTimer);
     blurTimer = setTimeout(() => {
@@ -275,7 +292,7 @@ export async function startProctoring({
       }
     }, 450);
   };
-  const onFocus = () => clearTimeout(blurTimer);
+  onFocus = () => clearTimeout(blurTimer);
   document.addEventListener("visibilitychange", onVisChange);
   window.addEventListener("blur", onBlur);
   window.addEventListener("focus", onFocus);
@@ -532,13 +549,7 @@ export async function startProctoring({
   }
 
   return () => {
-    stopped = true;
-    clearTimeout(blurTimer);
-    clearTimeout(settleTimer);
-    cancelAnimationFrame(rafId);
-    document.removeEventListener("visibilitychange", onVisChange);
-    window.removeEventListener("blur", onBlur);
-    window.removeEventListener("focus", onFocus);
-    stream?.getTracks().forEach((t) => t.stop());
+    stopNow();
+    signal?.removeEventListener("abort", stopNow);
   };
 }

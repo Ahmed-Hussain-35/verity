@@ -74,7 +74,11 @@ export function UIProvider({ children }) {
       )}
 
       {dialog && (
-        <div className="modal-back" onClick={() => closeDialog(dialog.kind === "prompt" ? null : false)}>
+        <div
+          className="modal-back"
+          style={{ zIndex: 120 }}
+          onClick={() => closeDialog(dialog.kind === "prompt" ? null : false)}
+        >
           <div className="modal stack" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
             <h3 style={{ margin: 0 }}>{dialog.title}</h3>
             <p className="muted" style={{ margin: 0, whiteSpace: "pre-line" }}>

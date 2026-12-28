@@ -14,6 +14,14 @@ const ProctorMonitor = memo(function ProctorMonitor({
   const snapTimerRef = useRef(null);
   const snapCountRef = useRef(0);
 
+  // Keep latest callbacks in refs so startProctoring NEVER restarts on parent re-renders
+  const statusCbRef = useRef(onStatusChange);
+  const eventCbRef = useRef(onEvent);
+  const snapshotCbRef = useRef(onSnapshot);
+  statusCbRef.current = onStatusChange;
+  eventCbRef.current = onEvent;
+  snapshotCbRef.current = onSnapshot;
+
   const [proctorStatus, setProctorStatus] = useState({
     state: "idle",
     text: "Starting camera...",
@@ -24,16 +32,18 @@ const ProctorMonitor = memo(function ProctorMonitor({
 
   useEffect(() => {
     if (!videoRef.current || !canvasRef.current) return;
+    const ctrl = new AbortController();
     let stopFn = () => {};
     let active = true;
 
     startProctoring({
       videoEl: videoRef.current,
       canvasEl: canvasRef.current,
+      signal: ctrl.signal,
       onStatus: (st) => {
         if (!active) return;
         setProctorStatus(st);
-        onStatusChange?.(st);
+        statusCbRef.current?.(st);
       },
       onGaze: (g) => {
         if (active) setGazeState(g);
@@ -45,25 +55,24 @@ const ProctorMonitor = memo(function ProctorMonitor({
         warnTimerRef.current = setTimeout(() => setWarning(""), 4000);
       },
       onEvent: (ev) => {
-        if (active) onEvent?.(ev);
+        if (active) eventCbRef.current?.(ev);
       },
     }).then((fn) => {
       if (active) stopFn = fn;
       else fn?.();
     });
 
-    // Continuous random compressed photo checks until interview ends (first in 8-12s, then every 18-32s, max 24)
     const scheduleNextSnap = (first = false) => {
       const delayMs = first
         ? 8000 + Math.round(Math.random() * 4000)
         : 18000 + Math.round(Math.random() * 14000);
       snapTimerRef.current = setTimeout(() => {
         if (!active) return;
-        if (snapCountRef.current < 24) {
+        if (snapshotCbRef.current && snapCountRef.current < 24) {
           const img = captureCompressedSnapshot(videoRef.current, 320, 0.48);
           if (img) {
             snapCountRef.current += 1;
-            onSnapshot?.({
+            snapshotCbRef.current({
               kind: "random",
               detail: "Periodic integrity capture",
               image: img,
@@ -73,15 +82,16 @@ const ProctorMonitor = memo(function ProctorMonitor({
         }
       }, delayMs);
     };
-    if (onSnapshot) scheduleNextSnap(true);
+    scheduleNextSnap(true);
 
     return () => {
       active = false;
+      ctrl.abort();
       clearTimeout(warnTimerRef.current);
       clearTimeout(snapTimerRef.current);
       stopFn?.();
     };
-  }, [onEvent, onSnapshot, onStatusChange, retryKey]);
+  }, [retryKey]);
 
   return (
     <div className={variant === "stage" ? "proctor-stage-card" : "card proctor-bar"}>
