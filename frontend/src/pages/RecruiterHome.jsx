@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { api } from "../api";
 import { useUI } from "../UIContext";
 import Topbar from "../components/Topbar";
+import SlidingTabs from "../components/SlidingTabs";
 
 const EXPERIENCE_LABEL = {
   fresher: "Fresher (0 yrs)",
@@ -235,22 +236,14 @@ export default function RecruiterHome() {
               Manage open roles, review ranked candidate scorecards, and share join codes.
             </p>
           </div>
-          <div className="tab-strip">
-            <button
-              type="button"
-              className={`tab-btn ${view === "list" ? "active" : ""}`}
-              onClick={() => setView("list")}
-            >
-              Job Postings ({jobs.length})
-            </button>
-            <button
-              type="button"
-              className={`tab-btn ${view === "form" ? "active" : ""}`}
-              onClick={openNew}
-            >
-              {editingId ? "Edit Job" : "+ Post a Job"}
-            </button>
-          </div>
+          <SlidingTabs
+            tabs={[
+              { id: "list", label: `Job Postings (${jobs.length})` },
+              { id: "form", label: editingId ? "Edit Job" : "+ Post a Job" },
+            ]}
+            active={view}
+            onChange={(id) => (id === "form" && !editingId ? openNew() : setView(id))}
+          />
         </div>
 
         <div className="stat-grid">

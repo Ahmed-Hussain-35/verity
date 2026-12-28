@@ -36,6 +36,9 @@ export default function InterviewRoom() {
   const [cameraRetryKey, setCameraRetryKey] = useState(0);
   const [sessionEnded, setSessionEnded] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
+  const [roundBanner, setRoundBanner] = useState("");
+  const [gradingStage, setGradingStage] = useState(0);
+  const prevRoundRef = useRef(null);
 
   const [voiceMode, setVoiceMode] = useState(
     () => typeof window !== "undefined" && Boolean(window.MediaRecorder && navigator.mediaDevices)
@@ -84,6 +87,18 @@ export default function InterviewRoom() {
   const proctorEnabled = Boolean(interview && (!interview.isPractice || testMode));
   const cameraBlocked = proctorEnabled && (cameraState === "unavailable" || cameraState === "lost");
   const effectiveVoiceMode = proctorEnabled ? true : voiceMode;
+
+  useEffect(() => {
+    const r = current?.round;
+    if (!r) return;
+    if (prevRoundRef.current && prevRoundRef.current !== r) {
+      setRoundBanner(`Advancing to ${ROUND_LABEL[r] || r}`);
+      const t = setTimeout(() => setRoundBanner(""), 2800);
+      prevRoundRef.current = r;
+      return () => clearTimeout(t);
+    }
+    prevRoundRef.current = r;
+  }, [current?.round]);
 
   useEffect(() => {
     if (!draftKey) return;
@@ -246,13 +261,21 @@ export default function InterviewRoom() {
       releaseMic();
       flushProctorKeepalive();
       setBusy(true);
+      setGradingStage(1);
+      const t2 = setTimeout(() => setGradingStage(2), 380);
+      const t3 = setTimeout(() => setGradingStage(3), 760);
       try {
         await api(`/api/interviews/${id}/finish`, {
           method: "POST",
           body: reason ? { reason } : undefined,
         });
+        setGradingStage(3);
+        await new Promise((r) => setTimeout(r, 320));
         navigate(`/interview/${id}/report${testMode ? "?test=1" : ""}`, { replace: true });
       } catch (err) {
+        clearTimeout(t2);
+        clearTimeout(t3);
+        setGradingStage(0);
         completedRef.current = false;
         setSessionEnded(false);
         setError(err.message);
@@ -614,6 +637,7 @@ export default function InterviewRoom() {
           if (ringRef.current) {
             const scale = 1 + Math.min(0.24, (lvl / 100) * 0.24);
             ringRef.current.style.transform = `scale(${scale.toFixed(3)})`;
+            ringRef.current.closest(".orb-wrap")?.style.setProperty("--mic-lvl", Math.min(1, lvl / 85).toFixed(3));
           }
 
           const now = Date.now();
@@ -891,6 +915,29 @@ export default function InterviewRoom() {
         </div>
       )}
 
+      {gradingStage > 0 && (
+        <div className="modal-back" style={{ zIndex: 105 }} role="status" aria-live="polite">
+          <div className="modal stack">
+            <div className="round-title" style={{ marginTop: 0 }}>Finalizing Session</div>
+            <h3 style={{ margin: 0 }}>Evaluating your interview...</h3>
+            <div className="stack" style={{ gap: 8 }}>
+              <div className={`grading-step ${gradingStage > 1 ? "done" : "active"}`}>
+                <span>{gradingStage > 1 ? "✓" : "●"}</span>
+                <span>Analyzing speech transcript &amp; pacing</span>
+              </div>
+              <div className={`grading-step ${gradingStage > 2 ? "done" : gradingStage === 2 ? "active" : ""}`}>
+                <span>{gradingStage > 2 ? "✓" : "●"}</span>
+                <span>Scoring technical, clarity &amp; behavioral rubric</span>
+              </div>
+              <div className={`grading-step ${gradingStage === 3 ? "active" : ""}`}>
+                <span>●</span>
+                <span>Sealing proctored integrity log &amp; scorecard</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       <main className="interview-center-stage">
         {current ? (
           <div className={`card glass-card room-card-hero stack cinema-stage ${aiState === "listening" ? "cinema-listening" : ""}`}>
@@ -929,7 +976,23 @@ export default function InterviewRoom() {
                       <div className="orb-enlarged-wrap">
                         <AiOrb state={aiState} ringRef={ringRef} label={orbLabel} />
                       </div>
-                      {liveCaption && <div className="answer-box" style={{ width: "100%", margin: 0 }}>{liveCaption}</div>}
+                      {liveCaption && (
+                        <div className="answer-box" style={{ width: "100%", margin: 0 }}>
+                          {liveCaption.split(/(\s+)/).map((tok, i) =>
+                            /^\s+$/.test(tok) ? (
+                              tok
+                            ) : (
+                              <span
+                                key={`${i}-${tok}`}
+                                className="caption-word"
+                                style={{ animationDelay: `${Math.min(i, 24) * 18}ms` }}
+                              >
+                                {tok}
+                              </span>
+                            )
+                          )}
+                        </div>
+                      )}
                       {error && <div className="error" style={{ width: "100%", margin: 0 }}>{error}</div>}
                       <div className="actions" style={{ justifyContent: "center" }}>
                         {aiState === "speaking" && (
@@ -1012,7 +1075,20 @@ export default function InterviewRoom() {
               )}
             </div>
 
-            <div className="room-question-dock">
+            {roundBanner && (
+              <div className="round-banner" role="status">
+                <strong>{roundBanner}</strong>
+                <button
+                  type="button"
+                  className="btn ghost small-btn"
+                  onClick={() => setRoundBanner("")}
+                >
+                  Dismiss
+                </button>
+              </div>
+            )}
+
+            <div key={current._id} className="room-question-dock q-morph">
               <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
                 <div className="round-title" style={{ margin: 0 }}>{ROUND_LABEL[current.round]}</div>
                 <div className="round-stepper">

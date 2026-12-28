@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import VoiceMesh from "./VoiceMesh";
 import ScoreRing from "./ScoreRing";
+import SlidingTabs from "./SlidingTabs";
 
 const SCENES = [
   { id: "profile", label: "01 · Profile & Skills" },
@@ -21,7 +22,9 @@ const BEATS = [
 export default function WalkthroughStage() {
   const [beatIdx, setBeatIdx] = useState(0);
   const [playing, setPlaying] = useState(true);
+  const [manual, setManual] = useState(false);
   const [typedLen, setTypedLen] = useState(0);
+  const frameRef = useRef(null);
 
   const beat = BEATS[beatIdx];
   const active = SCENES[beat.scene];
@@ -46,38 +49,63 @@ export default function WalkthroughStage() {
     return () => clearInterval(timer);
   }, [playing]);
 
-  function selectScene(sceneIdx) {
+  // Apple-style subtle scroll-scrub linkage when #how-it-works passes across viewport
+  useEffect(() => {
+    if (manual) return;
+    let rafId = 0;
+    const onScroll = () => {
+      if (rafId) return;
+      rafId = requestAnimationFrame(() => {
+        rafId = 0;
+        const el = frameRef.current;
+        if (!el) return;
+        const rect = el.getBoundingClientRect();
+        const vh = window.innerHeight || 900;
+        if (rect.top < vh * 0.72 && rect.bottom > vh * 0.25) {
+          const progress = Math.max(0, Math.min(0.99, (vh * 0.72 - rect.top) / (vh * 0.48 + rect.height * 0.5)));
+          const mappedBeat = Math.min(BEATS.length - 1, Math.floor(progress * BEATS.length));
+          setBeatIdx((curr) => (curr !== mappedBeat && !playing ? mappedBeat : curr));
+        }
+      });
+    };
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      cancelAnimationFrame(rafId);
+      window.removeEventListener("scroll", onScroll);
+    };
+  }, [manual, playing]);
+
+  function selectScene(sceneId) {
+    const sceneIdx = SCENES.findIndex((s) => s.id === sceneId);
     const firstBeat = BEATS.findIndex((b) => b.scene === sceneIdx);
     setBeatIdx(firstBeat >= 0 ? firstBeat : 0);
+    setManual(true);
     setPlaying(false);
   }
 
   const typedText = beat.typed ? beat.typed.slice(0, typedLen) : "";
 
   return (
-    <section className="studio-frame" aria-label="Interactive Verity product walkthrough">
+    <section ref={frameRef} className="studio-frame" aria-label="Interactive Verity product walkthrough">
       <div className="studio-toolbar">
         <div className="studio-dots" aria-hidden="true">
           <span /><span /><span />
         </div>
 
-        <div className="tab-strip" style={{ marginBottom: 0 }}>
-          {SCENES.map((s, idx) => (
-            <button
-              key={s.id}
-              type="button"
-              className={`tab-btn ${beat.scene === idx ? "active" : ""}`}
-              onClick={() => selectScene(idx)}
-            >
-              {s.label}
-            </button>
-          ))}
-        </div>
+        <SlidingTabs
+          tabs={SCENES}
+          active={active.id}
+          onChange={selectScene}
+          className="walkthrough-tabs"
+        />
 
         <button
           type="button"
           className="btn ghost small-btn"
-          onClick={() => setPlaying((p) => !p)}
+          onClick={() => {
+            setManual(false);
+            setPlaying((p) => !p);
+          }}
         >
           {playing ? "Pause demo" : "Play demo"}
         </button>

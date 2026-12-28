@@ -4,6 +4,7 @@ import { useUI } from "../UIContext";
 import { api } from "../api";
 import Topbar from "../components/Topbar";
 import ApplyModal from "../components/ApplyModal";
+import SlidingTabs from "../components/SlidingTabs";
 import { useIsMobile } from "../utils/device";
 
 const EXPERIENCE_LABEL = {
@@ -159,20 +160,16 @@ export default function CandidateHome() {
               Browse open jobs, track applications, run solo practice interviews, or review your history.
             </p>
           </div>
-          <div className="tab-strip">
-            <button type="button" className={`tab-btn ${tab === "jobs" ? "active" : ""}`} onClick={() => setTab("jobs")}>
-              Browse Jobs ({jobs.length})
-            </button>
-            <button type="button" className={`tab-btn ${tab === "applications" ? "active" : ""}`} onClick={() => setTab("applications")}>
-              Applications ({apps.length})
-            </button>
-            <button type="button" className={`tab-btn ${tab === "practice" ? "active" : ""}`} onClick={() => setTab("practice")}>
-              Practice Studio
-            </button>
-            <button type="button" className={`tab-btn ${tab === "history" ? "active" : ""}`} onClick={() => setTab("history")}>
-              History ({history.length})
-            </button>
-          </div>
+          <SlidingTabs
+            tabs={[
+              { id: "jobs", label: `Browse Jobs (${jobs.length})` },
+              { id: "applications", label: `Applications (${apps.length})` },
+              { id: "practice", label: "Practice Studio" },
+              { id: "history", label: `History (${history.length})` },
+            ]}
+            active={tab}
+            onChange={setTab}
+          />
         </div>
       </div>
 

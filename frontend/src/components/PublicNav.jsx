@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../AuthContext";
 import VerityLogo from "./Logo";
@@ -9,6 +9,29 @@ export default function PublicNav() {
   const navigate = useNavigate();
   const [menuOpen, setMenuOpen] = useState(false);
   const [joinCode, setJoinCode] = useState("");
+  const railRef = useRef(null);
+
+  useEffect(() => {
+    let rafId = 0;
+    const update = () => {
+      rafId = 0;
+      const el = railRef.current;
+      if (!el) return;
+      const doc = document.documentElement;
+      const max = Math.max(1, doc.scrollHeight - window.innerHeight);
+      const pct = Math.max(0, Math.min(1, window.scrollY / max));
+      el.style.transform = `scaleX(${pct.toFixed(4)})`;
+    };
+    const onScroll = () => {
+      if (!rafId) rafId = requestAnimationFrame(update);
+    };
+    update();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      cancelAnimationFrame(rafId);
+      window.removeEventListener("scroll", onScroll);
+    };
+  }, [pathname]);
 
   const is = (p) => (pathname === p ? "nav-active" : undefined);
 
@@ -129,6 +152,7 @@ export default function PublicNav() {
           </div>
         </div>
       )}
+      <div ref={railRef} className="scroll-progress-rail" aria-hidden="true" />
     </header>
   );
 }

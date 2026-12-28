@@ -295,6 +295,25 @@ export default function Lobby() {
               </div>
             </div>
 
+            <div className="preflight-list" aria-label="Pre-interview readiness checklist">
+              <div className={`preflight-step ${videoOk ? "done" : devices === "checking" ? "checking" : ""}`}>
+                <span>{videoOk ? "✓" : "1."}</span>
+                <span>Camera Feed</span>
+              </div>
+              <div className={`preflight-step ${audioOk ? "done" : devices === "checking" ? "checking" : ""}`}>
+                <span>{audioOk ? "✓" : "2."}</span>
+                <span>Microphone</span>
+              </div>
+              <div className={`preflight-step ${baselinePhoto ? "done" : devices === "ok" ? "checking" : ""}`}>
+                <span>{baselinePhoto ? "✓" : "3."}</span>
+                <span>Baseline Photo</span>
+              </div>
+              <div className={`preflight-step ${agree && videoOk && audioOk && baselinePhoto ? "done" : ""}`}>
+                <span>{agree && videoOk && audioOk && baselinePhoto ? "✓" : "4."}</span>
+                <span>Consent Ready</span>
+              </div>
+            </div>
+
             <div className="lobby-confirm-bar">
               <label className="check-row">
                 <input type="checkbox" checked={agree} onChange={(e) => setAgree(e.target.checked)} />
@@ -304,7 +323,7 @@ export default function Lobby() {
               </label>
               {error && <div className="error" style={{ margin: 0 }}>{error}</div>}
               <button
-                className="btn"
+                className={`btn ${agree && devices === "ok" && baselinePhoto ? "preflight-cta-ready" : ""}`}
                 disabled={!agree || busy || devices !== "ok" || !baselinePhoto}
                 onClick={start}
               >

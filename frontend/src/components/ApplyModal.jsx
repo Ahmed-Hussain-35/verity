@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { api } from "../api";
 import { useAuth } from "../AuthContext";
+import ScoreRing from "./ScoreRing";
 
 export default function ApplyModal({ job, onClose }) {
   const navigate = useNavigate();
@@ -73,8 +74,13 @@ export default function ApplyModal({ job, onClose }) {
         )}
 
         {result && (
-          <div className="stack">
-            <p className="big-score">{result.match.score}%</p>
+          <div className="stack fade-in">
+            <div className="row" style={{ justifyContent: "space-between", alignItems: "center", gap: 16 }}>
+              <ScoreRing value={result.match.score || 0} max={100} label="ATS Match" size={88} />
+              <span className={`verdict-stamp ${result.passed ? "ok" : "warn"}`}>
+                {result.passed ? "✓ Shortlisted · Interview Unlocked" : "Below Role Cutoff"}
+              </span>
+            </div>
             <div className={result.passed ? "ok-box" : "error"}>
               {result.passed
                 ? "Your resume matches this job. You are eligible for the interview."
@@ -85,8 +91,14 @@ export default function ApplyModal({ job, onClose }) {
             <p className="muted">{result.match.remark}</p>
             {result.match.matchedSkills.length > 0 && (
               <div className="chips" style={{ margin: 0 }}>
-                {result.match.matchedSkills.map((s) => (
-                  <span className="tag" key={s}>✓ {s}</span>
+                {result.match.matchedSkills.map((s, idx) => (
+                  <span
+                    className="tag chip-cascade"
+                    style={{ animationDelay: `${idx * 45}ms` }}
+                    key={s}
+                  >
+                    ✓ {s}
+                  </span>
                 ))}
               </div>
             )}
@@ -94,8 +106,14 @@ export default function ApplyModal({ job, onClose }) {
               <>
                 <div className="muted small">Missing skills</div>
                 <div className="chips" style={{ margin: 0 }}>
-                  {result.match.missingSkills.map((s) => (
-                    <span className="chip warn" key={s}>{s}</span>
+                  {result.match.missingSkills.map((s, idx) => (
+                    <span
+                      className="chip warn chip-cascade"
+                      style={{ animationDelay: `${idx * 45}ms` }}
+                      key={s}
+                    >
+                      {s}
+                    </span>
                   ))}
                 </div>
               </>

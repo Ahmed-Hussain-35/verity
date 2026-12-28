@@ -98,6 +98,21 @@ const ProctorMonitor = memo(function ProctorMonitor({
       <div className={variant === "stage" ? "proctor-stage proctor-stage-large" : "proctor-stage"}>
         <video ref={videoRef} className="proctor-video" autoPlay muted playsInline />
         <canvas ref={canvasRef} className="proctor-canvas" />
+        <div
+          className={`gaze-reticle ${
+            gazeState === "Centered"
+              ? "locked"
+              : gazeState && gazeState !== "Calibrating"
+              ? "warn"
+              : ""
+          }`}
+          aria-hidden="true"
+        >
+          <span className="reticle-corner reticle-tl" />
+          <span className="reticle-corner reticle-tr" />
+          <span className="reticle-corner reticle-bl" />
+          <span className="reticle-corner reticle-br" />
+        </div>
       </div>
       <div className="stack" style={variant === "stage" ? { width: "100%", gap: 8 } : { flex: 1, minWidth: 200 }}>
         <div

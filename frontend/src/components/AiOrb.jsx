@@ -34,6 +34,11 @@ const AiOrb = memo(function AiOrb({ state = "idle", ringRef, label }) {
           )}
         </div>
       </div>
+      {state === "listening" && (
+        <div className="mic-eq-bars" aria-hidden="true">
+          <span /><span /><span /><span /><span /><span /><span />
+        </div>
+      )}
       {label && <div className="muted small" style={{ margin: 0 }}>{label}</div>}
     </div>
   );

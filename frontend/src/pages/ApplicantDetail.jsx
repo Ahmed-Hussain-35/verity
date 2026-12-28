@@ -4,6 +4,7 @@ import { api, fetchBlob } from "../api";
 import { useUI } from "../UIContext";
 import Topbar from "../components/Topbar";
 import ScoreRing from "../components/ScoreRing";
+import SlidingTabs from "../components/SlidingTabs";
 import { buildZipBlob, dataUrlToBytes } from "../utils/zip";
 
 const ROUND_LABEL = {
@@ -212,19 +213,24 @@ export default function ApplicantDetail() {
               {iv?.status === "in_progress" && iv?.liveState?.active && (
                 <button
                   type="button"
-                  className="chip ok"
+                  className="chip ok radar-badge"
                   style={{ cursor: "pointer" }}
                   onClick={() => setTab("integrity")}
                   title="Jump to live integrity snapshots"
                 >
-                  <span className="status-dot dot-ok" />
+                  <span className="radar-ping-wrap" aria-hidden="true">
+                    <span className="radar-ping-ring" />
+                    <span className="radar-ping-core" />
+                  </span>
                   LIVE NOW · Q{iv.liveState.currentQuestionIndex || 1}/{iv.liveState.totalQuestions || iv.questions?.length || 0}
                   {iv.liveState.currentRound ? ` (${iv.liveState.currentRound})` : ""}
                   {iv.liveState.cameraOk ? " · Cam ON" : " · Cam OFF"}
                 </button>
               )}
               {ivSum?.verdict && (
-                <span className={`chip ${VERDICT_CLS[ivSum.verdict] || ""}`}>{ivSum.verdict}</span>
+                <span className={`verdict-stamp ${ivSum.verdict === "Not yet" ? "warn" : "ok"}`}>
+                  {ivSum.verdict}
+                </span>
               )}
             </div>
           </div>
@@ -282,19 +288,20 @@ export default function ApplicantDetail() {
           </label>
         )}
 
-        <div className="tab-strip no-print">
-          <button type="button" className={`tab-btn ${tab === "overview" ? "active" : ""}`} onClick={() => setTab("overview")}>
-            Overview &amp; Resume
-          </button>
-          <button type="button" className={`tab-btn ${tab === "scorecard" ? "active" : ""}`} onClick={() => setTab("scorecard")}>
-            Scorecard ({answered.length})
-          </button>
-          <button type="button" className={`tab-btn ${tab === "integrity" ? "active" : ""}`} onClick={() => setTab("integrity")}>
-            Integrity {iv?.proctoring?.enabled ? `(${iv.proctoring.riskScore ?? 0}%)` : ""}
-          </button>
-          <button type="button" className={`tab-btn ${tab === "contact" ? "active" : ""}`} onClick={() => setTab("contact")}>
-            Notes &amp; Email
-          </button>
+        <div className="no-print">
+          <SlidingTabs
+            tabs={[
+              { id: "overview", label: "Overview & Resume" },
+              { id: "scorecard", label: `Scorecard (${answered.length})` },
+              {
+                id: "integrity",
+                label: `Integrity ${iv?.proctoring?.enabled ? `(${iv.proctoring.riskScore ?? 0}%)` : ""}`,
+              },
+              { id: "contact", label: "Notes & Email" },
+            ]}
+            active={tab}
+            onChange={setTab}
+          />
         </div>
 
         {error && <div className="error">{error}</div>}
@@ -341,8 +348,14 @@ export default function ApplicantDetail() {
                 <div className="muted small">Matched skills</div>
                 <div className="chips" style={{ margin: "6px 0 0" }}>
                   {(app.match?.matchedSkills || []).length > 0 ? (
-                    app.match.matchedSkills.map((s) => (
-                      <span className="tag" key={s} style={{ marginLeft: 0 }}>✓ {s}</span>
+                    app.match.matchedSkills.map((s, idx) => (
+                      <span
+                        className="tag chip-cascade"
+                        key={s}
+                        style={{ marginLeft: 0, animationDelay: `${idx * 40}ms` }}
+                      >
+                        ✓ {s}
+                      </span>
                     ))
                   ) : (
                     <span className="muted small">None matched</span>
@@ -353,8 +366,14 @@ export default function ApplicantDetail() {
                 <div className="muted small">Missing skills</div>
                 <div className="chips" style={{ margin: "6px 0 0" }}>
                   {(app.match?.missingSkills || []).length > 0 ? (
-                    app.match.missingSkills.map((s) => (
-                      <span className="chip warn" key={s}>{s}</span>
+                    app.match.missingSkills.map((s, idx) => (
+                      <span
+                        className="chip warn chip-cascade"
+                        key={s}
+                        style={{ animationDelay: `${idx * 40}ms` }}
+                      >
+                        {s}
+                      </span>
                     ))
                   ) : (
                     <span className="muted small">No gaps detected</span>

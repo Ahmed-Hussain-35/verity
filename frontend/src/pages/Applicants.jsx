@@ -188,8 +188,11 @@ export default function Applicants() {
 
               <div className="actions" style={{ alignItems: "center" }}>
                 {iv?.status === "in_progress" && iv?.liveState?.active && (
-                  <span className="chip ok">
-                    <span className="status-dot dot-ok" />
+                  <span className="chip ok radar-badge">
+                    <span className="radar-ping-wrap" aria-hidden="true">
+                      <span className="radar-ping-ring" />
+                      <span className="radar-ping-core" />
+                    </span>
                     LIVE · Q{iv.liveState.currentQuestionIndex || 1}/{iv.liveState.totalQuestions || iv.totalCount}
                   </span>
                 )}

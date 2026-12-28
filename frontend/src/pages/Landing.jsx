@@ -1,11 +1,91 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api";
 import PublicNav from "../components/PublicNav";
 import PublicFooter from "../components/PublicFooter";
+import HeroPathIllustration from "../components/HeroPathIllustration";
 import WalkthroughStage from "../components/WalkthroughStage";
 import ErrorBoundary from "../components/ErrorBoundary";
 import { useScrollReveal } from "../utils/useScrollReveal";
+
+const MARQUEE_ROW_1 = [
+  "ATS Résumé Parsing",
+  "React & TypeScript",
+  "Node.js & Distributed Systems",
+  "Fullscreen Integrity Guard",
+  "Python & FastAPI",
+  "Product Management",
+  "Behavioral STAR Rounds",
+  "Cloud Architecture",
+];
+
+const MARQUEE_ROW_2 = [
+  "Voice AI Turn-Taking",
+  "VRT Invite Codes",
+  "Live Candidate Snapshots",
+  "Iris Gaze Calibration",
+  "Ranked CSV & PDF Export",
+  "System Design Prompts",
+  "Custom Recruiter Emails",
+  "Practice Studio",
+];
+
+function CountUpStat({ raw }) {
+  const [display, setDisplay] = useState(raw);
+  const startedRef = useRef(false);
+  const nodeRef = useRef(null);
+
+  useEffect(() => {
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches) return;
+    const match = /^(\d+(?:\.\d+)?)(.*)$/.exec(String(raw));
+    if (!match) return;
+    const target = parseFloat(match[1]);
+    const suffix = match[2] || "";
+    const decimals = match[1].includes(".") ? 1 : 0;
+
+    let raf = 0;
+    const run = () => {
+      if (startedRef.current) return;
+      startedRef.current = true;
+      const start = performance.now();
+      const dur = 950;
+      const step = (now) => {
+        const t = Math.min(1, (now - start) / dur);
+        const eased = 1 - Math.pow(1 - t, 3);
+        const val = target * eased;
+        setDisplay(`${decimals ? val.toFixed(1) : Math.round(val)}${suffix}`);
+        if (t < 1) raf = requestAnimationFrame(step);
+      };
+      raf = requestAnimationFrame(step);
+    };
+
+    const obs =
+      typeof IntersectionObserver !== "undefined"
+        ? new IntersectionObserver(([e]) => {
+            if (e?.isIntersecting) {
+              run();
+              obs.disconnect();
+            }
+          }, { threshold: 0.2 })
+        : null;
+    if (nodeRef.current && obs) obs.observe(nodeRef.current);
+    else run();
+
+    return () => {
+      cancelAnimationFrame(raf);
+      obs?.disconnect();
+    };
+  }, [raw]);
+
+  return <span ref={nodeRef}>{display}</span>;
+}
+
+function handleCardSpotlight(e) {
+  const card = e.currentTarget;
+  const r = card.getBoundingClientRect();
+  card.style.setProperty("--mx", `${(e.clientX - r.left).toFixed(1)}px`);
+  card.style.setProperty("--my", `${(e.clientY - r.top).toFixed(1)}px`);
+}
 
 const STATS = [
   { value: "98%", label: "Shortlist Accuracy" },
@@ -276,11 +356,11 @@ export default function Landing() {
               </Link>
             </div>
 
-            {/* 4-Column Proof Bar */}
+            {/* 4-Column Proof Bar with Ease-Out Roll-Up */}
             <div className="hm-stat-bar">
               {STATS.map((s) => (
                 <div key={s.label || s.value} className="hm-stat-item">
-                  <div className="hm-stat-val">{s.value}</div>
+                  <div className="hm-stat-val"><CountUpStat raw={s.value} /></div>
                   {s.stars ? (
                     <div style={{ marginTop: 4 }}><StarRow count={s.stars} /></div>
                   ) : (
@@ -290,19 +370,35 @@ export default function Landing() {
               ))}
             </div>
 
-            {/* Framed Path to Success Illustration Card */}
+            {/* Living Path to Success Hero Illustration */}
             <ErrorBoundary title="Hero preview">
               <div className="hm-hero-artwork-wrap">
                 <div className="hm-hero-artwork-glow" aria-hidden="true" />
                 <div className="hm-hero-artwork-card">
-                  <img
-                    src="/hero-success.svg"
-                    alt="Path to success illustration showing candidate progression from interview preparation to job offer"
-                    className="hm-hero-img"
-                  />
+                  <HeroPathIllustration />
                 </div>
               </div>
             </ErrorBoundary>
+          </div>
+        </section>
+
+        {/* DUAL-TRACK DOMAIN & CAPABILITY MARQUEE */}
+        <section className="marquee-band" aria-label="Covered hiring roles and platform capabilities">
+          <div className="marquee-row marquee-row-fwd">
+            {[...MARQUEE_ROW_1, ...MARQUEE_ROW_1].map((item, idx) => (
+              <span key={`r1-${idx}`} className="marquee-pill">
+                <span className="marquee-pill-dot" aria-hidden="true" />
+                {item}
+              </span>
+            ))}
+          </div>
+          <div className="marquee-row marquee-row-rev">
+            {[...MARQUEE_ROW_2, ...MARQUEE_ROW_2].map((item, idx) => (
+              <span key={`r2-${idx}`} className="marquee-pill">
+                <span className="marquee-pill-dot" style={{ background: "#10b981" }} aria-hidden="true" />
+                {item}
+              </span>
+            ))}
           </div>
         </section>
 
@@ -329,8 +425,14 @@ export default function Landing() {
             </div>
 
             <div className="hm-steps-grid">
-              {STEPS.map((s) => (
-                <article key={s.num} className="hm-step-card reveal" data-reveal="">
+              {STEPS.map((s, idx) => (
+                <article
+                  key={s.num}
+                  className="hm-step-card spotlight-card reveal"
+                  data-reveal=""
+                  data-delay={idx * 90}
+                  onPointerMove={handleCardSpotlight}
+                >
                   <div className={`hm-step-num tone-${s.tone}`}>{s.num}</div>
                   <h3>{s.title}</h3>
                   <p className="muted" style={{ margin: 0, lineHeight: 1.65 }}>{s.body}</p>
@@ -354,8 +456,14 @@ export default function Landing() {
             </div>
 
             <div className="hm-features-grid">
-              {FEATURES.map((f) => (
-                <article key={f.title} className="hm-feature-card reveal" data-reveal="">
+              {FEATURES.map((f, idx) => (
+                <article
+                  key={f.title}
+                  className="hm-feature-card spotlight-card reveal"
+                  data-reveal=""
+                  data-delay={idx * 70}
+                  onPointerMove={handleCardSpotlight}
+                >
                   <div className={`hm-feature-icon tone-solid-${f.tone}`}>{f.icon}</div>
                   <h3>{f.title}</h3>
                   <p className="muted" style={{ margin: 0, lineHeight: 1.6 }}>{f.body}</p>
@@ -379,11 +487,13 @@ export default function Landing() {
             </div>
 
             <div className="hm-pricing-grid">
-              {PRICING.map((plan) => (
+              {PRICING.map((plan, idx) => (
                 <article
                   key={plan.name}
-                  className={`hm-price-card reveal ${plan.popular ? "hm-price-popular" : ""}`}
+                  className={`hm-price-card spotlight-card reveal ${plan.popular ? "hm-price-popular" : ""}`}
                   data-reveal=""
+                  data-delay={idx * 80}
+                  onPointerMove={handleCardSpotlight}
                 >
                   {plan.popular && <span className="hm-popular-pill">MOST POPULAR</span>}
                   <div className="hm-price-head">
@@ -437,8 +547,14 @@ export default function Landing() {
             </div>
 
             <div className="hm-testimonials-grid">
-              {TESTIMONIALS.map((t) => (
-                <article key={t.name} className="hm-testi-card reveal" data-reveal="">
+              {TESTIMONIALS.map((t, idx) => (
+                <article
+                  key={t.name}
+                  className="hm-testi-card spotlight-card reveal"
+                  data-reveal=""
+                  data-delay={idx * 90}
+                  onPointerMove={handleCardSpotlight}
+                >
                   <div className="hm-testi-top">
                     <StarRow count={t.rating} />
                     <span className="hm-testi-quote-mark" aria-hidden="true">❞</span>
@@ -474,12 +590,14 @@ export default function Landing() {
               </div>
 
               <div className="job-grid">
-                {jobs.map((j) => (
+                {jobs.map((j, idx) => (
                   <Link
                     key={j._id}
                     to={`/jobs/${j.joinCode || j._id}`}
-                    className="job-card-link reveal"
+                    className="job-card-link spotlight-card reveal"
                     data-reveal=""
+                    data-delay={idx * 85}
+                    onPointerMove={handleCardSpotlight}
                   >
                     <div className="job-card-head">
                       <div>

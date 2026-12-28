@@ -160,7 +160,7 @@ export default function InterviewReport() {
               {skipped > 0 ? ` · ${skipped} skipped` : ""}
             </p>
           </div>
-          <span className={`chip ${tier.cls}`}>{tier.label}</span>
+          <span className={`verdict-stamp ${tier.cls === "warn" ? "warn" : "ok"}`}>{tier.label}</span>
         </div>
 
         {answered.length === 0 ? (
@@ -210,14 +210,20 @@ export default function InterviewReport() {
           <div className="card glass-card stack">
             <div className="round-title" style={{ marginTop: 0 }}>Skills Scorecard</div>
             <div className="score-meters-grid">
-              {metrics.map((m) => (
+              {metrics.map((m, idx) => (
                 <div className="meter-row" key={m.label}>
                   <div className="row" style={{ justifyContent: "space-between", alignItems: "baseline" }}>
                     <strong>{m.label}</strong>
                     <span className="muted small">{m.value.toFixed(1)} / 5</span>
                   </div>
                   <div className="meter">
-                    <span style={{ width: `${Math.min(100, (m.value / 5) * 100)}%` }} />
+                    <span
+                      className="meter-fill-anim"
+                      style={{
+                        width: `${Math.min(100, (m.value / 5) * 100)}%`,
+                        animationDelay: `${idx * 90}ms`,
+                      }}
+                    />
                   </div>
                 </div>
               ))}
