@@ -4,6 +4,7 @@ import { api, fetchBlob } from "../api";
 import { useUI } from "../UIContext";
 import Topbar from "../components/Topbar";
 import ScoreRing from "../components/ScoreRing";
+import { buildZipBlob, dataUrlToBytes } from "../utils/zip";
 
 const ROUND_LABEL = {
   hr: "HR round",
@@ -43,19 +44,33 @@ export default function ApplicantDetail() {
   const [emailBusy, setEmailBusy] = useState(false);
   const [resumeBusy, setResumeBusy] = useState(false);
   const [resumePreview, setResumePreview] = useState(null);
+  const [zoomPhoto, setZoomPhoto] = useState(null);
   const [error, setError] = useState("");
 
   useEffect(() => {
-    api(`/api/applications/review/${id}`)
-      .then((d) => {
-        setApp(d);
-        setNote(d.recruiterNote || "");
-        setEmailForm({
-          subject: `Regarding your ${d.job.title} application at ${d.job.company}`,
-          message: `Hi ${d.candidate?.name || ""},\n\nThank you for interviewing for ${d.job.title} at ${d.job.company}.\n\nBest regards,\n${d.job.company}`,
-        });
-      })
-      .catch((e) => setError(e.message));
+    let active = true;
+    const loadReview = () =>
+      api(`/api/applications/review/${id}`)
+        .then((d) => {
+          if (!active) return;
+          setApp(d);
+          setNote((prev) => prev || d.recruiterNote || "");
+          setEmailForm((prev) =>
+            prev.subject
+              ? prev
+              : {
+                  subject: `Regarding your ${d.job.title} application at ${d.job.company}`,
+                  message: `Hi ${d.candidate?.name || ""},\n\nThank you for interviewing for ${d.job.title} at ${d.job.company}.\n\nBest regards,\n${d.job.company}`,
+                }
+          );
+        })
+        .catch((e) => active && setError(e.message));
+    loadReview();
+    const timer = setInterval(loadReview, 10000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
   }, [id]);
 
   useEffect(() => {
@@ -194,6 +209,14 @@ export default function ApplicantDetail() {
             </div>
             <div className="chips" style={{ margin: "10px 0 0" }}>
               <span className={`chip ${st.cls}`}>{st.label}</span>
+              {iv?.status === "in_progress" && iv?.liveState?.active && (
+                <span className="chip ok">
+                  <span className="status-dot dot-ok" />
+                  LIVE NOW · Q{iv.liveState.currentQuestionIndex || 1}/{iv.liveState.totalQuestions || iv.questions?.length || 0}
+                  {iv.liveState.currentRound ? ` (${iv.liveState.currentRound})` : ""}
+                  {iv.liveState.cameraOk ? " · Cam ON" : " · Cam OFF"}
+                </span>
+              )}
               {ivSum?.verdict && (
                 <span className={`chip ${VERDICT_CLS[ivSum.verdict] || ""}`}>{ivSum.verdict}</span>
               )}
@@ -490,6 +513,63 @@ export default function ApplicantDetail() {
                   <div className="stat-val">{iv.proctoring.summary?.lockdownAttemptCount ?? 0}</div>
                 </div>
               </div>
+              {iv.terminationReason === "violation_limit" && (
+                <div className="error" style={{ marginBottom: 0 }}>
+                  Interview auto-terminated after reaching 3 lockdown / focus-loss violations.
+                </div>
+              )}
+
+              {(iv.proctoring.snapshots || []).length > 0 && (
+                <div className="stack" style={{ gap: 10 }}>
+                  <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
+                    <div className="round-title" style={{ margin: 0 }}>
+                      Integrity Photos ({iv.proctoring.snapshots.length})
+                    </div>
+                    <button
+                      type="button"
+                      className="btn ghost small-btn"
+                      onClick={() => {
+                        const files = iv.proctoring.snapshots.map((s, idx) => ({
+                          name: `${String(idx).padStart(2, "0")}-${s.kind}.jpg`,
+                          data: dataUrlToBytes(s.image),
+                        }));
+                        files.push({
+                          name: "integrity-summary.txt",
+                          data: `Candidate: ${app.candidate?.name || ""} (${app.candidate?.email || ""})\nRole: ${app.job?.title || ""}\nRisk Score: ${iv.proctoring.riskScore ?? 0}/100\nSnapshots: ${iv.proctoring.snapshots.length}\n`,
+                        });
+                        const blob = buildZipBlob(files);
+                        const url = URL.createObjectURL(blob);
+                        const a = document.createElement("a");
+                        a.href = url;
+                        a.download = `integrity-${(app.candidate?.name || "candidate").toLowerCase().replace(/[^a-z0-9]+/g, "-")}.zip`;
+                        document.body.appendChild(a);
+                        a.click();
+                        a.remove();
+                        setTimeout(() => URL.revokeObjectURL(url), 5000);
+                      }}
+                    >
+                      Download Snapshots (.zip)
+                    </button>
+                  </div>
+                  <div className="snapshot-grid">
+                    {iv.proctoring.snapshots.map((s, idx) => (
+                      <button
+                        type="button"
+                        key={idx}
+                        className="snapshot-card"
+                        onClick={() => setZoomPhoto(s)}
+                      >
+                        <img src={s.image} alt={s.kind} />
+                        <div className="snapshot-meta">
+                          <span>{s.kind === "baseline" ? "Reference" : "Random check"}</span>
+                          <span>{s.at ? new Date(s.at).toLocaleTimeString() : ""}</span>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               {(iv.proctoring.events || []).length > 0 ? (
                 <div className="stack">
                   {iv.proctoring.events.map((ev, idx) => (
@@ -602,6 +682,29 @@ export default function ApplicantDetail() {
               </div>
             </div>
             <iframe className="pdf-frame" src={resumePreview.url} title={resumePreview.name} />
+          </div>
+        </div>
+      )}
+      {zoomPhoto && (
+        <div className="modal-back" onClick={() => setZoomPhoto(null)}>
+          <div className="modal stack" onClick={(e) => e.stopPropagation()}>
+            <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
+              <h3 style={{ margin: 0 }}>
+                {zoomPhoto.kind === "baseline" ? "Reference Photo" : "Integrity Snapshot"}
+              </h3>
+              <button type="button" className="btn ghost small-btn" onClick={() => setZoomPhoto(null)}>
+                Close
+              </button>
+            </div>
+            <img
+              src={zoomPhoto.image}
+              alt={zoomPhoto.kind}
+              style={{ width: "100%", borderRadius: 12, transform: "scaleX(-1)" }}
+            />
+            <div className="muted small">
+              {zoomPhoto.detail || ""}
+              {zoomPhoto.at ? ` · ${new Date(zoomPhoto.at).toLocaleString()}` : ""}
+            </div>
           </div>
         </div>
       )}

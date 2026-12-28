@@ -35,9 +35,13 @@ export default function Applicants() {
   const [error, setError] = useState("");
 
   useEffect(() => {
-    api(`/api/applications/job/${jobId}`)
-      .then(setData)
-      .catch((e) => setError(e.message));
+    const load = () =>
+      api(`/api/applications/job/${jobId}`)
+        .then(setData)
+        .catch((e) => setError(e.message));
+    load();
+    const timer = setInterval(load, 12000);
+    return () => clearInterval(timer);
   }, [jobId]);
 
   async function downloadCsv() {
@@ -183,6 +187,12 @@ export default function Applicants() {
               </div>
 
               <div className="actions" style={{ alignItems: "center" }}>
+                {iv?.status === "in_progress" && iv?.liveState?.active && (
+                  <span className="chip ok">
+                    <span className="status-dot dot-ok" />
+                    LIVE · Q{iv.liveState.currentQuestionIndex || 1}/{iv.liveState.totalQuestions || iv.totalCount}
+                  </span>
+                )}
                 <span className={`chip ${st.cls}`}>{st.label}</span>
                 {iv?.verdict && (
                   <span className={`chip ${VERDICT_CLS[iv.verdict] || ""}`}>{iv.verdict}</span>

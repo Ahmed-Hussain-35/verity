@@ -360,19 +360,60 @@ router.get("/:id", async (req, res) => {
   }
 });
 
-// store browser-side proctoring events & calibration (never blocks or exposes scores to candidate)
+// store browser-side proctoring events, calibration, live heartbeat & compressed snapshots
 router.post("/:id/proctor", requireRole("candidate"), async (req, res) => {
   try {
     const interview = await Interview.findOne({ _id: req.params.id, candidate: req.user.id })
-      .select("proctoring status");
+      .select("proctoring liveState status questions");
     if (!interview) return res.status(404).json({ error: "Not found" });
 
-    const { enabled, calibrated, events } = req.body || {};
+    const { enabled, calibrated, events, liveState, snapshot } = req.body || {};
     if (!interview.proctoring) {
-      interview.proctoring = { enabled: false, calibrated: false, riskScore: 0, summary: {}, events: [] };
+      interview.proctoring = {
+        enabled: false,
+        calibrated: false,
+        riskScore: 0,
+        summary: {},
+        events: [],
+        snapshots: [],
+      };
     }
     if (typeof enabled === "boolean") interview.proctoring.enabled = enabled;
     if (typeof calibrated === "boolean") interview.proctoring.calibrated = calibrated;
+
+    if (liveState && interview.status !== "completed") {
+      if (interview.status === "created" && liveState.active) {
+        interview.status = "in_progress";
+      }
+      interview.liveState = {
+        active: Boolean(liveState.active),
+        lastHeartbeatAt: new Date(),
+        currentQuestionIndex: Math.max(0, Number(liveState.currentQuestionIndex) || 0),
+        totalQuestions: Math.max(0, Number(liveState.totalQuestions) || interview.questions?.length || 0),
+        currentRound: String(liveState.currentRound || "").slice(0, 32),
+        cameraOk: Boolean(liveState.cameraOk),
+        fullscreenOk: Boolean(liveState.fullscreenOk),
+      };
+    }
+
+    if (snapshot && typeof snapshot.image === "string") {
+      const img = snapshot.image;
+      const validImg = img.startsWith("data:image/jpeg;base64,") && img.length <= 65000;
+      const snaps = interview.proctoring.snapshots || [];
+      if (validImg && snaps.length < 10) {
+        const kind = ["baseline", "random", "flag"].includes(snapshot.kind) ? snapshot.kind : "random";
+        if (kind === "baseline") {
+          // Replace any earlier baseline photo if candidate retook it in Lobby
+          interview.proctoring.snapshots = snaps.filter((s) => s.kind !== "baseline");
+        }
+        interview.proctoring.snapshots.push({
+          kind,
+          at: new Date(),
+          detail: String(snapshot.detail || "").slice(0, 120),
+          image: img,
+        });
+      }
+    }
 
     if (Array.isArray(events) && events.length) {
       const space = Math.max(0, 300 - (interview.proctoring.events?.length || 0));
@@ -453,6 +494,7 @@ async function processSubmittedAnswer({ interview, q, answer, delivery, userId }
 
   const remaining = interview.questions.some((x) => !x.transcript);
   interview.status = remaining ? "in_progress" : "completed";
+  if (!remaining && interview.liveState) interview.liveState.active = false;
   await interview.save();
   if (interview.status === "completed") await onCompleted(interview);
 
@@ -546,14 +588,24 @@ router.post(
   }
 );
 
-// the candidate ends the interview early (or it ends by itself when all questions are answered)
+// the candidate ends the interview early (or it ends by itself / on violation limit)
 router.post("/:id/finish", requireRole("candidate"), async (req, res) => {
   try {
     const interview = await Interview.findOne(visibleToCandidate(req.user.id, { _id: req.params.id }))
       .select("_id status application");
     if (!interview) return res.status(404).json({ error: "Not found" });
     if (interview.status !== "completed") {
-      await Interview.updateOne({ _id: interview._id }, { $set: { status: "completed" } });
+      const reason = String(req.body?.reason || "").slice(0, 64);
+      await Interview.updateOne(
+        { _id: interview._id },
+        {
+          $set: {
+            status: "completed",
+            "liveState.active": false,
+            ...(reason ? { terminationReason: reason } : {}),
+          },
+        }
+      );
       await onCompleted(interview);
     }
     res.json({ status: "completed" });

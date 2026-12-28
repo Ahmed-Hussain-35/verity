@@ -1244,6 +1244,40 @@ a:hover { color: var(--accent-hover); }
   gap: 16px;
   min-height: 290px;
 }
+.interview-room-shell {
+  min-height: 100vh;
+  max-width: 1260px;
+  margin: 0 auto;
+  padding: 12px 20px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.room-topbar { margin-bottom: 0; }
+.interview-center-stage {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+.room-card-hero {
+  padding: 22px;
+  margin-bottom: 0;
+}
+.stage-enlarged { gap: 22px; }
+.stage-tile-enlarged {
+  min-height: 390px;
+  padding: 22px;
+  justify-content: space-between;
+}
+.orb-enlarged-wrap {
+  transform: scale(1.22);
+  margin: 18px 0;
+}
+.room-question-dock {
+  border-top: 1px solid var(--border);
+  padding-top: 14px;
+}
 .stage-tile-head {
   width: 100%;
   display: flex;
@@ -1259,7 +1293,7 @@ a:hover { color: var(--accent-hover); }
 }
 .proctor-stage-large {
   width: 100%;
-  max-width: 340px;
+  max-width: 470px;
   aspect-ratio: 4 / 3;
 }
 
@@ -1500,6 +1534,30 @@ a:hover { color: var(--accent-hover); }
 .score-meters-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
 @media (max-width: 640px) { .score-meters-grid { grid-template-columns: 1fr; } }
 .meter-row { display: flex; flex-direction: column; gap: 6px; }
+.snapshot-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 10px;
+}
+.snapshot-card {
+  background: #0f1012;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+  padding: 0;
+  cursor: pointer;
+  color: inherit;
+  text-align: left;
+}
+.snapshot-card:hover { border-color: var(--accent); }
+.snapshot-card img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; display: block; transform: scaleX(-1); }
+.snapshot-meta {
+  display: flex;
+  justify-content: space-between;
+  padding: 6px 8px;
+  font-size: 0.74rem;
+  color: var(--muted);
+}
 
 /* ==================== HIREMENTIS-PROPORTION OBSIDIAN LANDING ==================== */
 .hm-shell { position: relative; overflow-x: clip; }

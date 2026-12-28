@@ -43,6 +43,16 @@ const interviewSchema = new mongoose.Schema(
     status: { type: String, enum: ["created", "in_progress", "completed"], default: "created" },
     isPractice: { type: Boolean, default: false },
     hiddenForCandidate: { type: Boolean, default: false },
+    terminationReason: { type: String, default: "" },
+    liveState: {
+      active: { type: Boolean, default: false },
+      lastHeartbeatAt: Date,
+      currentQuestionIndex: { type: Number, default: 0 },
+      totalQuestions: { type: Number, default: 0 },
+      currentRound: { type: String, default: "" },
+      cameraOk: { type: Boolean, default: false },
+      fullscreenOk: { type: Boolean, default: false },
+    },
     proctoring: {
       enabled: { type: Boolean, default: false },
       calibrated: { type: Boolean, default: false },
@@ -77,6 +87,14 @@ const interviewSchema = new mongoose.Schema(
           durationSec: { type: Number, default: 0 },
           confidence: { type: Number, default: 1 },
           detail: { type: String, default: "" },
+        },
+      ],
+      snapshots: [
+        {
+          kind: { type: String, enum: ["baseline", "random", "flag"], default: "random" },
+          at: { type: Date, default: Date.now },
+          detail: { type: String, default: "" },
+          image: { type: String, required: true },
         },
       ],
     },

@@ -1,14 +1,22 @@
 import { memo, useEffect, useRef, useState } from "react";
-import { startProctoring } from "../utils/proctor";
+import { captureCompressedSnapshot, startProctoring } from "../utils/proctor";
 
-const ProctorMonitor = memo(function ProctorMonitor({ onStatusChange, onEvent, variant = "bar" }) {
+const ProctorMonitor = memo(function ProctorMonitor({
+  onStatusChange,
+  onEvent,
+  onSnapshot,
+  retryKey = 0,
+  variant = "bar",
+}) {
   const videoRef = useRef(null);
   const canvasRef = useRef(null);
   const warnTimerRef = useRef(null);
+  const snapTimerRef = useRef(null);
+  const snapCountRef = useRef(0);
 
   const [proctorStatus, setProctorStatus] = useState({
     state: "idle",
-    text: "Starting integrity monitor...",
+    text: "Starting camera...",
     calibrated: false,
   });
   const [gazeState, setGazeState] = useState("Centered");
@@ -44,12 +52,34 @@ const ProctorMonitor = memo(function ProctorMonitor({ onStatusChange, onEvent, v
       else fn?.();
     });
 
+    // Random interval compressed photo checks (25-45s, up to 7 photos per session)
+    const scheduleNextSnap = () => {
+      const delayMs = 25000 + Math.round(Math.random() * 20000);
+      snapTimerRef.current = setTimeout(() => {
+        if (!active) return;
+        if (snapCountRef.current < 7) {
+          const img = captureCompressedSnapshot(videoRef.current, 320, 0.48);
+          if (img) {
+            snapCountRef.current += 1;
+            onSnapshot?.({
+              kind: "random",
+              detail: "Periodic integrity capture",
+              image: img,
+            });
+          }
+          scheduleNextSnap();
+        }
+      }, delayMs);
+    };
+    if (onSnapshot) scheduleNextSnap();
+
     return () => {
       active = false;
       clearTimeout(warnTimerRef.current);
+      clearTimeout(snapTimerRef.current);
       stopFn?.();
     };
-  }, [onEvent, onStatusChange]);
+  }, [onEvent, onSnapshot, onStatusChange, retryKey]);
 
   return (
     <div className={variant === "stage" ? "proctor-stage-card" : "card proctor-bar"}>
@@ -58,13 +88,16 @@ const ProctorMonitor = memo(function ProctorMonitor({ onStatusChange, onEvent, v
         <canvas ref={canvasRef} className="proctor-canvas" />
       </div>
       <div className="stack" style={variant === "stage" ? { width: "100%", gap: 8 } : { flex: 1, minWidth: 200 }}>
-        <div className="row" style={{ alignItems: "center", gap: 8, justifyContent: variant === "stage" ? "space-between" : "flex-start" }}>
+        <div
+          className="row"
+          style={{ alignItems: "center", gap: 8, justifyContent: variant === "stage" ? "space-between" : "flex-start" }}
+        >
           <span className="chip">
             <span
               className={`status-dot ${
                 proctorStatus.state === "active"
                   ? "dot-ok"
-                  : proctorStatus.state === "unavailable"
+                  : proctorStatus.state === "unavailable" || proctorStatus.state === "lost"
                   ? "dot-warn"
                   : "dot-pulse"
               }`}

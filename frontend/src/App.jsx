@@ -48,6 +48,7 @@ export default function App() {
       <Route path="/jobs/:jobId/applicants" element={guard(<Applicants />, "recruiter")} />
       <Route path="/applications/:id" element={guard(<ApplicantDetail />, "recruiter")} />
       <Route path="/lobby/:applicationId" element={guard(<Lobby />, "candidate")} />
+      <Route path="/lobby/interview/:interviewId" element={guard(<Lobby />, "candidate")} />
       <Route path="/interview/:id" element={guard(<InterviewRoom />, "candidate")} />
       <Route path="/interview/:id/report" element={guard(<InterviewReport />, "candidate")} />
       <Route path="*" element={<Navigate to="/" />} />

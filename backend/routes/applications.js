@@ -110,6 +110,18 @@ function summarizeInterview(interview) {
         calibrated: Boolean(interview.proctoring.calibrated),
         riskScore: interview.proctoring.riskScore ?? 0,
         summary: interview.proctoring.summary || {},
+        snapshotCount: interview.proctoring.snapshots?.length || 0,
+      }
+    : null;
+  const live = interview.liveState
+    ? {
+        active: Boolean(interview.liveState.active),
+        lastHeartbeatAt: interview.liveState.lastHeartbeatAt || null,
+        currentQuestionIndex: interview.liveState.currentQuestionIndex || 0,
+        totalQuestions: interview.liveState.totalQuestions || qs.length,
+        currentRound: interview.liveState.currentRound || "",
+        cameraOk: Boolean(interview.liveState.cameraOk),
+        fullscreenOk: Boolean(interview.liveState.fullscreenOk),
       }
     : null;
   if (!answered.length) {
@@ -118,12 +130,14 @@ function summarizeInterview(interview) {
       status: interview.status,
       mode: interview.mode,
       createdAt: interview.createdAt,
+      terminationReason: interview.terminationReason || "",
       answeredCount: 0,
       totalCount: qs.length,
       avgScore: null,
       avgConfidence: null,
       verdict: null,
       proctoring,
+      liveState: live,
     };
   }
   const avgScore =
@@ -144,7 +158,9 @@ function summarizeInterview(interview) {
     avgScore: Number(avgScore.toFixed(2)),
     avgConfidence: Number(avgConfidence.toFixed(2)),
     verdict,
+    terminationReason: interview.terminationReason || "",
     proctoring,
+    liveState: live,
   };
 }
 
@@ -166,7 +182,7 @@ async function loadJobApplicants(jobId, recruiterId) {
   const raw = await Application.find({ job: job._id })
     .select("-resumeText")
     .populate("candidate", "name email")
-    .populate("interview", "status mode createdAt questions proctoring")
+    .populate("interview", "status mode createdAt questions proctoring liveState terminationReason")
     .lean();
 
   const mapped = raw.map((a) => ({

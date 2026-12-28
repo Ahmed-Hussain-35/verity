@@ -178,6 +178,23 @@ function drawFastOverlay(ctx, w, h, faces) {
   }
 }
 
+export function captureCompressedSnapshot(videoEl, maxW = 320, quality = 0.48) {
+  try {
+    if (!videoEl || !videoEl.videoWidth || !videoEl.videoHeight) return "";
+    const w = Math.min(maxW, videoEl.videoWidth);
+    const h = Math.max(1, Math.round((videoEl.videoHeight / videoEl.videoWidth) * w));
+    const c = document.createElement("canvas");
+    c.width = w;
+    c.height = h;
+    const ctx = c.getContext("2d");
+    if (!ctx) return "";
+    ctx.drawImage(videoEl, 0, 0, w, h);
+    return c.toDataURL("image/jpeg", quality);
+  } catch {
+    return "";
+  }
+}
+
 export async function startProctoring({
   videoEl,
   canvasEl,
@@ -225,8 +242,12 @@ export async function startProctoring({
   };
   const emitWarning = (msg) => onWarning?.(msg);
 
+  let blurTimer = null;
+  let settleTimer = null;
+  let readyForBlur = false;
+
   function handleTabSignal(detail) {
-    if (stopped) return;
+    if (stopped || !readyForBlur) return;
     const now = Date.now();
     if (now - lastTabEmit < 2500) return;
     lastTabEmit = now;
@@ -241,11 +262,23 @@ export async function startProctoring({
   }
 
   const onVisChange = () => {
-    if (document.hidden) handleTabSignal("Page hidden / switched tab");
+    if (document.hidden && readyForBlur) {
+      handleTabSignal("Page hidden / switched tab");
+    }
   };
-  const onBlur = () => handleTabSignal("Window lost focus");
+  const onBlur = () => {
+    if (!readyForBlur || stopped) return;
+    clearTimeout(blurTimer);
+    blurTimer = setTimeout(() => {
+      if (!stopped && readyForBlur && !document.hasFocus()) {
+        handleTabSignal("Window lost focus");
+      }
+    }, 450);
+  };
+  const onFocus = () => clearTimeout(blurTimer);
   document.addEventListener("visibilitychange", onVisChange);
   window.addEventListener("blur", onBlur);
+  window.addEventListener("focus", onFocus);
 
   try {
     onStatus?.({ state: "loading", text: "Starting camera...", calibrated: false });
@@ -257,8 +290,27 @@ export async function startProctoring({
       stream.getTracks().forEach((t) => t.stop());
       return () => {};
     }
+    const vTrack = stream.getVideoTracks()[0];
+    if (vTrack) {
+      vTrack.addEventListener("ended", () => {
+        if (stopped) return;
+        onStatus?.({ state: "lost", text: "Camera disconnected", calibrated: false });
+        onEvent?.({
+          type: "camera_lost",
+          at: new Date().toISOString(),
+          durationSec: 0,
+          confidence: 1,
+          detail: "Webcam stream disconnected during interview",
+        });
+      });
+    }
     videoEl.srcObject = stream;
     await videoEl.play().catch(() => {});
+
+    // Give browser fullscreen / permission transition 2.5s to settle before counting blur/tab switches
+    settleTimer = setTimeout(() => {
+      if (!stopped) readyForBlur = true;
+    }, 2500);
 
     const { faceLandmarker, objectDetector } = await loadModels();
     if (stopped) {
@@ -467,16 +519,26 @@ export async function startProctoring({
   } catch {
     onStatus?.({
       state: "unavailable",
-      text: "Camera unavailable — tab monitoring active",
+      text: "Camera unavailable",
       calibrated: false,
+    });
+    onEvent?.({
+      type: "camera_lost",
+      at: new Date().toISOString(),
+      durationSec: 0,
+      confidence: 1,
+      detail: "Webcam permission denied or hardware unavailable",
     });
   }
 
   return () => {
     stopped = true;
+    clearTimeout(blurTimer);
+    clearTimeout(settleTimer);
     cancelAnimationFrame(rafId);
     document.removeEventListener("visibilitychange", onVisChange);
     window.removeEventListener("blur", onBlur);
+    window.removeEventListener("focus", onFocus);
     stream?.getTracks().forEach((t) => t.stop());
   };
 }

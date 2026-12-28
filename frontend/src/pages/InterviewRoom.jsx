@@ -31,6 +31,8 @@ export default function InterviewRoom() {
   const [lockedOut, setLockedOut] = useState(false);
   const [lockReason, setLockReason] = useState("");
   const [escapeCount, setEscapeCount] = useState(0);
+  const [cameraState, setCameraState] = useState("loading");
+  const [cameraRetryKey, setCameraRetryKey] = useState(0);
   const [elapsedSec, setElapsedSec] = useState(0);
 
   const [voiceMode, setVoiceMode] = useState(
@@ -45,6 +47,7 @@ export default function InterviewRoom() {
   const calibratedRef = useRef(false);
   const completedRef = useRef(false);
   const lastLockLogRef = useRef(0);
+  const escapeCountRef = useRef(0);
 
   const voiceCleanupRef = useRef(null);
   const recorderRef = useRef(null);
@@ -77,6 +80,8 @@ export default function InterviewRoom() {
   const answeredCount = interview?.questions?.filter((q) => q.answered).length || 0;
   const draftKey = current ? `verity_draft_${id}_${current._id}` : null;
   const proctorEnabled = Boolean(interview && (!interview.isPractice || testMode));
+  const cameraBlocked = proctorEnabled && (cameraState === "unavailable" || cameraState === "lost");
+  const effectiveVoiceMode = proctorEnabled ? true : voiceMode;
 
   useEffect(() => {
     if (!draftKey) return;
@@ -108,33 +113,67 @@ export default function InterviewRoom() {
     return () => ch.close();
   }, [id]);
 
+  const buildLiveState = useCallback(
+    (active = true) => ({
+      active: Boolean(active && !completedRef.current),
+      currentQuestionIndex: answeredCount + 1,
+      totalQuestions: interview?.questions?.length || 0,
+      currentRound: current?.round || "",
+      cameraOk: cameraState === "active" || cameraState === "calibrating",
+      fullscreenOk: typeof document !== "undefined" ? Boolean(document.fullscreenElement) : false,
+    }),
+    [answeredCount, cameraState, current?.round, interview?.questions?.length]
+  );
+
   const flushProctor = useCallback(async () => {
     if (!proctorEnabled) return;
     const batch = eventQueueRef.current.splice(0, 50);
     try {
       await api(`/api/interviews/${id}/proctor`, {
         method: "POST",
-        body: { enabled: true, calibrated: calibratedRef.current, events: batch },
+        body: {
+          enabled: true,
+          calibrated: calibratedRef.current,
+          events: batch,
+          liveState: buildLiveState(true),
+        },
       });
     } catch {
       if (batch.length) eventQueueRef.current.unshift(...batch);
     }
-  }, [id, proctorEnabled]);
+  }, [buildLiveState, id, proctorEnabled]);
 
   useEffect(() => {
     if (!proctorEnabled) return;
+    flushProctor();
     const timer = setInterval(() => {
-      if (eventQueueRef.current.length > 0) flushProctor();
-    }, 10000);
+      flushProctor();
+    }, 8000);
     return () => clearInterval(timer);
   }, [proctorEnabled, flushProctor]);
 
   const onProctorStatus = useCallback(
     (st) => {
+      setCameraState(st.state || "loading");
       calibratedRef.current = Boolean(st.calibrated);
-      if (st.calibrated) flushProctor();
+      if (st.calibrated || st.state === "unavailable" || st.state === "lost") {
+        flushProctor();
+      }
     },
     [flushProctor]
+  );
+
+  const onProctorSnapshot = useCallback(
+    async (snap) => {
+      if (!proctorEnabled || completedRef.current || !snap?.image) return;
+      try {
+        await api(`/api/interviews/${id}/proctor`, {
+          method: "POST",
+          body: { enabled: true, snapshot: snap, liveState: buildLiveState(true) },
+        });
+      } catch {}
+    },
+    [buildLiveState, id, proctorEnabled]
   );
 
   const flushProctorKeepalive = useCallback(
@@ -160,22 +199,6 @@ export default function InterviewRoom() {
     [id, proctorEnabled]
   );
 
-  const onProctorEvent = useCallback(
-    (ev) => {
-      eventQueueRef.current.push(ev);
-      if (testMode) {
-        setTestEvents((prev) => [ev, ...prev].slice(0, 12));
-      }
-      if (ev.type === "tab_switch" && proctorEnabled && !completedRef.current) {
-        setEscapeCount((c) => c + 1);
-        setLockReason("Window switch or tab change detected. Switching tabs is blocked during the interview.");
-        setLockedOut(true);
-      }
-      flushProctor();
-    },
-    [flushProctor, proctorEnabled, testMode]
-  );
-
   const releaseMic = useCallback(() => {
     micStreamRef.current?.getTracks().forEach((t) => t.stop());
     micStreamRef.current = null;
@@ -185,17 +208,77 @@ export default function InterviewRoom() {
 
   const exitFullscreenSafe = useCallback(() => {
     try {
+      navigator.keyboard?.unlock?.();
       if (document.fullscreenElement) {
         document.exitFullscreen?.().catch(() => {});
       }
     } catch {}
   }, []);
 
+  const submitFinish = useCallback(
+    async (reason = "") => {
+      completedRef.current = true;
+      exitFullscreenSafe();
+      try {
+        window.speechSynthesis?.cancel();
+      } catch {}
+      voiceCleanupRef.current?.();
+      releaseMic();
+      setBusy(true);
+      try {
+        await flushProctor().catch(() => {});
+        await api(`/api/interviews/${id}/finish`, {
+          method: "POST",
+          body: reason ? { reason } : undefined,
+        });
+        navigate(`/interview/${id}/report`, { replace: true });
+      } catch (err) {
+        completedRef.current = false;
+        setError(err.message);
+        setBusy(false);
+      }
+    },
+    [exitFullscreenSafe, flushProctor, id, navigate, releaseMic]
+  );
+
+  const registerEscapeViolation = useCallback(
+    (reasonText) => {
+      if (completedRef.current || !proctorEnabled) return;
+      const next = escapeCountRef.current + 1;
+      escapeCountRef.current = next;
+      setEscapeCount(next);
+      setLockReason(reasonText);
+      setLockedOut(true);
+      if (next >= 3) {
+        toast("Maximum integrity violations (3/3) reached. Ending interview.", "error");
+        submitFinish("violation_limit");
+      }
+    },
+    [proctorEnabled, submitFinish, toast]
+  );
+
+  const onProctorEvent = useCallback(
+    (ev) => {
+      eventQueueRef.current.push(ev);
+      if (testMode) {
+        setTestEvents((prev) => [ev, ...prev].slice(0, 12));
+      }
+      if (ev.type === "tab_switch" && proctorEnabled && !completedRef.current) {
+        registerEscapeViolation(
+          "Window switch or tab change detected. Switching windows is blocked during the interview."
+        );
+      }
+      flushProctor();
+    },
+    [flushProctor, proctorEnabled, registerEscapeViolation, testMode]
+  );
+
   const enterFullscreen = useCallback(async () => {
     try {
       if (!document.fullscreenElement) {
         await document.documentElement.requestFullscreen?.();
       }
+      await navigator.keyboard?.lock?.(["Escape", "Tab"]).catch(() => {});
       setLockedOut(false);
       setLockReason("");
     } catch {
@@ -222,7 +305,6 @@ export default function InterviewRoom() {
         confidence: 1,
         detail,
       };
-      setEscapeCount((c) => c + 1);
       if (testMode) setTestEvents((prev) => [ev, ...prev].slice(0, 12));
       if (useKeepalive) {
         flushProctorKeepalive([ev]);
@@ -231,8 +313,15 @@ export default function InterviewRoom() {
         flushProctor();
       }
       if (lockScreen) {
-        setLockReason(detail);
-        setLockedOut(true);
+        registerEscapeViolation(detail);
+      } else {
+        const next = escapeCountRef.current + 1;
+        escapeCountRef.current = next;
+        setEscapeCount(next);
+        if (next >= 3) {
+          toast("Maximum integrity violations (3/3) reached. Ending interview.", "error");
+          submitFinish("violation_limit");
+        }
       }
     };
 
@@ -319,7 +408,7 @@ export default function InterviewRoom() {
       window.removeEventListener("keydown", onKeyDown, true);
       window.removeEventListener("contextmenu", onContextMenu);
     };
-  }, [interview, proctorEnabled, testMode, flushProctor, flushProctorKeepalive, toast]);
+  }, [interview, proctorEnabled, testMode, flushProctor, flushProctorKeepalive, registerEscapeViolation, submitFinish, toast]);
 
   useEffect(() => {
     if (!voiceMode) releaseMic();
@@ -377,15 +466,15 @@ export default function InterviewRoom() {
   );
 
   useEffect(() => {
-    if (lockedOut) {
+    if (lockedOut || cameraBlocked) {
       stopVoiceSession();
       setAiState("idle");
     }
-  }, [lockedOut, stopVoiceSession]);
+  }, [lockedOut, cameraBlocked, stopVoiceSession]);
 
   // Voice Q&A lifecycle: zero 60fps React re-renders (ringRef updated directly via DOM)
   useEffect(() => {
-    if (isMobile || !voiceMode || !current || busy || lockedOut) return;
+    if (isMobile || !effectiveVoiceMode || !current || busy || lockedOut || cameraBlocked) return;
 
     let cancelled = false;
     let rafId = null;
@@ -659,20 +748,7 @@ export default function InterviewRoom() {
       danger: true,
     });
     if (!ok) return;
-    completedRef.current = true;
-    exitFullscreenSafe();
-    stopVoiceSession();
-    releaseMic();
-    setBusy(true);
-    try {
-      await flushProctor().catch(() => {});
-      await api(`/api/interviews/${id}/finish`, { method: "POST" });
-      navigate(`/interview/${id}/report`, { replace: true });
-    } catch (err) {
-      completedRef.current = false;
-      setError(err.message);
-      setBusy(false);
-    }
+    await submitFinish("");
   }
 
   const orbLabel =
@@ -687,16 +763,43 @@ export default function InterviewRoom() {
       : "Ready";
 
   return (
-    <div className="page page-wide">
-      <header className="topbar sticky-nav">
-        <span className="brand-link">
-          <VerityLogo size={26} />
-          <span className="brand">Verity</span>
-        </span>
-        <div className="topbar-right">
-          {testMode && <span className="chip warn">Temporary Test Mode</span>}
+    <div className="interview-room-shell">
+      <header className="topbar sticky-nav room-topbar">
+        <div className="row" style={{ alignItems: "center", gap: 14 }}>
+          <span className="brand-link">
+            <VerityLogo size={24} />
+            <span className="brand">Verity</span>
+          </span>
+          <span className="muted small hide-mobile">{interview.role}</span>
+          {testMode && <span className="chip warn">Test Mode</span>}
           {interview.isPractice && !testMode && <span className="chip accent">Practice</span>}
-          <span className="muted">{interview.role}</span>
+        </div>
+
+        <div className="row" style={{ alignItems: "center", gap: 10 }}>
+          <span className="muted small">
+            Q{answeredCount + 1}/{interview.questions.length}
+          </span>
+          <span className="timer-pill">
+            {String(Math.floor(elapsedSec / 60)).padStart(2, "0")}:
+            {String(elapsedSec % 60).padStart(2, "0")}
+          </span>
+          {!proctorEnabled && (
+            <button
+              type="button"
+              className="btn ghost small-btn"
+              disabled={busy}
+              onClick={() => {
+                if (voiceMode) stopVoiceSession();
+                setVoiceMode((v) => !v);
+                setAiState("idle");
+              }}
+            >
+              {voiceMode ? "Switch to typing" : "Use voice"}
+            </button>
+          )}
+          <button className="btn danger small-btn" onClick={endInterview} disabled={busy}>
+            End Interview
+          </button>
         </div>
       </header>
 
@@ -705,47 +808,6 @@ export default function InterviewRoom() {
           This interview appears to be open in another tab. Close the other tab to avoid losing answers or triggering flags.
         </div>
       )}
-
-      {testMode && testEvents.length > 0 && (
-        <div className="card stack">
-          <div className="round-title" style={{ marginTop: 0 }}>Test Mode — Live Flagged Events</div>
-          {testEvents.map((ev, idx) => (
-            <div className="list-item" key={idx}>
-              <span><strong>{ev.type}</strong> — {ev.detail}</span>
-              <span className="muted small" style={{ margin: 0 }}>{new Date(ev.at).toLocaleTimeString()}</span>
-            </div>
-          ))}
-        </div>
-      )}
-
-      <div className="room-bar">
-        <div className="row" style={{ alignItems: "center", gap: 10 }}>
-          <span className="muted">
-            Question {answeredCount + 1} of {interview.questions.length}
-          </span>
-          <span className="timer-pill">
-            {String(Math.floor(elapsedSec / 60)).padStart(2, "0")}:
-            {String(elapsedSec % 60).padStart(2, "0")}
-          </span>
-        </div>
-        <div className="actions">
-          <button
-            type="button"
-            className="btn ghost small-btn"
-            disabled={busy}
-            onClick={() => {
-              if (voiceMode) stopVoiceSession();
-              setVoiceMode((v) => !v);
-              setAiState("idle");
-            }}
-          >
-            {voiceMode ? "Switch to typing" : "Use voice"}
-          </button>
-          <button className="btn danger small-btn" onClick={endInterview} disabled={busy}>
-            End Interview
-          </button>
-        </div>
-      </div>
 
       {proctorEnabled && lockedOut && (
         <div className="modal-back" style={{ zIndex: 90 }} role="dialog" aria-modal="true">
@@ -759,7 +821,7 @@ export default function InterviewRoom() {
             </p>
             {escapeCount > 0 && (
               <div className="error" style={{ marginBottom: 0 }}>
-                Blocked escape / focus-loss attempts recorded: <strong>{escapeCount}</strong>
+                Violation strike: <strong>{escapeCount} / 3</strong> (auto-submits on 3rd strike)
               </div>
             )}
             <div className="actions" style={{ justifyContent: "flex-end", marginTop: 6 }}>
@@ -774,104 +836,157 @@ export default function InterviewRoom() {
         </div>
       )}
 
-      {current ? (
-        <div className={`card glass-card room-card stack cinema-stage ${aiState === "listening" ? "cinema-listening" : ""}`}>
-          <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
-            <div className="round-title" style={{ margin: 0 }}>{ROUND_LABEL[current.round]}</div>
-            <div className="round-stepper">
-              {["hr", "technical", "behavioral"]
-                .filter((r) => interview.questions.some((q) => q.round === r))
-                .map((r) => {
-                  const rQs = interview.questions.filter((q) => q.round === r);
-                  const allDone = rQs.every((q) => q.answered);
-                  const isCurr = current.round === r;
-                  return (
-                    <span
-                      key={r}
-                      className={`step-pill ${allDone ? "done" : isCurr ? "current" : ""}`}
-                    >
-                      {r === "hr" ? "HR" : r === "technical" ? "Technical" : "Behavioral"}
-                    </span>
-                  );
-                })}
+      {cameraBlocked && !lockedOut && (
+        <div className="modal-back" style={{ zIndex: 89 }} role="dialog" aria-modal="true">
+          <div className="modal stack">
+            <div className="round-title" style={{ marginTop: 0, color: "var(--danger)" }}>
+              Camera Required
+            </div>
+            <h3 style={{ margin: 0 }}>Video feed unavailable</h3>
+            <p className="muted" style={{ margin: 0 }}>
+              Live interviews cannot proceed without an active webcam stream. Restore camera access in your browser bar and retry.
+            </p>
+            <div className="actions" style={{ justifyContent: "flex-end", marginTop: 6 }}>
+              <button type="button" className="btn ghost danger small-btn" onClick={endInterview} disabled={busy}>
+                End interview
+              </button>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => {
+                  setCameraState("loading");
+                  setCameraRetryKey((k) => k + 1);
+                }}
+              >
+                Retry camera
+              </button>
             </div>
           </div>
-          <h2 className="q-text">{current.text}</h2>
+        </div>
+      )}
 
-          <div className={`interview-split-stage ${proctorEnabled ? "" : "single"}`}>
-            <div className="stage-tile">
-              <div className="stage-tile-head">
-                <span className="kicker">Verity AI</span>
-                <span className="chip accent">{voiceMode ? aiState : "typing"}</span>
+      <main className="interview-center-stage">
+        {current ? (
+          <div className={`card glass-card room-card-hero stack cinema-stage ${aiState === "listening" ? "cinema-listening" : ""}`}>
+            <div className={`interview-split-stage stage-enlarged ${proctorEnabled ? "" : "single"}`}>
+              <div className="stage-tile stage-tile-enlarged">
+                <div className="stage-tile-head">
+                  <span className="kicker">Verity AI</span>
+                  <span className="chip accent">{effectiveVoiceMode ? aiState : "typing"}</span>
+                </div>
+
+                {effectiveVoiceMode ? (
+                  <div className="stack" style={{ alignItems: "center", width: "100%", gap: 16 }}>
+                    <div className="orb-enlarged-wrap">
+                      <AiOrb state={aiState} ringRef={ringRef} label={orbLabel} />
+                    </div>
+                    {liveCaption && <div className="answer-box" style={{ width: "100%", margin: 0 }}>{liveCaption}</div>}
+                    {error && <div className="error" style={{ width: "100%", margin: 0 }}>{error}</div>}
+                    <div className="actions" style={{ justifyContent: "center" }}>
+                      {aiState === "speaking" && (
+                        <button type="button" className="btn ghost small-btn" onClick={skipTtsNow}>
+                          Skip AI voice &amp; answer now
+                        </button>
+                      )}
+                      {aiState === "listening" && (
+                        <button type="button" className="btn" onClick={finishVoiceEarly}>
+                          Done speaking
+                        </button>
+                      )}
+                      {aiState === "idle" && !busy && (
+                        <button
+                          type="button"
+                          className="btn ghost small-btn"
+                          onClick={() => {
+                            setError("");
+                            setVoiceMode(false);
+                            setTimeout(() => setVoiceMode(true), 50);
+                          }}
+                        >
+                          Replay question &amp; answer
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ) : (
+                  <form onSubmit={submit} className="stack" style={{ width: "100%" }}>
+                    <textarea
+                      rows={7}
+                      placeholder="Type your answer..."
+                      value={answer}
+                      onChange={(e) => onAnswerChange(e.target.value)}
+                      required
+                    />
+                    {error && <div className="error">{error}</div>}
+                    <button className="btn" disabled={busy || !answer.trim()}>
+                      {busy ? "Saving your answer..." : "Submit answer"}
+                    </button>
+                  </form>
+                )}
               </div>
 
-              {voiceMode ? (
-                <div className="stack" style={{ alignItems: "center", width: "100%", gap: 14 }}>
-                  <AiOrb state={aiState} ringRef={ringRef} label={orbLabel} />
-                  {liveCaption && <div className="answer-box" style={{ width: "100%", margin: 0 }}>{liveCaption}</div>}
-                  {error && <div className="error" style={{ width: "100%", margin: 0 }}>{error}</div>}
-                  <div className="actions" style={{ justifyContent: "center" }}>
-                    {aiState === "speaking" && (
-                      <button type="button" className="btn ghost small-btn" onClick={skipTtsNow}>
-                        Skip AI voice &amp; answer now
-                      </button>
-                    )}
-                    {aiState === "listening" && (
-                      <button type="button" className="btn" onClick={finishVoiceEarly}>
-                        Done speaking
-                      </button>
-                    )}
-                    {aiState === "idle" && !busy && (
-                      <button
-                        type="button"
-                        className="btn ghost small-btn"
-                        onClick={() => {
-                          setError("");
-                          setVoiceMode(false);
-                          setTimeout(() => setVoiceMode(true), 50);
-                        }}
-                      >
-                        Replay question &amp; answer
-                      </button>
-                    )}
+              {proctorEnabled && (
+                <div className="stage-tile stage-tile-enlarged">
+                  <div className="stage-tile-head">
+                    <span className="kicker">Your Camera</span>
                   </div>
-                </div>
-              ) : (
-                <form onSubmit={submit} className="stack" style={{ width: "100%" }}>
-                  <textarea
-                    rows={7}
-                    placeholder="Type your answer..."
-                    value={answer}
-                    onChange={(e) => onAnswerChange(e.target.value)}
-                    required
+                  <ProctorMonitor
+                    variant="stage"
+                    retryKey={cameraRetryKey}
+                    onStatusChange={onProctorStatus}
+                    onEvent={onProctorEvent}
+                    onSnapshot={onProctorSnapshot}
                   />
-                  {error && <div className="error">{error}</div>}
-                  <button className="btn" disabled={busy || !answer.trim()}>
-                    {busy ? "Saving your answer..." : "Submit answer"}
-                  </button>
-                </form>
+                </div>
               )}
             </div>
 
-            {proctorEnabled && (
-              <div className="stage-tile">
-                <div className="stage-tile-head">
-                  <span className="kicker">Candidate</span>
+            <div className="room-question-dock">
+              <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
+                <div className="round-title" style={{ margin: 0 }}>{ROUND_LABEL[current.round]}</div>
+                <div className="round-stepper">
+                  {["hr", "technical", "behavioral"]
+                    .filter((r) => interview.questions.some((q) => q.round === r))
+                    .map((r) => {
+                      const rQs = interview.questions.filter((q) => q.round === r);
+                      const allDone = rQs.every((q) => q.answered);
+                      const isCurr = current.round === r;
+                      return (
+                        <span
+                          key={r}
+                          className={`step-pill ${allDone ? "done" : isCurr ? "current" : ""}`}
+                        >
+                          {r === "hr" ? "HR" : r === "technical" ? "Technical" : "Behavioral"}
+                        </span>
+                      );
+                    })}
                 </div>
-                <ProctorMonitor variant="stage" onStatusChange={onProctorStatus} onEvent={onProctorEvent} />
               </div>
-            )}
+              <h2 className="q-text" style={{ margin: "6px 0 0" }}>{current.text}</h2>
+            </div>
           </div>
-        </div>
-      ) : (
-        <div className="card">
-          <p className="muted">All questions are answered.</p>
-          {error && <div className="error">{error}</div>}
-          <button className="btn" onClick={endInterview} disabled={busy}>
-            {busy ? "Finishing..." : "View your report"}
-          </button>
-        </div>
-      )}
+        ) : (
+          <div className="card">
+            <p className="muted">All questions are answered.</p>
+            {error && <div className="error">{error}</div>}
+            <button className="btn" onClick={endInterview} disabled={busy}>
+              {busy ? "Finishing..." : "View your report"}
+            </button>
+          </div>
+        )}
+
+        {testMode && testEvents.length > 0 && (
+          <div className="card stack" style={{ marginTop: 14, marginBottom: 0 }}>
+            <div className="round-title" style={{ marginTop: 0 }}>Test Mode — Live Flagged Events</div>
+            {testEvents.map((ev, idx) => (
+              <div className="list-item" key={idx}>
+                <span><strong>{ev.type}</strong> — {ev.detail}</span>
+                <span className="muted small" style={{ margin: 0 }}>{new Date(ev.at).toLocaleTimeString()}</span>
+              </div>
+            ))}
+          </div>
+        )}
+      </main>
     </div>
   );
 }

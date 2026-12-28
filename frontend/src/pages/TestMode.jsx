@@ -25,7 +25,7 @@ export default function TestMode() {
           mode: "fixed",
         },
       });
-      navigate(`/interview/${iv._id}?test=1`);
+      navigate(`/lobby/interview/${iv._id}?test=1`);
     } catch (err) {
       toast(err.message, "error");
     } finally {

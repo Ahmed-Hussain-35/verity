@@ -1,47 +1,77 @@
-import { useEffect, useRef, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api } from "../api";
 import VerityLogo from "../components/Logo";
 import DesktopRequired from "../components/DesktopRequired";
 import { useIsMobile } from "../utils/device";
+import { captureCompressedSnapshot } from "../utils/proctor";
 
 const ROUND_LABEL = { hr: "HR", technical: "Technical", behavioral: "Behavioral" };
 
 export default function Lobby() {
-  const { applicationId } = useParams();
+  const { applicationId, interviewId } = useParams();
+  const [searchParams] = useSearchParams();
+  const isTest = searchParams.get("test") === "1";
   const navigate = useNavigate();
   const isMobile = useIsMobile();
+
   const videoRef = useRef(null);
   const streamRef = useRef(null);
   const rafRef = useRef(null);
   const audioCtxRef = useRef(null);
+  const snapTimerRef = useRef(null);
 
-  const [app, setApp] = useState(null);
-  const [devices, setDevices] = useState("idle"); // idle | ok | blocked
+  const [meta, setMeta] = useState(null); // { title, subtitle, rounds, mode, blocked }
+  const [devices, setDevices] = useState("checking"); // checking | ok | blocked
+  const [audioOk, setAudioOk] = useState(false);
+  const [videoOk, setVideoOk] = useState(false);
   const [level, setLevel] = useState(0);
+  const [baselinePhoto, setBaselinePhoto] = useState("");
   const [agree, setAgree] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
-  useEffect(() => {
-    if (isMobile) return;
-    api(`/api/applications/${applicationId}`).then(setApp).catch((e) => setError(e.message));
-    return stopDevices;
-  }, [applicationId, isMobile]);
-
-  function stopDevices() {
+  const stopDevices = useCallback(() => {
+    clearTimeout(snapTimerRef.current);
     cancelAnimationFrame(rafRef.current);
     streamRef.current?.getTracks().forEach((t) => t.stop());
+    streamRef.current = null;
     audioCtxRef.current?.close().catch(() => {});
-  }
+    audioCtxRef.current = null;
+  }, []);
 
-  async function checkDevices() {
+  const capturePhoto = useCallback(() => {
+    const img = captureCompressedSnapshot(videoRef.current, 320, 0.5);
+    if (img) setBaselinePhoto(img);
+    return img;
+  }, []);
+
+  const checkDevices = useCallback(async () => {
     setError("");
+    setDevices("checking");
+    setBaselinePhoto("");
     stopDevices();
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
       streamRef.current = stream;
-      videoRef.current.srcObject = stream;
+
+      const vTracks = stream.getVideoTracks();
+      const aTracks = stream.getAudioTracks();
+      const hasVideo = vTracks.some((t) => t.readyState === "live");
+      const hasAudio = aTracks.some((t) => t.readyState === "live");
+      setVideoOk(hasVideo);
+      setAudioOk(hasAudio);
+
+      if (!hasVideo || !hasAudio) {
+        stopDevices();
+        setDevices("blocked");
+        return;
+      }
+
+      if (videoRef.current) {
+        videoRef.current.srcObject = stream;
+        await videoRef.current.play().catch(() => {});
+      }
 
       const ctx = new (window.AudioContext || window.webkitAudioContext)();
       audioCtxRef.current = ctx;
@@ -52,26 +82,98 @@ export default function Lobby() {
       const tick = () => {
         analyser.getByteFrequencyData(data);
         const avg = data.reduce((a, b) => a + b, 0) / data.length;
-        setLevel(Math.min(100, Math.round(avg * 2.5)));
+        setLevel(Math.min(100, Math.round(avg * 2.6)));
         rafRef.current = requestAnimationFrame(tick);
       };
       tick();
+
       setDevices("ok");
+      snapTimerRef.current = setTimeout(() => {
+        capturePhoto();
+      }, 900);
     } catch {
+      setVideoOk(false);
+      setAudioOk(false);
       setDevices("blocked");
     }
-  }
+  }, [capturePhoto, stopDevices]);
+
+  useEffect(() => {
+    if (isMobile) return;
+    if (interviewId) {
+      api(`/api/interviews/${interviewId}`)
+        .then((iv) =>
+          setMeta({
+            title: iv.role,
+            subtitle: isTest ? "Proctoring & Voice Test Session" : "Interview Session",
+            rounds: ["hr", "technical", "behavioral"].filter((r) =>
+              (iv.questions || []).some((q) => q.round === r)
+            ),
+            mode: iv.mode,
+            blocked: iv.status === "completed",
+          })
+        )
+        .catch((e) => setError(e.message));
+    } else if (applicationId) {
+      api(`/api/applications/${applicationId}`)
+        .then((app) =>
+          setMeta({
+            title: app.job?.title,
+            subtitle: app.job?.company,
+            rounds: app.job?.interview?.rounds || [],
+            mode: app.job?.interview?.mode,
+            blocked: app.status === "resume_rejected",
+          })
+        )
+        .catch((e) => setError(e.message));
+    }
+  }, [applicationId, interviewId, isMobile, isTest]);
+
+  useEffect(() => {
+    if (isMobile || !meta || meta.blocked) return;
+    checkDevices();
+    return stopDevices;
+  }, [isMobile, meta, checkDevices, stopDevices]);
 
   async function start() {
+    if (devices !== "ok") {
+      setError("Working camera and microphone are required to begin.");
+      return;
+    }
+    const photo = baselinePhoto || capturePhoto();
+    if (!photo) {
+      setError("Could not capture verification photo yet. Wait a second and retry.");
+      return;
+    }
+
     setError("");
     setBusy(true);
     try {
       await document.documentElement.requestFullscreen?.().catch(() => {});
-      const interview = await api(`/api/interviews/from-application/${applicationId}`, {
+      await navigator.keyboard?.lock?.(["Escape", "Tab"]).catch(() => {});
+
+      let targetId = interviewId;
+      if (!targetId) {
+        const interview = await api(`/api/interviews/from-application/${applicationId}`, {
+          method: "POST",
+        });
+        targetId = interview._id;
+      }
+
+      await api(`/api/interviews/${targetId}/proctor`, {
         method: "POST",
-      });
+        body: {
+          enabled: true,
+          snapshot: {
+            kind: "baseline",
+            detail: "Pre-interview verification photo",
+            image: photo,
+          },
+        },
+      }).catch(() => {});
+
       stopDevices();
-      navigate(`/interview/${interview._id}`, { replace: true });
+      navigate(`/interview/${targetId}${isTest ? "?test=1" : ""}`, { replace: true });
     } catch (err) {
       setError(err.message);
       setBusy(false);
@@ -82,20 +184,17 @@ export default function Lobby() {
     return <DesktopRequired title="Switch to a laptop or desktop to take this interview" />;
   }
 
-  if (error && !app)
+  if (error && !meta)
     return (
       <div className="page">
         <div className="error">{error}</div>
-        <Link to="/">Back to home</Link>
+        <Link className="btn ghost" to="/">Back to home</Link>
       </div>
     );
-  if (!app) return <p className="muted center">Loading...</p>;
-
-  const blocked = app.status === "resume_rejected";
-  const rounds = app.job?.interview?.rounds || [];
+  if (!meta) return <p className="muted center">Loading setup...</p>;
 
   return (
-    <div className="page">
+    <div className="page page-wide">
       <header className="topbar sticky-nav">
         <span className="brand-link">
           <VerityLogo size={26} />
@@ -107,61 +206,90 @@ export default function Lobby() {
       <div className="card glass-card instructions-modal stack">
         <div className="row" style={{ justifyContent: "space-between", alignItems: "flex-start" }}>
           <div>
-            <div className="round-title" style={{ marginTop: 0 }}>Interview Instructions</div>
-            <h2 style={{ margin: "0 0 4px" }}>{app.job?.title}</h2>
-            <div className="muted">{app.job?.company}</div>
+            <div className="round-title" style={{ marginTop: 0 }}>Interview Consent &amp; Setup</div>
+            <h2 style={{ margin: "0 0 4px" }}>{meta.title}</h2>
+            <div className="muted">{meta.subtitle}</div>
           </div>
-          {rounds.length > 0 && (
+          {meta.rounds?.length > 0 && (
             <div className="chips" style={{ margin: 0 }}>
-              {rounds.map((r) => (
-                <span className="tag" key={r}>{ROUND_LABEL[r]}</span>
+              {meta.rounds.map((r) => (
+                <span className="tag" key={r}>{ROUND_LABEL[r] || r}</span>
               ))}
-              <span className="tag">{app.job.interview.mode}</span>
+              {meta.mode && <span className="tag">{meta.mode}</span>}
             </div>
           )}
         </div>
 
-        {blocked ? (
+        {meta.blocked ? (
           <div className="error" style={{ marginBottom: 0 }}>
-            Your résumé did not meet the cutoff for this role, so the interview is not available.
+            {interviewId
+              ? "This interview session has already completed."
+              : "Your résumé did not meet the cutoff for this role, so the interview is not available."}
           </div>
         ) : (
           <>
             <div className="lobby-callout">
-              <strong style={{ display: "block", marginBottom: 6 }}>Before You Start</strong>
+              <strong style={{ display: "block", marginBottom: 6 }}>Strict Exam Protocols</strong>
               <ol className="rules">
-                <li>Test your camera and microphone below for clear audio and framing.</li>
-                <li>Choose a quiet, well-lit space with only you in frame.</li>
-                <li>Ensure fullscreen mode stays enabled—switching tabs or exiting fullscreen locks the session and records an attempt.</li>
+                <li><strong>Voice-only mode:</strong> Questions are answered aloud cleanly; typing is disabled during live interviews.</li>
+                <li><strong>Live camera &amp; audio required:</strong> If video or mic disconnects, the interview pauses immediately until restored.</li>
+                <li><strong>Locked fullscreen:</strong> Switching tabs, leaving fullscreen, or moving away from the interview window triggers a violation strike and auto-submits after 3 violations.</li>
+                <li><strong>Verification photos:</strong> One reference photo is captured now, plus periodic integrity snapshots during the session for recruiter review.</li>
               </ol>
             </div>
 
             <div className="lobby-grid">
-              <div>
-                <strong style={{ display: "block", marginBottom: 10 }}>During the Interview</strong>
-                <ol className="rules">
-                  <li>AI asks tailored questions based on the role and your résumé.</li>
-                  <li>Speak clearly; brief natural pauses let Verity advance automatically.</li>
-                  <li>Camera, gaze, and tab activity stay monitored throughout.</li>
-                  <li>You have one attempt. Use End interview anytime to submit early.</li>
-                </ol>
-              </div>
-
               <div className="stack" style={{ gap: 10 }}>
-                <strong style={{ display: "block" }}>Camera &amp; Microphone Check</strong>
+                <strong style={{ display: "block" }}>Automatic Camera &amp; Mic Check</strong>
+                <div className="chips" style={{ margin: 0 }}>
+                  <span className={`chip ${videoOk ? "ok" : devices === "checking" ? "accent" : "warn"}`}>
+                    Camera: {videoOk ? "Live" : devices === "checking" ? "Checking..." : "Unavailable"}
+                  </span>
+                  <span className={`chip ${audioOk ? "ok" : devices === "checking" ? "accent" : "warn"}`}>
+                    Microphone: {audioOk ? "Live" : devices === "checking" ? "Checking..." : "Unavailable"}
+                  </span>
+                </div>
                 <video ref={videoRef} className="preview" autoPlay muted playsInline />
                 <div className="meter">
                   <span style={{ width: `${level}%` }} />
                 </div>
-                {devices === "ok" && <div className="ok-box" style={{ marginBottom: 0 }}>Camera and microphone ready.</div>}
                 {devices === "blocked" && (
                   <div className="error" style={{ marginBottom: 0 }}>
-                    Allow camera and microphone access in the browser address bar and retry.
+                    Camera and microphone access are mandatory. Allow both in your browser bar and retry.
                   </div>
                 )}
                 <div>
                   <button type="button" className="btn ghost small-btn" onClick={checkDevices}>
-                    {devices === "idle" ? "Check camera & microphone" : "Check again"}
+                    Re-check camera &amp; mic
+                  </button>
+                </div>
+              </div>
+
+              <div className="stack" style={{ gap: 12 }}>
+                <strong style={{ display: "block" }}>Pre-Interview Verification Photo</strong>
+                {baselinePhoto ? (
+                  <img
+                    src={baselinePhoto}
+                    alt="Pre-interview verification capture"
+                    className="preview"
+                    style={{ transform: "scaleX(-1)" }}
+                  />
+                ) : (
+                  <div className="preview" style={{ display: "grid", placeItems: "center", transform: "none" }}>
+                    <span className="muted small">Waiting for camera frame...</span>
+                  </div>
+                )}
+                <p className="muted small" style={{ margin: 0 }}>
+                  Center your face clearly in frame before clicking Start.
+                </p>
+                <div>
+                  <button
+                    type="button"
+                    className="btn ghost small-btn"
+                    disabled={devices !== "ok"}
+                    onClick={capturePhoto}
+                  >
+                    Retake verification photo
                   </button>
                 </div>
               </div>
@@ -171,12 +299,16 @@ export default function Lobby() {
               <label className="check-row">
                 <input type="checkbox" checked={agree} onChange={(e) => setAgree(e.target.checked)} />
                 <span className="muted small">
-                  I understand this interview runs in locked fullscreen mode and that my camera, microphone, and tab activity are monitored for integrity.
+                  I consent to locked fullscreen mode, live camera/microphone monitoring, and verification snapshots shared with the hiring team.
                 </span>
               </label>
               {error && <div className="error" style={{ margin: 0 }}>{error}</div>}
-              <button className="btn" disabled={!agree || busy} onClick={start}>
-                {busy ? "Preparing your questions..." : "Got it, Let's Start →"}
+              <button
+                className="btn"
+                disabled={!agree || busy || devices !== "ok" || !baselinePhoto}
+                onClick={start}
+              >
+                {busy ? "Preparing your questions..." : "Confirm & Start Interview →"}
               </button>
             </div>
           </>
