@@ -1303,21 +1303,52 @@ a:not(.btn):hover { color: var(--accent-hover); }
   color: #f8fafc;
 }
 .screen-calib-hud {
-  max-width: 420px;
-  width: calc(100vw - 48px);
-  padding: 20px;
+  max-width: 360px;
+  width: calc(100vw - 40px);
+  padding: 16px 18px;
   border-radius: 18px;
   border: 1px solid rgba(255, 255, 255, 0.14);
-  background: rgba(20, 23, 31, 0.92);
+  background: rgba(20, 23, 31, 0.94);
   text-align: center;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   box-shadow: 0 24px 64px rgba(0, 0, 0, 0.6);
 }
+.screen-calib-hud h3 { color: #f8fafc; font-size: 1.04rem; }
+.screen-calib-hud .chip {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: rgba(255, 255, 255, 0.18);
+  color: #e2e8f0;
+}
+.screen-calib-hud .chip.accent {
+  background: rgba(99, 102, 241, 0.24);
+  border-color: rgba(129, 140, 248, 0.45);
+  color: #c7d2fe;
+}
+.screen-calib-hud .chip.ok {
+  background: rgba(16, 185, 129, 0.22);
+  border-color: rgba(52, 211, 153, 0.45);
+  color: #6ee7b7;
+}
+.screen-calib-hud .btn.ghost {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.22);
+  color: #f8fafc;
+}
+.screen-calib-hud .btn.ghost:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.16);
+  border-color: rgba(129, 140, 248, 0.65);
+  color: #ffffff;
+}
+.screen-calib-hud .error {
+  background: rgba(239, 68, 68, 0.16);
+  border-color: rgba(239, 68, 68, 0.42);
+  color: #fecaca;
+}
 .screen-calib-video {
-  width: 200px;
+  width: 156px;
   aspect-ratio: 4 / 3;
   border-radius: 12px;
   object-fit: cover;
@@ -1354,9 +1385,9 @@ a:not(.btn):hover { color: var(--accent-hover); }
   background: #ffffff;
   box-shadow: 0 0 0 4px rgba(255, 255, 255, 0.25);
 }
-.screen-calib-dot.pos-top-center { top: 18px; left: 50%; transform: translateX(-50%); }
-.screen-calib-dot.pos-screen-center { top: 20%; left: 50%; transform: translateX(-50%); }
-.screen-calib-dot.pos-bottom-center { bottom: 16px; left: 50%; transform: translateX(-50%); }
+.screen-calib-dot.pos-top-center { top: 14px; left: 50%; transform: translateX(-50%); }
+.screen-calib-dot.pos-screen-center { top: 14px; left: 50%; transform: translateX(-50%); }
+.screen-calib-dot.pos-bottom-center { bottom: 14px; left: 50%; transform: translateX(-50%); }
 .screen-calib-dot.pos-mid-left { left: 16px; top: 50%; transform: translateY(-50%); }
 .screen-calib-dot.pos-mid-right { right: 16px; top: 50%; transform: translateY(-50%); }
 
@@ -1472,9 +1503,49 @@ a:not(.btn):hover { color: var(--accent-hover); }
   background: rgba(239, 68, 68, 0.14);
   border-color: rgba(239, 68, 68, 0.35);
 }
+.interview-studio-wrap .btn.ghost {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.18);
+  color: #f6f3ec;
+}
+.interview-studio-wrap .btn.ghost:hover:not(:disabled) {
+  background: rgba(99, 102, 241, 0.22);
+  border-color: rgba(129, 140, 248, 0.55);
+  color: #ffffff;
+}
 .interview-studio-wrap .btn.danger {
   color: #fca5a5;
   border-color: rgba(239, 68, 68, 0.55);
+}
+.interview-studio-wrap .btn.danger:hover:not(:disabled) {
+  background: rgba(239, 68, 68, 0.18);
+  border-color: #f87171;
+  color: #fecaca;
+}
+.interview-studio-wrap .chip {
+  background: rgba(255, 255, 255, 0.09);
+  border-color: rgba(255, 255, 255, 0.16);
+  color: #e5e7eb;
+}
+.interview-studio-wrap .tag {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.14);
+  color: #d1d5db;
+}
+.interview-studio-wrap .answer-box {
+  background: rgba(255, 255, 255, 0.05);
+  border-color: rgba(255, 255, 255, 0.14);
+  color: #f6f3ec;
+}
+.interview-studio-wrap .chip.warn {
+  background: rgba(239, 68, 68, 0.18);
+  border-color: rgba(239, 68, 68, 0.42);
+  color: #fca5a5;
+}
+.interview-studio-wrap .proctor-warning {
+  background: rgba(239, 68, 68, 0.16);
+  border-color: rgba(239, 68, 68, 0.38);
+  color: #fecaca;
 }
 .interview-studio-wrap .chip.accent {
   background: rgba(99, 102, 241, 0.18);
@@ -1901,6 +1972,13 @@ a:not(.btn):hover { color: var(--accent-hover); }
   padding: 14px 20px 20px;
   border-top: 1px solid var(--border);
   background: #ffffff;
+}
+.mobile-drawer.topbar-drawer {
+  flex: 1 0 100%;
+  width: 100%;
+  margin-top: 4px;
+  padding: 12px 6px 4px;
+  border-radius: 10px;
 }
 .mobile-drawer a {
   padding: 10px 6px;
@@ -2585,23 +2663,25 @@ a, button { touch-action: manipulation; }
   50% { opacity: 1; transform: scale(1.04); }
 }
 
-/* 3. Popular Pricing Border Shimmer & Card Spotlight Sheen */
+/* 3. Popular Pricing Card Lift & Card Spotlight Sheen (keep overflow: visible so -13px badge isn't clipped) */
 .hm-price-popular {
-  overflow: hidden;
+  overflow: visible;
   transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.25s ease;
 }
 .hm-price-popular::after {
   content: "";
   position: absolute;
-  inset: -40% -20%;
-  background: linear-gradient(115deg, transparent 38%, rgba(79, 70, 229, 0.08) 50%, transparent 62%);
-  transform: translateX(-100%);
+  inset: 0;
+  border-radius: inherit;
+  background: linear-gradient(115deg, transparent 36%, rgba(79, 70, 229, 0.09) 50%, transparent 64%);
+  background-size: 220% 100%;
+  background-position: 200% 0;
   animation: pricingShimmer 4.5s ease-in-out infinite;
   pointer-events: none;
 }
 @keyframes pricingShimmer {
-  0%, 55% { transform: translateX(-100%); }
-  100% { transform: translateX(100%); }
+  0%, 50% { background-position: 200% 0; }
+  100% { background-position: -120% 0; }
 }
 .hm-price-card:hover {
   transform: translateY(-4px);
@@ -2649,7 +2729,7 @@ a, button { touch-action: manipulation; }
   position: relative;
   z-index: 1;
 }
-.tab-btn-spring.active {
+.tab-strip-spring.has-pill .tab-btn-spring.active {
   background: transparent;
   color: var(--accent-ink);
 }

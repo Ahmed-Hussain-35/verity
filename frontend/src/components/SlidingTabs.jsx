@@ -27,12 +27,22 @@ export default function SlidingTabs({ tabs, active, onChange, className = "" }) 
 
   useEffect(() => {
     window.addEventListener("resize", measure);
-    return () => window.removeEventListener("resize", measure);
+    const ro = typeof ResizeObserver !== "undefined" && wrapRef.current
+      ? new ResizeObserver(measure)
+      : null;
+    if (ro && wrapRef.current) ro.observe(wrapRef.current);
+    document.fonts?.ready?.then(measure).catch(() => {});
+    return () => {
+      window.removeEventListener("resize", measure);
+      ro?.disconnect();
+    };
   }, [active, tabs.length]);
 
+  const showPill = pill.ready && pill.width > 0;
+
   return (
-    <div ref={wrapRef} className={`tab-strip tab-strip-spring ${className}`}>
-      {pill.ready && (
+    <div ref={wrapRef} className={`tab-strip tab-strip-spring ${showPill ? "has-pill" : ""} ${className}`}>
+      {showPill && (
         <span
           className="tab-slider-pill"
           aria-hidden="true"
