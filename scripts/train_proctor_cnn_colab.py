@@ -105,6 +105,13 @@ def crop_face_region(bgr, detector):
     import mediapipe as mp
 
     h, w = bgr.shape[:2]
+    # Downscale giant DSLR frames (e.g. 5184x3456) to <=720px before MediaPipe for 15x faster preprocessing
+    max_dim = max(h, w)
+    if max_dim > 720:
+        scale = 720.0 / max_dim
+        bgr = cv2.resize(bgr, (int(w * scale), int(h * scale)), interpolation=cv2.INTER_AREA)
+        h, w = bgr.shape[:2]
+
     rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
     res = detector.detect(mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb))
     if not res.face_landmarks:
@@ -162,7 +169,7 @@ def load_columbia_pairs(root_dir, cache_path="columbia_crops_cache.npz"):
         for p in glob.glob(os.path.join(root_dir, "**", "*.*"), recursive=True)
         if p.lower().endswith((".jpg", ".jpeg", ".png"))
     ]
-    print(f"Scanning {len(img_paths)} Columbia Gaze images...")
+    print(f"Scanning {len(img_paths)} Columbia Gaze images...", flush=True)
 
     by_subj = defaultdict(list)
     for p in img_paths:
@@ -179,7 +186,9 @@ def load_columbia_pairs(root_dir, cache_path="columbia_crops_cache.npz"):
         crops = []
         baseline_crop = None
         for p, hp, vv, hh in items:
-            bgr = cv2.imread(p)
+            use_reduced = p.lower().endswith((".jpg", ".jpeg")) and os.path.getsize(p) > 400_000
+            flag = getattr(cv2, "IMREAD_REDUCED_COLOR_4", cv2.IMREAD_COLOR) if use_reduced else cv2.IMREAD_COLOR
+            bgr = cv2.imread(p, flag)
             if bgr is None:
                 continue
             crop = crop_face_region(bgr, detector)
@@ -208,8 +217,8 @@ def load_columbia_pairs(root_dir, cache_path="columbia_crops_cache.npz"):
             labels.append(lbl)
             subjects.append(subj)
 
-        if parsed_subjs % 10 == 0:
-            print(f"  Aligned {parsed_subjs}/{len(by_subj)} subjects ({len(labels)} pairs)...")
+        if parsed_subjs % 2 == 0 or parsed_subjs == 1:
+            print(f"  Aligned {parsed_subjs}/{len(by_subj)} subjects ({len(labels)} pairs)...", flush=True)
 
     curr_arr = np.asarray(curr_list, dtype=np.uint8)
     base_arr = np.asarray(base_list, dtype=np.uint8)
