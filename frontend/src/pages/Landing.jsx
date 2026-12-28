@@ -8,9 +8,9 @@ import ErrorBoundary from "../components/ErrorBoundary";
 import { useScrollReveal } from "../utils/useScrollReveal";
 
 const STATS = [
-  { value: "98%", label: "Success Rate" },
-  { value: "50k+", label: "Active Users" },
-  { value: "200+", label: "Companies" },
+  { value: "98%", label: "Shortlist Accuracy" },
+  { value: "50k+", label: "AI Interviews Run" },
+  { value: "200+", label: "Hiring Teams" },
   { value: "4.9", label: "", stars: 5 },
 ];
 
@@ -18,61 +18,28 @@ const STEPS = [
   {
     num: "01",
     tone: "emerald",
-    title: "Select Job Profile",
-    body: "Choose from our extensive library of roles or customize your own target position.",
+    title: "Post Jobs or Apply with Résumé",
+    body: "Recruiters publish roles with ATS skill cutoffs and invite codes, while candidates apply from any device for instant semantic résumé matching.",
   },
   {
     num: "02",
     tone: "sky",
-    title: "Practice Mock Interview",
-    body: "Engage with our AI in a realistic voice-based conversation tailored to your role.",
+    title: "Shortlist & Interview with AI",
+    body: "ATS-shortlisted applicants unlock the proctored desktop AI voice interview—or candidates practice privately across HR, technical, and behavioral rounds.",
   },
   {
     num: "03",
     tone: "copper",
-    title: "Get Actionable Feedback",
-    body: "Receive instant performance analysis and tips to improve your answers.",
+    title: "Review Scorecards & Hire",
+    body: "Recruiters inspect candidate answers, integrity snapshots, and AI selection verdicts to shortlist and email applicants effortlessly.",
   },
 ];
 
 const FEATURES = [
   {
     tone: "emerald",
-    title: "Realistic AI Interviews",
-    body: "Practice with our lifelike AI interviewer that asks relevant questions and responds to your answers naturally.",
-    icon: (
-      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <path d="m16 13 5.223 3.482a.5.5 0 0 0 .777-.416V7.87a.5.5 0 0 0-.752-.432L16 10.5" />
-        <rect x="2" y="6" width="14" height="12" rx="2" />
-      </svg>
-    ),
-  },
-  {
-    tone: "sky",
-    title: "Industry-Specific Questions",
-    body: "Access thousands of questions curated for different industries, roles, and seniority levels.",
-    icon: (
-      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <circle cx="12" cy="12" r="10" />
-        <circle cx="12" cy="12" r="6" />
-        <circle cx="12" cy="12" r="2" />
-      </svg>
-    ),
-  },
-  {
-    tone: "amber",
-    title: "Instant AI Feedback",
-    body: "Get personalized feedback on your responses, including content, delivery, and areas for improvement.",
-    icon: (
-      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z" />
-      </svg>
-    ),
-  },
-  {
-    tone: "violet",
-    title: "Behavioral Analysis",
-    body: "Receive insights on your communication skills, confidence level, and overall interview performance.",
+    title: "ATS Résumé Shortlisting",
+    body: "Automatically parse candidate résumés, extract verified skills, and shortlist applicants who meet your role's custom ATS cutoff.",
     icon: (
       <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
         <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
@@ -83,9 +50,9 @@ const FEATURES = [
     ),
   },
   {
-    tone: "rose",
-    title: "Interview Scheduling",
-    body: "Set up regular practice sessions and track your progress with our comprehensive dashboard.",
+    tone: "sky",
+    title: "Recruiter Job & Invite Portals",
+    body: "Publish openings with shareable VRT invite codes, track live interviewing status, send custom candidate emails, and export reports.",
     icon: (
       <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
         <rect x="3" y="4" width="18" height="18" rx="2" />
@@ -94,9 +61,42 @@ const FEATURES = [
     ),
   },
   {
+    tone: "amber",
+    title: "Adaptive AI Voice Interviews",
+    body: "Lifelike two-way voice AI asks follow-up questions grounded in both the job description and the candidate's résumé.",
+    icon: (
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <path d="m16 13 5.223 3.482a.5.5 0 0 0 .777-.416V7.87a.5.5 0 0 0-.752-.432L16 10.5" />
+        <rect x="2" y="6" width="14" height="12" rx="2" />
+      </svg>
+    ),
+  },
+  {
+    tone: "violet",
+    title: "Fullscreen Integrity Proctoring",
+    body: "Browser lockdown, webcam iris calibration, second-face/phone alerts, and periodic snapshots streamed directly to recruiters.",
+    icon: (
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <circle cx="12" cy="12" r="10" />
+        <circle cx="12" cy="12" r="6" />
+        <circle cx="12" cy="12" r="2" />
+      </svg>
+    ),
+  },
+  {
+    tone: "rose",
+    title: "Practice & Live Company Modes",
+    body: "Candidates build confidence with private practice reports, while company interviews reserve detailed scorecards strictly for recruiters.",
+    icon: (
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z" />
+      </svg>
+    ),
+  },
+  {
     tone: "copper",
-    title: "Time Management",
-    body: "Learn to deliver concise and impactful responses within appropriate time frames.",
+    title: "Structured Hiring Verdicts",
+    body: "Receive clear readiness scores across correctness, clarity, depth, pacing, and integrity risk to shortlist top talent faster.",
     icon: (
       <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
         <circle cx="12" cy="12" r="10" />
@@ -111,67 +111,67 @@ const PRICING = [
     name: "Free",
     price: "$0",
     period: "forever",
-    desc: "Perfect for getting started",
+    desc: "For candidates applying & prepping",
     cta: "Start Free",
     to: "/login?mode=register",
     popular: false,
     items: [
-      "1 AI mock interview per month",
-      "Basic job roles library",
-      "Standard AI feedback",
-      "Limited question bank",
+      "Apply to live company roles",
+      "Instant ATS résumé skill check",
+      "Practice AI voice interviews",
+      "Private practice feedback",
     ],
   },
   {
-    name: "Student",
+    name: "Candidate Pro",
     price: "$7",
     period: "per month",
-    desc: "For serious job seekers",
-    cta: "Get Pro",
+    desc: "For active job seekers",
+    cta: "Get Started",
     to: "/login?mode=register",
     popular: true,
     items: [
-      "Apply to actual Jobs",
-      "5 AI mock interviews per month",
-      "Full job roles library",
-      "Advanced AI feedback",
-      "Complete question bank",
-      "Progress tracking",
+      "Apply to unlimited actual jobs",
+      "Unlimited custom practice rounds",
+      "Full job roles & stack library",
+      "Voice clarity & pacing analytics",
+      "Résumé skill-gap suggestions",
+      "Complete interview history",
     ],
   },
   {
-    name: "Pro",
-    price: "$13",
+    name: "Recruiter",
+    price: "$29",
     period: "per month",
-    desc: "For serious job seekers",
-    cta: "Get Max",
+    desc: "For hiring managers & startups",
+    cta: "Start Hiring",
     to: "/login?mode=register",
     popular: false,
     items: [
-      "Apply to actual Jobs",
-      "10 AI mock interviews per month",
-      "Full job roles library",
-      "Advanced AI feedback",
-      "Complete question bank",
-      "Progress tracking",
+      "Post open roles & VRT codes",
+      "Automated ATS shortlisting",
+      "Proctored AI first-round screens",
+      "Live status & integrity snapshots",
+      "Custom candidate email tools",
+      "Ranked CSV & PDF exports",
     ],
   },
   {
     name: "Enterprise",
     price: "$99",
     period: "per month",
-    desc: "For large organizations",
+    desc: "For high-volume recruiting teams",
     cta: "Contact Sales",
     href: "mailto:sales@verity.app?subject=Verity%20Enterprise",
     popular: false,
     items: [
-      "50 Candidate interviews",
-      "Advanced analytics & insights",
-      "Custom integrations",
-      "White-label solution",
-      "Priority support",
+      "Unlimited candidate screenings",
+      "Custom rubrics & round setups",
+      "Team analytics & hiring insights",
+      "Custom ATS integrations",
+      "White-label portal branding",
       "Training & onboarding",
-      "SLA guarantees",
+      "Priority SLA support",
     ],
   },
 ];
@@ -183,7 +183,7 @@ const TESTIMONIALS = [
     initials: "PS",
     rating: 5,
     quote:
-      "\"Verity prepared me thoroughly for the Product Manager role. The AI-driven feedback was so detailed that my responses became far more impactful and structured.\"",
+      "\"Verity shortlisted my résumé for a live PM opening in seconds, and the adaptive voice interview felt just like a real panel conversation.\"",
   },
   {
     name: "Rohit Gupta",
@@ -191,15 +191,15 @@ const TESTIMONIALS = [
     initials: "RG",
     rating: 4,
     quote:
-      "\"The platform's data-structures and system-design questions were exactly what I faced in my campus drive, and the AI tips helped me articulate answers clearly.\"",
+      "\"Using Practice Studio beforehand sharpened my system-design answers, and entering the company invite code took me straight to the verified screen.\"",
   },
   {
     name: "Ananya Singh",
-    role: "Marketing Specialist @ UrbanPalate",
+    role: "Head of Talent @ UrbanPalate",
     initials: "AS",
     rating: 5,
     quote:
-      "\"I used to get nervous in interviews, but Verity's realistic mock sessions completely changed my game. Practicing HR drills helped me express myself with clarity.\"",
+      "\"Posting a job on Verity cuts our screening week in half—only ATS-shortlisted candidates reach the AI round, and we review scorecards and snapshots in one dashboard.\"",
   },
 ];
 
@@ -251,7 +251,7 @@ export default function Landing() {
           <div className="landing-inner hm-hero-inner">
             <div className="hm-pill">
               <span className="hm-pill-dot" aria-hidden="true" />
-              New Generation Interviewing
+              AI Hiring &amp; Interview Platform
             </div>
 
             <h1 className="hm-h1">
@@ -264,15 +264,15 @@ export default function Landing() {
             </h1>
 
             <p className="hm-hero-sub">
-              Join thousands of professionals who switched to AI-driven preparation. Get instant feedback, confidence analysis, and curated industry questions.
+              Recruiters post open roles with automated ATS résumé shortlisting and proctored AI first-round screens—while candidates practice realistic voice interviews and apply with confidence.
             </p>
 
             <div className="hm-hero-ctas">
               <Link className="btn hm-btn-pill" to="/login?mode=register">
-                Start For Free
+                Start Free / Post a Job
               </Link>
               <Link className="btn ghost hm-btn-pill" to="/roles">
-                View Job Library
+                Browse Open Roles
               </Link>
             </div>
 
@@ -312,10 +312,10 @@ export default function Landing() {
             <div className="hm-sec-head reveal" data-reveal="">
               <span className="hm-eyebrow">SIMPLE PROCESS</span>
               <h2 className="hm-h2">
-                From Setup to <span className="hm-accent">Success</span>
+                From Posting &amp; Prep to <span className="hm-accent">Success</span>
               </h2>
               <p className="hm-sec-sub">
-                Our streamlined process ensures you spend less time configuring and more time practicing your interview skills.
+                Built for both sides of hiring: recruiters shortlist résumés automatically by ATS fit while candidates interview seamlessly with AI.
               </p>
             </div>
 
@@ -346,10 +346,10 @@ export default function Landing() {
             <div className="hm-sec-head reveal" data-reveal="">
               <span className="hm-eyebrow">POWER PACKED</span>
               <h2 className="hm-h2">
-                Everything You Need to <span className="hm-accent">Excel</span>
+                Everything Needed to <span className="hm-accent">Hire &amp; Excel</span>
               </h2>
               <p className="hm-sec-sub">
-                Verity combines cutting-edge AI technology with expert interview knowledge to give you the competitive edge.
+                Verity unites semantic ATS résumé screening, proctored AI voice rounds, and structured scorecards in one platform.
               </p>
             </div>
 
@@ -429,10 +429,10 @@ export default function Landing() {
             <div className="hm-sec-head reveal" data-reveal="">
               <span className="hm-eyebrow">SUCCESS STORIES</span>
               <h2 className="hm-h2">
-                Loved by <span className="hm-accent">Job Seekers</span>
+                Loved by <span className="hm-accent">Candidates &amp; Teams</span>
               </h2>
               <p className="hm-sec-sub">
-                Hear from professionals who landed their dream jobs using Verity.
+                Hear from professionals who landed roles and hiring teams automating first-round screening with Verity.
               </p>
             </div>
 
@@ -519,16 +519,16 @@ export default function Landing() {
         <section className="hm-cta-section">
           <div className="landing-inner hm-cta-inner reveal" data-reveal="">
             <h2 className="hm-h2">
-              Ready to <span className="hm-accent">Launch Your Career?</span>
+              Ready to <span className="hm-accent">Hire or Launch Your Career?</span>
             </h2>
-            <p className="hm-sec-sub" style={{ maxWidth: 560, margin: "12px auto 28px" }}>
-              Join thousands of successful job seekers who have transformed their interview skills with Verity. Start your journey today.
+            <p className="hm-sec-sub" style={{ maxWidth: 580, margin: "12px auto 28px" }}>
+              Publish a job opening with automated ATS shortlisting in minutes, or practice your next AI voice interview free today.
             </p>
             <Link className="btn hm-btn-pill hm-cta-btn" to="/login?mode=register">
               Get Started Free →
             </Link>
             <div className="muted small" style={{ marginTop: 14 }}>
-              No credit card required · Cancel anytime · Free plan available
+              No credit card required · For candidates &amp; hiring teams · Free tier available
             </div>
           </div>
         </section>
