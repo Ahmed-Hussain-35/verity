@@ -82,10 +82,14 @@ export default function Lobby() {
       analyser.fftSize = 256;
       ctx.createMediaStreamSource(stream).connect(analyser);
       const data = new Uint8Array(analyser.frequencyBinCount);
-      const tick = () => {
-        analyser.getByteFrequencyData(data);
-        const avg = data.reduce((a, b) => a + b, 0) / data.length;
-        setLevel(Math.min(100, Math.round(avg * 2.6)));
+      let lastMeterAt = 0;
+      const tick = (now = 0) => {
+        if (now - lastMeterAt >= 85) {
+          lastMeterAt = now;
+          analyser.getByteFrequencyData(data);
+          const avg = data.reduce((a, b) => a + b, 0) / data.length;
+          setLevel(Math.min(100, Math.round(avg * 2.6)));
+        }
         rafRef.current = requestAnimationFrame(tick);
       };
       tick();
@@ -161,12 +165,22 @@ export default function Lobby() {
   }, [isMobile, meta, checkDevices, stopDevices]);
 
   function isLaptopCalibrated() {
-    return Boolean(calibCenter?.bounds?.userCalibrated);
+    if (!calibCenter?.bounds?.userCalibrated || !calibCenter?.bounds?.eyeballCalibrated) return false;
+    const sw = typeof window !== "undefined" ? window.screen?.width || window.innerWidth : 0;
+    const sh = typeof window !== "undefined" ? window.screen?.height || window.innerHeight : 0;
+    if (calibCenter?.screenMeta?.width && sw && Math.abs(calibCenter.screenMeta.width - sw) > 40) return false;
+    if (calibCenter?.screenMeta?.height && sh && Math.abs(calibCenter.screenMeta.height - sh) > 40) return false;
+    return true;
   }
 
   async function start() {
     if (devices !== "ok") {
       setError("Working camera and microphone are required to begin.");
+      return;
+    }
+    if (!isLaptopCalibrated()) {
+      setError("Complete the mandatory 4-point Eyeball & Screen calibration first so integrity gaze tracking is accurate for your screen.");
+      setCalibOpen(true);
       return;
     }
     const photo = baselinePhoto || capturePhoto();
@@ -193,6 +207,7 @@ export default function Lobby() {
         method: "POST",
         body: {
           enabled: true,
+          calibrated: true,
           liveState: { active: false, resetSession: true },
           snapshot: {
             kind: "baseline",
@@ -298,13 +313,15 @@ export default function Lobby() {
                     disabled={devices !== "ok"}
                     onClick={() => setCalibOpen(true)}
                   >
-                    {isLaptopCalibrated() ? "Re-calibrate Eyeball & Screen" : "Calibrate Eyeball & Screen (4 edges)"}
+                    {isLaptopCalibrated() ? "Re-calibrate Eyeball & Screen" : "Calibrate Eyeball & Screen (Required)"}
                   </button>
-                  {isLaptopCalibrated() && (
+                  {isLaptopCalibrated() ? (
                     <span className="chip ok">
-                      {calibCenter?.bounds?.eyeballCalibrated ? "Eyeball + Screen calibrated" : "Screen calibrated"}
+                      Eyeball + Screen calibrated
                       {calibCenter?.screenMeta?.width ? ` (${calibCenter.screenMeta.width}×${calibCenter.screenMeta.height})` : ""}
                     </span>
+                  ) : (
+                    <span className="chip warn">Required before starting</span>
                   )}
                 </div>
               </div>
@@ -352,8 +369,12 @@ export default function Lobby() {
                 <span>{baselinePhoto ? "✓" : "3."}</span>
                 <span>Baseline Photo</span>
               </div>
-              <div className={`preflight-step ${agree && videoOk && audioOk && baselinePhoto ? "done" : ""}`}>
-                <span>{agree && videoOk && audioOk && baselinePhoto ? "✓" : "4."}</span>
+              <div className={`preflight-step ${isLaptopCalibrated() ? "done" : devices === "ok" ? "checking" : ""}`}>
+                <span>{isLaptopCalibrated() ? "✓" : "4."}</span>
+                <span>Eyeball &amp; Screen</span>
+              </div>
+              <div className={`preflight-step ${agree && videoOk && audioOk && baselinePhoto && isLaptopCalibrated() ? "done" : ""}`}>
+                <span>{agree && videoOk && audioOk && baselinePhoto && isLaptopCalibrated() ? "✓" : "5."}</span>
                 <span>Consent Ready</span>
               </div>
             </div>
@@ -362,13 +383,23 @@ export default function Lobby() {
               <label className="check-row">
                 <input type="checkbox" checked={agree} onChange={(e) => setAgree(e.target.checked)} />
                 <span className="muted small">
-                  I consent to locked fullscreen mode, live camera/microphone monitoring, and verification snapshots shared with the hiring team.
+                  I consent to locked fullscreen mode, eyeball-calibrated gaze monitoring, live camera/microphone monitoring, and verification snapshots shared with the hiring team.
                 </span>
               </label>
+              {!isLaptopCalibrated() && devices === "ok" && (
+                <div className="row" style={{ justifyContent: "space-between", alignItems: "center", gap: 10 }}>
+                  <span className="muted small" style={{ margin: 0, color: "#b45309" }}>
+                    Mandatory step: run the 6-second 4-point Eyeball &amp; Screen calibration so the proctor accurately maps your screen vs off-screen glances.
+                  </span>
+                  <button type="button" className="btn small-btn" onClick={() => setCalibOpen(true)}>
+                    Calibrate Now →
+                  </button>
+                </div>
+              )}
               {error && <div className="error" style={{ margin: 0 }}>{error}</div>}
               <button
-                className={`btn ${agree && devices === "ok" && baselinePhoto ? "preflight-cta-ready" : ""}`}
-                disabled={!agree || busy || devices !== "ok" || !baselinePhoto}
+                className={`btn ${agree && devices === "ok" && baselinePhoto && isLaptopCalibrated() ? "preflight-cta-ready" : ""}`}
+                disabled={!agree || busy || devices !== "ok" || !baselinePhoto || !isLaptopCalibrated()}
                 onClick={start}
               >
                 {busy ? "Preparing your questions..." : "Confirm & Start Interview →"}

@@ -34,6 +34,11 @@ const STEPS = [
 
 export default function ScreenCalibrator({ open, videoEl, onClose, onSaved }) {
   const previewRef = useRef(null);
+  const onCloseRef = useRef(onClose);
+  const onSavedRef = useRef(onSaved);
+  onCloseRef.current = onClose;
+  onSavedRef.current = onSaved;
+
   const [stepIdx, setStepIdx] = useState(0);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
@@ -46,18 +51,23 @@ export default function ScreenCalibrator({ open, videoEl, onClose, onSaved }) {
   useEffect(() => {
     if (!open) return;
     setStepIdx(0);
+    setBusy(false);
     setErr("");
     setPts({});
-    if (previewRef.current && videoEl?.srcObject) {
-      previewRef.current.srcObject = videoEl.srcObject;
-      previewRef.current.play().catch(() => {});
-    }
     const onKey = (e) => {
-      if (e.key === "Escape") onClose?.();
+      if (e.key === "Escape") onCloseRef.current?.();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open, videoEl, onClose]);
+  }, [open]);
+
+  useEffect(() => {
+    if (!open || !previewRef.current || !videoEl?.srcObject) return;
+    if (previewRef.current.srcObject !== videoEl.srcObject) {
+      previewRef.current.srcObject = videoEl.srcObject;
+      previewRef.current.play().catch(() => {});
+    }
+  }, [open, videoEl]);
 
   if (!open) return null;
 
@@ -148,8 +158,8 @@ export default function ScreenCalibrator({ open, videoEl, onClose, onSaved }) {
         screenMeta: { width: screenW, height: screenH, dpr },
       };
       saveBaseline(saved);
-      onSaved?.(saved);
-      onClose?.();
+      onSavedRef.current?.(saved);
+      onCloseRef.current?.();
     } finally {
       setBusy(false);
     }
