@@ -8,28 +8,6 @@ import WalkthroughStage from "../components/WalkthroughStage";
 import ErrorBoundary from "../components/ErrorBoundary";
 import { useScrollReveal } from "../utils/useScrollReveal";
 
-const MARQUEE_ROW_1 = [
-  "ATS Résumé Parsing",
-  "React & TypeScript",
-  "Node.js & Distributed Systems",
-  "Fullscreen Integrity Guard",
-  "Python & FastAPI",
-  "Product Management",
-  "Behavioral STAR Rounds",
-  "Cloud Architecture",
-];
-
-const MARQUEE_ROW_2 = [
-  "Voice AI Turn-Taking",
-  "VRT Invite Codes",
-  "Live Candidate Snapshots",
-  "Iris Gaze Calibration",
-  "Ranked CSV & PDF Export",
-  "System Design Prompts",
-  "Custom Recruiter Emails",
-  "Practice Studio",
-];
-
 function CountUpStat({ raw }) {
   const [display, setDisplay] = useState(raw);
   const startedRef = useRef(false);
@@ -379,26 +357,6 @@ export default function Landing() {
                 </div>
               </div>
             </ErrorBoundary>
-          </div>
-        </section>
-
-        {/* DUAL-TRACK DOMAIN & CAPABILITY MARQUEE */}
-        <section className="marquee-band" aria-label="Covered hiring roles and platform capabilities">
-          <div className="marquee-row marquee-row-fwd">
-            {[...MARQUEE_ROW_1, ...MARQUEE_ROW_1].map((item, idx) => (
-              <span key={`r1-${idx}`} className="marquee-pill">
-                <span className="marquee-pill-dot" aria-hidden="true" />
-                {item}
-              </span>
-            ))}
-          </div>
-          <div className="marquee-row marquee-row-rev">
-            {[...MARQUEE_ROW_2, ...MARQUEE_ROW_2].map((item, idx) => (
-              <span key={`r2-${idx}`} className="marquee-pill">
-                <span className="marquee-pill-dot" style={{ background: "#10b981" }} aria-hidden="true" />
-                {item}
-              </span>
-            ))}
           </div>
         </section>
 
