@@ -2,59 +2,59 @@ import { useEffect, useState } from "react";
 import VerityLogo from "./components/Logo";
 
 const BASE = (import.meta.env.VITE_API_URL || "").replace(/\/+$/, "");
-const MESSAGES = [
-  "Connecting to your workspace...",
-  "Preparing workspace services...",
-  "Connecting to the database...",
-  "Almost ready...",
-];
 
 export default function Splash({ children }) {
-  const [ready, setReady] = useState(false);
+  const [ready, setReady] = useState(() => {
+    try {
+      return sessionStorage.getItem("verity_splashed") === "1";
+    } catch {
+      return false;
+    }
+  });
   const [fading, setFading] = useState(false);
-  const [msg, setMsg] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
-    const timer = setInterval(
-      () => setMsg((m) => Math.min(m + 1, MESSAGES.length - 1)),
-      8000
-    );
 
-    async function waitForServer() {
-      if (!BASE) {
-        setReady(true);
-        return;
-      }
-      let dbWait = 0;
-      while (!cancelled) {
+    // Warm the backend silently in the background without blocking the UI
+    async function warmBackend() {
+      if (!BASE) return;
+      for (let i = 0; i < 10 && !cancelled; i++) {
         try {
           const ctrl = new AbortController();
-          const t = setTimeout(() => ctrl.abort(), 90000);
+          const t = setTimeout(() => ctrl.abort(), 12000);
           const r = await fetch(`${BASE}/api/health`, { signal: ctrl.signal });
           clearTimeout(t);
           if (r.ok) {
             const d = await r.json().catch(() => null);
-            if (d?.backend === "up") {
-              if (d.db === "up" || dbWait >= 5) break;
-              dbWait++;
-            }
+            if (d?.backend === "up" && d?.db === "up") return;
           }
         } catch {}
-        await new Promise((res) => setTimeout(res, 2000));
+        await new Promise((res) => setTimeout(res, 3000));
       }
-      if (cancelled) return;
-      clearInterval(timer);
-      setFading(true);
-      setTimeout(() => setReady(true), 420);
     }
+    warmBackend();
 
-    waitForServer();
+    if (ready) return () => { cancelled = true; };
+
+    const fadeTimer = setTimeout(() => {
+      if (cancelled) return;
+      setFading(true);
+      try {
+        sessionStorage.setItem("verity_splashed", "1");
+      } catch {}
+    }, 950);
+
+    const doneTimer = setTimeout(() => {
+      if (!cancelled) setReady(true);
+    }, 1350);
+
     return () => {
       cancelled = true;
-      clearInterval(timer);
+      clearTimeout(fadeTimer);
+      clearTimeout(doneTimer);
     };
-  }, []);
+  }, [ready]);
 
   if (ready) return children;
 
@@ -65,7 +65,7 @@ export default function Splash({ children }) {
         <span className="brand splash-brand">Verity</span>
       </div>
       <div className="splash-beam" aria-hidden="true" />
-      <p className="muted splash-copy">{MESSAGES[msg]}</p>
+      <p className="muted splash-copy">Loading Verity...</p>
     </main>
   );
 }

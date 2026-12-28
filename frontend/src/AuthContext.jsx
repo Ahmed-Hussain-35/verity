@@ -9,14 +9,37 @@ export function AuthProvider({ children }) {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    let cancelled = false;
     if (!localStorage.getItem("verity_token")) {
       setLoading(false);
       return;
     }
-    api("/api/auth/me")
-      .then((d) => setUser(d.user))
-      .catch(() => localStorage.removeItem("verity_token"))
-      .finally(() => setLoading(false));
+
+    async function loadMe() {
+      for (let attempt = 0; attempt < 8 && !cancelled; attempt++) {
+        try {
+          const d = await api("/api/auth/me");
+          if (!cancelled) {
+            setUser(d.user);
+            setLoading(false);
+          }
+          return;
+        } catch (err) {
+          if (err?.status === 401 || err?.status === 403) {
+            localStorage.removeItem("verity_token");
+            break;
+          }
+          // Retry silently if backend is still waking up (502/503/network error)
+          await new Promise((res) => setTimeout(res, 3000));
+        }
+      }
+      if (!cancelled) setLoading(false);
+    }
+
+    loadMe();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   function saveSession(data) {
