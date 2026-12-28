@@ -1213,7 +1213,80 @@ export default function InterviewRoom() {
       <main className="interview-center-stage">
         {current ? (
           <div className={`card glass-card room-card-hero stack cinema-stage ${aiState === "listening" ? "cinema-listening" : ""}`}>
+            <div key={current._id} className="room-question-dock q-morph">
+              <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
+                <div className="round-title" style={{ margin: 0 }}>{ROUND_LABEL[current.round]}</div>
+                <div className="round-stepper">
+                  {["hr", "technical", "behavioral"]
+                    .filter((r) => interview.questions.some((q) => q.round === r))
+                    .map((r) => {
+                      const rQs = interview.questions.filter((q) => q.round === r);
+                      const allDone = rQs.every((q) => q.answered);
+                      const isCurr = current.round === r;
+                      return (
+                        <span
+                          key={r}
+                          className={`step-pill ${allDone ? "done" : isCurr ? "current" : ""}`}
+                        >
+                          {r === "hr" ? "HR" : r === "technical" ? "Technical" : "Behavioral"}
+                        </span>
+                      );
+                    })}
+                </div>
+              </div>
+              <h2 className="q-text" style={{ margin: "6px 0 0" }}>{current.text}</h2>
+            </div>
+
+            {roundBanner && (
+              <div className="round-banner" role="status">
+                <strong>{roundBanner}</strong>
+                <button
+                  type="button"
+                  className="btn ghost small-btn"
+                  onClick={() => setRoundBanner("")}
+                >
+                  Dismiss
+                </button>
+              </div>
+            )}
+
             <div className={`interview-split-stage stage-enlarged ${proctorEnabled ? "" : "single"}`}>
+              {proctorEnabled && !sessionEnded && (
+                <div className="stage-tile stage-tile-enlarged">
+                  <div className="stage-tile-head">
+                    <span className="kicker">Your Camera</span>
+                  </div>
+                  <ErrorBoundary
+                    title="Camera monitor"
+                    fallback={(err, retry) => (
+                      <div className="stack" style={{ padding: 14, width: "100%" }}>
+                        <p className="muted small" style={{ margin: 0 }}>
+                          Camera proctoring paused ({err?.message || "device error"}). Voice interview and End Interview remain unaffected.
+                        </p>
+                        <button
+                          type="button"
+                          className="btn ghost small-btn"
+                          onClick={() => {
+                            setCameraRetryKey((k) => k + 1);
+                            retry();
+                          }}
+                        >
+                          Reconnect camera
+                        </button>
+                      </div>
+                    )}
+                  >
+                    <ProctorMonitor
+                      variant="stage"
+                      retryKey={cameraRetryKey}
+                      onStatusChange={onProctorStatus}
+                      onEvent={onProctorEvent}
+                      onSnapshot={onProctorSnapshot}
+                    />
+                  </ErrorBoundary>
+                </div>
+              )}
+
               <div className="stage-tile stage-tile-enlarged">
                 <div className="stage-tile-head">
                   <span className="kicker">Verity AI</span>
@@ -1310,121 +1383,49 @@ export default function InterviewRoom() {
                   )}
                 </ErrorBoundary>
               </div>
-
-              {proctorEnabled && !sessionEnded && (
-                <div className="stage-tile stage-tile-enlarged">
-                  <div className="stage-tile-head">
-                    <span className="kicker">Your Camera</span>
-                  </div>
-                  <ErrorBoundary
-                    title="Camera monitor"
-                    fallback={(err, retry) => (
-                      <div className="stack" style={{ padding: 14, width: "100%" }}>
-                        <p className="muted small" style={{ margin: 0 }}>
-                          Camera proctoring paused ({err?.message || "device error"}). Voice interview and End Interview remain unaffected.
-                        </p>
-                        <button
-                          type="button"
-                          className="btn ghost small-btn"
-                          onClick={() => {
-                            setCameraRetryKey((k) => k + 1);
-                            retry();
-                          }}
-                        >
-                          Reconnect camera
-                        </button>
-                      </div>
-                    )}
-                  >
-                    <ProctorMonitor
-                      variant="stage"
-                      retryKey={cameraRetryKey}
-                      onStatusChange={onProctorStatus}
-                      onEvent={onProctorEvent}
-                      onSnapshot={onProctorSnapshot}
-                    />
-                  </ErrorBoundary>
-                </div>
-              )}
             </div>
 
-            {roundBanner && (
-              <div className="round-banner" role="status">
-                <strong>{roundBanner}</strong>
-                <button
-                  type="button"
-                  className="btn ghost small-btn"
-                  onClick={() => setRoundBanner("")}
-                >
-                  Dismiss
-                </button>
+            {current.round === "technical" && (
+              <div className="room-code-dock stack" style={{ gap: 6 }}>
+                <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
+                  <label className="small muted" style={{ margin: 0 }}>
+                    Code / SQL / Written Technical Answer (speak aloud OR type &amp; submit directly for coding problems)
+                  </label>
+                  <span className="muted small" style={{ margin: 0 }}>
+                    Time budget: {Math.round(questionBudgetSec / 60)} min · Silence timer pauses while typing
+                  </span>
+                </div>
+                <textarea
+                  rows={6}
+                  className="mono"
+                  style={{ fontSize: "0.88rem", lineHeight: 1.45, marginBottom: 0 }}
+                  placeholder="// Type your code snippet, SQL query, algorithm, or written technical answer here..."
+                  value={codeSnippet}
+                  onPaste={(e) => {
+                    if (proctorEnabled) {
+                      e.preventDefault();
+                      toast("Pasting external code/text is disabled in the technical editor.", "error");
+                    }
+                  }}
+                  onChange={(e) => {
+                    setCodeSnippet(e.target.value);
+                    scratchTypingUntilRef.current = Date.now() + 4500;
+                  }}
+                />
+                {effectiveVoiceMode && codeSnippet.trim().length > 0 && (
+                  <div className="actions" style={{ justifyContent: "flex-end" }}>
+                    <button
+                      type="button"
+                      className="btn ghost small-btn"
+                      disabled={busy}
+                      onClick={submitTechnicalWritten}
+                    >
+                      {busy ? "Evaluating..." : "Submit written code / answer →"}
+                    </button>
+                  </div>
+                )}
               </div>
             )}
-
-            <div key={current._id} className="room-question-dock q-morph">
-              <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
-                <div className="round-title" style={{ margin: 0 }}>{ROUND_LABEL[current.round]}</div>
-                <div className="round-stepper">
-                  {["hr", "technical", "behavioral"]
-                    .filter((r) => interview.questions.some((q) => q.round === r))
-                    .map((r) => {
-                      const rQs = interview.questions.filter((q) => q.round === r);
-                      const allDone = rQs.every((q) => q.answered);
-                      const isCurr = current.round === r;
-                      return (
-                        <span
-                          key={r}
-                          className={`step-pill ${allDone ? "done" : isCurr ? "current" : ""}`}
-                        >
-                          {r === "hr" ? "HR" : r === "technical" ? "Technical" : "Behavioral"}
-                        </span>
-                      );
-                    })}
-                </div>
-              </div>
-              <h2 className="q-text" style={{ margin: "6px 0 0" }}>{current.text}</h2>
-              {current.round === "technical" && (
-                <div className="stack" style={{ marginTop: 12, gap: 6 }}>
-                  <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
-                    <label className="small muted" style={{ margin: 0 }}>
-                      Code / SQL / Written Technical Answer (speak aloud OR type &amp; submit directly for coding problems)
-                    </label>
-                    <span className="muted small" style={{ margin: 0 }}>
-                      Time budget: {Math.round(questionBudgetSec / 60)} min · Silence timer pauses while typing
-                    </span>
-                  </div>
-                  <textarea
-                    rows={6}
-                    className="mono"
-                    style={{ fontSize: "0.88rem", lineHeight: 1.45, marginBottom: 0 }}
-                    placeholder="// Type your code snippet, SQL query, algorithm, or written technical answer here..."
-                    value={codeSnippet}
-                    onPaste={(e) => {
-                      if (proctorEnabled) {
-                        e.preventDefault();
-                        toast("Pasting external code/text is disabled in the technical editor.", "error");
-                      }
-                    }}
-                    onChange={(e) => {
-                      setCodeSnippet(e.target.value);
-                      scratchTypingUntilRef.current = Date.now() + 4500;
-                    }}
-                  />
-                  {effectiveVoiceMode && codeSnippet.trim().length > 0 && (
-                    <div className="actions" style={{ justifyContent: "flex-end" }}>
-                      <button
-                        type="button"
-                        className="btn ghost small-btn"
-                        disabled={busy}
-                        onClick={submitTechnicalWritten}
-                      >
-                        {busy ? "Evaluating..." : "Submit written code / answer →"}
-                      </button>
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
           </div>
         ) : (
           <div className="card">

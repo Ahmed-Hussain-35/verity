@@ -69,29 +69,15 @@ export default function CandidateHome() {
   const loadHistory = () => api("/api/interviews").then(setHistory).catch((e) => setError(e.message));
   const loadApps = () => api("/api/applications/mine").then(setApps).catch((e) => setError(e.message));
 
-  async function markDecisionSeen(applicationId) {
-    try {
-      await api("/api/applications/mine/mark-seen", {
-        method: "POST",
-        body: applicationId ? { applicationId } : {},
-      });
-      setApps((prev) =>
-        prev.map((a) =>
-          !applicationId || a._id === applicationId
-            ? { ...a, decision: { ...(a.decision || {}), seenByCandidate: true } }
-            : a
-        )
-      );
-      window.dispatchEvent(new Event("verity-updates-changed"));
-    } catch {}
-  }
-
   useEffect(() => {
     Promise.all([
       api("/api/jobs").then(setJobs).catch((e) => setError(e.message)),
       loadHistory(),
       loadApps(),
     ]).finally(() => setLoading(false));
+    const syncApps = () => loadApps();
+    window.addEventListener("verity-updates-changed", syncApps);
+    return () => window.removeEventListener("verity-updates-changed", syncApps);
   }, []);
 
   const appByJob = {};
@@ -188,14 +174,6 @@ export default function CandidateHome() {
     );
   }
 
-  const decisionHighlights = apps.filter(
-    (a) =>
-      a.decision?.seenByCandidate === false &&
-      (a.status === "shortlisted" ||
-        a.status === "rejected" ||
-        (a.status === "eligible" && (a.retakeCount || 0) > 0))
-  );
-
   return (
     <div className="page page-wide">
       <Topbar />
@@ -222,79 +200,6 @@ export default function CandidateHome() {
       </div>
 
       {error && <div className="error">{error}</div>}
-
-      {decisionHighlights.length > 0 && (
-        <div className="card glass-card stack fade-in" style={{ borderColor: "rgba(5, 150, 105, 0.35)" }}>
-          <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
-            <div className="round-title" style={{ margin: 0 }}>New Hiring Decision Updates</div>
-            <button type="button" className="btn ghost small-btn" onClick={() => markDecisionSeen()}>
-              Dismiss all
-            </button>
-          </div>
-          {decisionHighlights.map((a) => {
-            const company = a.job?.company || "The hiring team";
-            const title = a.job?.title || "this role";
-            const shortlisted = a.status === "shortlisted";
-            const isRetake = a.status === "eligible" && (a.retakeCount || 0) > 0;
-            return (
-              <div
-                key={a._id}
-                className={shortlisted || isRetake ? "ok-box stack" : "stat-box stack"}
-                style={{ margin: 0, padding: "14px 16px" }}
-              >
-                <div className="row" style={{ justifyContent: "space-between", alignItems: "flex-start" }}>
-                  <div>
-                    <strong style={{ fontSize: "1.02rem" }}>
-                      {shortlisted
-                        ? `Congratulations! ${company} has shortlisted you for ${title}`
-                        : isRetake
-                        ? `Retake Approved (${company} · ${title})`
-                        : `Application update from ${company} (${title})`}
-                    </strong>
-                    {a.decision?.candidateMessage && (
-                      <p style={{ margin: "6px 0 0" }}>{a.decision.candidateMessage}</p>
-                    )}
-                    {isRetake && (
-                      <div className="actions" style={{ marginTop: 10 }}>
-                        <Link className="btn small-btn" to={`/lobby/${a._id}`}>
-                          Start Retake Attempt #{(a.retakeCount || 0) + 1} →
-                        </Link>
-                      </div>
-                    )}
-                    {a.decision?.contactEmail && (
-                      <div className="actions" style={{ marginTop: 10 }}>
-                        <a
-                          className="btn small-btn"
-                          href={`mailto:${encodeURIComponent(a.decision.contactEmail)}?subject=${encodeURIComponent(`Next steps: ${title} at ${company}`)}`}
-                        >
-                          Contact {a.decision.contactEmail}
-                        </a>
-                        <button
-                          type="button"
-                          className="btn ghost small-btn"
-                          onClick={() => {
-                            navigator.clipboard?.writeText(a.decision.contactEmail);
-                            toast("Recruiter email copied", "ok");
-                          }}
-                        >
-                          Copy email
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                  <button
-                    type="button"
-                    className="btn ghost small-btn"
-                    onClick={() => markDecisionSeen(a._id)}
-                  >
-                    Mark read
-                  </button>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      )}
 
       {tab === "jobs" && (
         <div className="card glass-card stack fade-in">
@@ -380,7 +285,6 @@ export default function CandidateHome() {
                   </div>
                   <div className="muted small" style={{ marginTop: 4 }}>
                     Resume match {a.match?.score ?? 0}% · Applied {dateOf(a.createdAt)}
-                    {a.decision?.decidedAt ? ` · Updated ${dateOf(a.decision.decidedAt)}` : ""}
                     {(a.retakeCount > 0 || a.interviewProgress) && (
                       <>
                         {" "}· Attempt {(a.retakeCount || 0) + 1} / 4
@@ -390,54 +294,6 @@ export default function CandidateHome() {
                       </>
                     )}
                   </div>
-                  {a.retakeRequest?.pending && (
-                    <div className="muted small" style={{ marginTop: 4 }}>
-                      Retake request pending recruiter review: "{a.retakeRequest.reason}"
-                    </div>
-                  )}
-                  {!a.retakeRequest?.pending && a.retakeRequest?.declinedReason && (
-                    <div className="muted small" style={{ marginTop: 4 }}>
-                      Retake request declined: "{a.retakeRequest.declinedReason}"
-                    </div>
-                  )}
-                  {(a.status === "shortlisted" || a.status === "rejected") && (
-                    <div
-                      className={a.status === "shortlisted" ? "ok-box" : "stat-box"}
-                      style={{ marginTop: 8, marginBottom: 0, padding: "10px 12px" }}
-                    >
-                      <div className="small">
-                        <strong>
-                          {a.status === "shortlisted"
-                            ? `${a.job?.company || "Company"} shortlisted you:`
-                            : `${a.job?.company || "Company"} update:`}
-                        </strong>{" "}
-                        {a.decision?.candidateMessage ||
-                          (a.status === "shortlisted"
-                            ? "You have been shortlisted. The hiring team will reach out with next steps."
-                            : "We are moving forward with other candidates for this role.")}
-                      </div>
-                      {a.decision?.contactEmail && (
-                        <div className="actions" style={{ marginTop: 8 }}>
-                          <a
-                            className="btn small-btn"
-                            href={`mailto:${encodeURIComponent(a.decision.contactEmail)}?subject=${encodeURIComponent(`Next steps: ${a.job?.title || "Role"} at ${a.job?.company || ""}`)}`}
-                          >
-                            Reply to {a.decision.contactEmail}
-                          </a>
-                          <button
-                            type="button"
-                            className="btn ghost small-btn"
-                            onClick={() => {
-                              navigator.clipboard?.writeText(a.decision.contactEmail);
-                              toast("Recruiter email copied", "ok");
-                            }}
-                          >
-                            Copy email
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  )}
                 </div>
                 <div className="actions">
                   {a.status === "eligible" &&

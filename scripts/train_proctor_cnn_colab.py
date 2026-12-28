@@ -17,10 +17,22 @@ Google Colab Quickstart (select Runtime -> Change runtime type -> T4 GPU):
     !pip install -q torch torchvision mediapipe opencv-python-headless kagglehub onnx onnxruntime onnxscript
     !git clone -q https://github.com/Ahmed-Hussain-35/verity.git
 
-  Cell 2:
+  Cell 2 (Kaggle - authenticate first, then download):
     import kagglehub, os
-    os.environ["COLUMBIA_DIR"] = kagglehub.dataset_download("michaelzaki/columbia_gaze_data_se")
+    kagglehub.login()  # paste Kaggle username + API token from kaggle.com/settings
+    try:
+        os.environ["COLUMBIA_DIR"] = kagglehub.dataset_download("michaelzaki/columbia-gaze-data-se")
+    except Exception:
+        os.environ["COLUMBIA_DIR"] = kagglehub.dataset_download("michaelzaki/columbia_gaze_data_se")
     !python verity/scripts/train_proctor_cnn_colab.py
+
+  Alternative if Kaggle blocks you (official Columbia CAVE page -> upload zip to Drive):
+    1. Download "Columbia Gaze Data Set" from https://www.cs.columbia.edu/CAVE/databases/columbia_gaze/
+    2. Put the zip in Google Drive (e.g. MyDrive/Columbia_Gaze_Data_Set.zip)
+    3. Mount Drive in Colab and run:
+       from google.colab import drive; drive.mount("/content/drive")
+       import os; os.environ["COLUMBIA_ZIP"] = "/content/drive/MyDrive/Columbia_Gaze_Data_Set.zip"
+       !python verity/scripts/train_proctor_cnn_colab.py
 
   Cell 3:
     from google.colab import files
@@ -50,7 +62,7 @@ BATCH_SIZE = int(os.environ.get("PROCTOR_BATCH_SIZE", "64"))
 LR = float(os.environ.get("PROCTOR_LR", "4e-4"))
 
 COLUMBIA_DIR = os.environ.get("COLUMBIA_DIR", "")
-CUSTOM_DIR = os.environ.get("CUSTOM_DIR", "")
+COLUMBIA_ZIP = os.environ.get("COLUMBIA_ZIP", "")
 OUT_ONNX = os.environ.get("OUT_ONNX", "./verity_proctor_cnn.onnx")
 OUT_META = os.environ.get("OUT_META", "./verity_proctor_meta.json")
 
@@ -366,10 +378,20 @@ def export_onnx_and_verify(net, onnx_path):
 
 def main():
     seed_everything(42)
-    if not COLUMBIA_DIR:
-        raise SystemExit("Set COLUMBIA_DIR to the downloaded Columbia Gaze path before running.")
+    columbia_dir = COLUMBIA_DIR
+    zip_path = COLUMBIA_ZIP or (columbia_dir if columbia_dir and os.path.isfile(columbia_dir) and columbia_dir.lower().endswith(".zip") else "")
+    if zip_path and os.path.isfile(zip_path):
+        import zipfile
+        extract_dir = "/content/columbia_gaze_extracted" if os.path.isdir("/content") else "./columbia_gaze_extracted"
+        if not os.path.isdir(extract_dir) or not os.listdir(extract_dir):
+            print(f"[zip] Extracting {zip_path} -> {extract_dir} ...")
+            with zipfile.ZipFile(zip_path, "r") as zf:
+                zf.extractall(extract_dir)
+        columbia_dir = extract_dir
+    if not columbia_dir or not os.path.isdir(columbia_dir):
+        raise SystemExit("Set COLUMBIA_DIR (folder) or COLUMBIA_ZIP (.zip path) before running.")
 
-    curr, base, labels, subjects = load_columbia_pairs(COLUMBIA_DIR)
+    curr, base, labels, subjects = load_columbia_pairs(columbia_dir)
     if len(labels) < 100:
         raise SystemExit(f"Insufficient aligned samples ({len(labels)}). Check COLUMBIA_DIR path.")
 
