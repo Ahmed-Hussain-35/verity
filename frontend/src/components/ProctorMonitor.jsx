@@ -1,7 +1,7 @@
 import { memo, useEffect, useRef, useState } from "react";
 import { startProctoring } from "../utils/proctor";
 
-const ProctorMonitor = memo(function ProctorMonitor({ onStatusChange, onEvent }) {
+const ProctorMonitor = memo(function ProctorMonitor({ onStatusChange, onEvent, variant = "bar" }) {
   const videoRef = useRef(null);
   const canvasRef = useRef(null);
   const warnTimerRef = useRef(null);
@@ -52,13 +52,13 @@ const ProctorMonitor = memo(function ProctorMonitor({ onStatusChange, onEvent })
   }, [onEvent, onStatusChange]);
 
   return (
-    <div className="card proctor-bar">
-      <div className="proctor-stage">
+    <div className={variant === "stage" ? "proctor-stage-card" : "card proctor-bar"}>
+      <div className={variant === "stage" ? "proctor-stage proctor-stage-large" : "proctor-stage"}>
         <video ref={videoRef} className="proctor-video" autoPlay muted playsInline />
         <canvas ref={canvasRef} className="proctor-canvas" />
       </div>
-      <div className="stack" style={{ flex: 1, minWidth: 200 }}>
-        <div className="row" style={{ alignItems: "center", gap: 8 }}>
+      <div className="stack" style={variant === "stage" ? { width: "100%", gap: 8 } : { flex: 1, minWidth: 200 }}>
+        <div className="row" style={{ alignItems: "center", gap: 8, justifyContent: variant === "stage" ? "space-between" : "flex-start" }}>
           <span className="chip">
             <span
               className={`status-dot ${

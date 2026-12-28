@@ -10,7 +10,9 @@ export default function Profile() {
   const { confirm, promptModal, toast } = useUI();
   const navigate = useNavigate();
 
+  const [editing, setEditing] = useState(false);
   const [tab, setTab] = useState("info"); // info | resume | security | privacy
+  const [history, setHistory] = useState([]);
   const [form, setForm] = useState({
     name: "",
     headline: "",
@@ -33,7 +35,10 @@ export default function Profile() {
 
   useEffect(() => {
     refreshUser().catch(() => {});
-  }, []);
+    if (user?.role === "candidate") {
+      api("/api/interviews").then(setHistory).catch(() => {});
+    }
+  }, [user?.role]);
 
   useEffect(() => {
     if (!user) return;
@@ -89,6 +94,7 @@ export default function Profile() {
       });
       setUser(res.user);
       toast("Profile saved", "ok");
+      setEditing(false);
     } catch (err) {
       toast(err.message, "error");
     } finally {
@@ -204,27 +210,58 @@ export default function Profile() {
   }
 
   const savedName = user?.profile?.savedResumeName;
+  const p = user?.profile || {};
+  const initials = (user?.name || "V")
+    .split(/\s+/)
+    .map((x) => x[0])
+    .join("")
+    .slice(0, 2)
+    .toUpperCase();
 
   return (
     <div className="page page-wide">
       <Topbar />
 
-      <div className="card glass-card">
-        <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
-          <div>
-            <h2 style={{ margin: "0 0 4px" }}>{user?.name}</h2>
-            <div className="muted small" style={{ margin: 0 }}>
-              {user?.email} · {user?.role}
-              {user?.hasGoogle ? " · Google linked" : ""}
+      <div className="card glass-card profile-hero-card">
+        <div className="row" style={{ justifyContent: "space-between", alignItems: "center", gap: 18 }}>
+          <div className="row" style={{ alignItems: "center", gap: 18 }}>
+            <div className="profile-avatar-lg">{initials}</div>
+            <div className="stack" style={{ gap: 4 }}>
+              <div className="row" style={{ alignItems: "center", gap: 10 }}>
+                <h2 style={{ margin: 0 }}>{user?.name}</h2>
+                <span className="chip accent">{user?.role}</span>
+              </div>
+              {p.headline && <div style={{ color: "var(--text)", fontSize: "0.96rem" }}>{p.headline}</div>}
+              <div className="muted small" style={{ margin: 0 }}>
+                {user?.email}
+                {p.location ? ` · ${p.location}` : ""}
+                {p.company && user?.role === "recruiter" ? ` · ${p.company}` : ""}
+                {p.education && user?.role === "candidate" ? ` · ${p.education}` : ""}
+              </div>
             </div>
           </div>
-          <div className="tab-strip">
+
+          <div className="actions">
+            {editing ? (
+              <button type="button" className="btn ghost small-btn" onClick={() => setEditing(false)}>
+                ← Back to profile
+              </button>
+            ) : (
+              <button type="button" className="btn small-btn" onClick={() => { setTab("info"); setEditing(true); }}>
+                Edit profile
+              </button>
+            )}
+          </div>
+        </div>
+
+        {editing && (
+          <div className="tab-strip" style={{ marginTop: 18, marginBottom: 0 }}>
             <button type="button" className={`tab-btn ${tab === "info" ? "active" : ""}`} onClick={() => setTab("info")}>
               Profile Info
             </button>
             {user?.role === "candidate" && (
               <button type="button" className={`tab-btn ${tab === "resume" ? "active" : ""}`} onClick={() => setTab("resume")}>
-                Saved Resume
+                Saved Résumé
               </button>
             )}
             <button type="button" className={`tab-btn ${tab === "security" ? "active" : ""}`} onClick={() => setTab("security")}>
@@ -234,10 +271,141 @@ export default function Profile() {
               Account &amp; Privacy
             </button>
           </div>
-        </div>
+        )}
       </div>
 
-      {tab === "info" && (
+      {!editing && (
+        <div className="stack fade-in" style={{ gap: 18 }}>
+          {p.bio && (
+            <div className="card glass-card">
+              <div className="round-title" style={{ marginTop: 0 }}>About</div>
+              <p style={{ margin: 0 }}>{p.bio}</p>
+            </div>
+          )}
+
+          {user?.role === "candidate" && (
+            <>
+              <div className="card glass-card">
+                <div className="row" style={{ justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
+                  <div className="round-title" style={{ margin: 0 }}>Skills &amp; Interests</div>
+                  <button type="button" className="btn ghost small-btn" onClick={() => { setTab("info"); setEditing(true); }}>
+                    Update skills
+                  </button>
+                </div>
+                {(p.skills || []).length > 0 ? (
+                  <div className="chips" style={{ margin: 0 }}>
+                    {p.skills.map((s) => <span className="chip" key={s}>{s}</span>)}
+                  </div>
+                ) : (
+                  <p className="muted small" style={{ margin: 0 }}>No skills added yet.</p>
+                )}
+              </div>
+
+              <div className="card glass-card">
+                <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
+                  <div>
+                    <div className="round-title" style={{ marginTop: 0 }}>Saved Résumé</div>
+                    <div style={{ fontWeight: 500 }}>{savedName || "No default résumé uploaded yet"}</div>
+                  </div>
+                  <div className="actions">
+                    {savedName && (
+                      <button type="button" className="btn ghost small-btn" disabled={resumeBusy} onClick={openSavedResume}>
+                        Preview / Download
+                      </button>
+                    )}
+                    <button type="button" className="btn ghost small-btn" onClick={() => { setTab("resume"); setEditing(true); }}>
+                      {savedName ? "Replace" : "Upload résumé"}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </>
+          )}
+
+          <div className="card glass-card">
+            <div className="round-title" style={{ marginTop: 0 }}>Social Links</div>
+            <div className="social-grid two-by-two">
+              <div className="stat-box">
+                <div className="muted small">Email</div>
+                <span className="small">{user?.email}</span>
+              </div>
+              <div className="stat-box">
+                <div className="muted small">LinkedIn</div>
+                {p.links?.linkedin ? (
+                  <a href={p.links.linkedin} target="_blank" rel="noreferrer">View profile →</a>
+                ) : (
+                  <span className="muted small">Not connected</span>
+                )}
+              </div>
+              {user?.role === "candidate" && (
+                <div className="stat-box">
+                  <div className="muted small">GitHub</div>
+                  {p.links?.github ? (
+                    <a href={p.links.github} target="_blank" rel="noreferrer">View profile →</a>
+                  ) : (
+                    <span className="muted small">Not connected</span>
+                  )}
+                </div>
+              )}
+              <div className="stat-box">
+                <div className="muted small">{user?.role === "recruiter" ? "Company website" : "Portfolio"}</div>
+                {p.links?.portfolio ? (
+                  <a href={p.links.portfolio} target="_blank" rel="noreferrer">Visit link →</a>
+                ) : (
+                  <span className="muted small">Not connected</span>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {user?.role === "candidate" && (
+            <div className="card glass-card">
+              <div className="row" style={{ justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+                <div>
+                  <div className="round-title" style={{ margin: 0 }}>Interview History</div>
+                  <div className="muted small">{history.length} interviews completed</div>
+                </div>
+                <Link className="btn small-btn" to="/">Practice New Interview</Link>
+              </div>
+              {history.length === 0 ? (
+                <p className="muted small" style={{ margin: 0 }}>No interviews recorded yet.</p>
+              ) : (
+                history.slice(0, 8).map((iv) => (
+                  <div className="history-row" key={iv._id}>
+                    <Link to={iv.status === "completed" ? `/interview/${iv._id}/report` : `/interview/${iv._id}`} className="row" style={{ justifyContent: "space-between", alignItems: "center", width: "100%" }}>
+                      <div>
+                        <strong>{iv.role}</strong>{" "}
+                        {iv.isPractice && <span className="tag">Practice</span>}
+                        <div className="muted small">
+                          {new Date(iv.createdAt).toLocaleString()}
+                        </div>
+                      </div>
+                      <span className={`chip ${iv.status === "completed" ? (iv.canViewReport ? "ok" : "accent") : ""}`}>
+                        {iv.status === "completed"
+                          ? iv.canViewReport
+                            ? "View Feedback →"
+                            : "Submitted"
+                          : "In progress →"}
+                      </span>
+                    </Link>
+                  </div>
+                ))
+              )}
+            </div>
+          )}
+
+          <div className="row" style={{ justifyContent: "flex-end", gap: 10 }}>
+            <button type="button" className="btn ghost small-btn" onClick={() => { setTab("security"); setEditing(true); }}>
+              Password &amp; Security
+            </button>
+            <button type="button" className="btn ghost danger small-btn" onClick={() => { setTab("privacy"); setEditing(true); }}>
+              Account &amp; Privacy
+            </button>
+          </div>
+        </div>
+      )}
+
+      {editing && tab === "info" && (
         <form className="card glass-card stack fade-in" onSubmit={saveProfile}>
           <div className="round-title" style={{ marginTop: 0 }}>Profile details</div>
           <div className="two-col">
@@ -298,7 +466,7 @@ export default function Profile() {
         </form>
       )}
 
-      {tab === "resume" && user?.role === "candidate" && (
+      {editing && tab === "resume" && user?.role === "candidate" && (
         <div className="card glass-card stack fade-in">
           <div className="round-title" style={{ marginTop: 0 }}>Saved default resume</div>
           <p className="muted small" style={{ margin: 0 }}>
@@ -328,7 +496,7 @@ export default function Profile() {
         </div>
       )}
 
-      {tab === "security" && (
+      {editing && tab === "security" && (
         <form className="card glass-card stack fade-in" onSubmit={changePassword}>
           <div className="round-title" style={{ marginTop: 0 }}>
             {user?.hasPassword ? "Change password" : "Set an email password"}
@@ -357,7 +525,7 @@ export default function Profile() {
         </form>
       )}
 
-      {tab === "privacy" && (
+      {editing && tab === "privacy" && (
         <div className="card glass-card danger-zone stack fade-in">
           <div className="round-title" style={{ marginTop: 0, color: "var(--danger)" }}>
             Account &amp; privacy controls

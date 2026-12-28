@@ -4,13 +4,16 @@ import { api } from "../api";
 import { useAuth } from "../AuthContext";
 import Topbar from "../components/Topbar";
 import PublicNav from "../components/PublicNav";
+import PublicFooter from "../components/PublicFooter";
 import ApplyModal from "../components/ApplyModal";
+import { useIsMobile } from "../utils/device";
 
 const ROUND_LABEL = { hr: "HR", technical: "Technical", behavioral: "Behavioral" };
 
 export default function JobPublic() {
   const { idOrCode } = useParams();
   const { user } = useAuth();
+  const isMobile = useIsMobile();
   const [job, setJob] = useState(null);
   const [myApp, setMyApp] = useState(null);
   const [showApply, setShowApply] = useState(false);
@@ -44,94 +47,127 @@ export default function JobPublic() {
   }
   if (!job) return <p className="muted center">Loading job...</p>;
 
+  function renderAction() {
+    if (!user) {
+      return (
+        <Link className="btn" style={{ width: "100%" }} to={`/login?mode=register&next=/jobs/${job._id}`}>
+          Sign up / Log in to apply →
+        </Link>
+      );
+    }
+    if (user.role !== "candidate") {
+      return (
+        <Link className="btn ghost" style={{ width: "100%" }} to="/">
+          Manage in recruiter dashboard
+        </Link>
+      );
+    }
+    if (myApp?.status === "eligible") {
+      if (isMobile) {
+        return (
+          <div className="error" style={{ marginBottom: 0 }}>
+            Eligible for interview. Switch to a desktop or laptop browser to start the proctored session.
+          </div>
+        );
+      }
+      return (
+        <Link className="btn" style={{ width: "100%" }} to={`/lobby/${myApp._id}`}>
+          Start interview →
+        </Link>
+      );
+    }
+    if (myApp && myApp.status !== "resume_rejected") {
+      return <span className="chip ok">Already applied ({myApp.status})</span>;
+    }
+    return (
+      <button className="btn" style={{ width: "100%" }} onClick={() => setShowApply(true)}>
+        {myApp?.status === "resume_rejected" ? "Apply with updated résumé" : "Apply now →"}
+      </button>
+    );
+  }
+
   return (
-    <div className={user ? "page" : "landing-shell"}>
+    <div className={user ? "page page-wide" : "landing-shell"}>
       {!user && <PublicNav />}
-      <div className={user ? "" : "page"}>
+      <div className={user ? "" : "page page-wide"}>
         {user && <Topbar />}
 
-        <div className="card stack">
-        <Link className="muted small" to="/">← Back to {user ? "dashboard" : "home"}</Link>
-        <div className="row" style={{ justifyContent: "space-between", alignItems: "flex-start" }}>
-          <div>
-            <h1 style={{ margin: "0 0 4px" }}>{job.title}</h1>
-            <div className="muted">
-              {job.company} · {job.location} · {job.jobType}
+        <div className="job-detail-grid fade-in">
+          <div className="card glass-card stack">
+            <Link className="muted small" to={user ? "/" : "/roles"}>
+              ← Back to {user ? "dashboard" : "open roles"}
+            </Link>
+            <div className="row" style={{ justifyContent: "space-between", alignItems: "flex-start" }}>
+              <div>
+                <h1 style={{ margin: "0 0 6px" }}>{job.title}</h1>
+                <div className="muted">
+                  {job.company} · {job.location} · {job.jobType}
+                </div>
+              </div>
+              {job.joinCode && <span className="chip accent">Code: {job.joinCode}</span>}
+            </div>
+
+            <div>
+              <div className="round-title" style={{ marginTop: 4 }}>Job description</div>
+              <p style={{ whiteSpace: "pre-wrap", margin: "6px 0 0" }}>{job.description}</p>
+            </div>
+
+            {job.responsibilities && (
+              <div>
+                <div className="round-title">Responsibilities</div>
+                <p style={{ whiteSpace: "pre-wrap", margin: "6px 0 0" }}>{job.responsibilities}</p>
+              </div>
+            )}
+
+            {job.requirements && (
+              <div>
+                <div className="round-title">Requirements</div>
+                <p style={{ whiteSpace: "pre-wrap", margin: "6px 0 0" }}>{job.requirements}</p>
+              </div>
+            )}
+
+            <div>
+              <div className="round-title">Required skills</div>
+              <div className="chips" style={{ margin: "8px 0 0" }}>
+                {(job.skills || []).map((s) => (
+                  <span className="chip" key={s}>{s}</span>
+                ))}
+              </div>
             </div>
           </div>
-          {job.joinCode && <span className="chip accent">Code: {job.joinCode}</span>}
+
+          <aside className="card glass-card job-summary-card stack">
+            <div className="round-title" style={{ marginTop: 0 }}>Job summary</div>
+            <div className="summary-rows">
+              <div><span>Company</span><strong>{job.company}</strong></div>
+              <div><span>Location</span><strong>{job.location}</strong></div>
+              <div><span>Job type</span><strong>{job.jobType}</strong></div>
+              <div><span>Experience</span><strong>{job.experience}</strong></div>
+              <div><span>Match cutoff</span><strong>{job.atsCutoff}%</strong></div>
+              {job.minCgpa != null && <div><span>Min CGPA</span><strong>{job.minCgpa}</strong></div>}
+              {job.salary && <div><span>Compensation</span><strong>{job.salary}</strong></div>}
+              {job.openings > 1 && <div><span>Openings</span><strong>{job.openings}</strong></div>}
+              <div>
+                <span>Rounds</span>
+                <strong>{(job.interview?.rounds || []).map((r) => ROUND_LABEL[r] || r).join(" · ")}</strong>
+              </div>
+            </div>
+
+            <div style={{ marginTop: 6 }}>{renderAction()}</div>
+          </aside>
         </div>
 
-        <div className="chips" style={{ margin: 0 }}>
-          <span className="tag">Experience: {job.experience}</span>
-          <span className="tag">Match cutoff: {job.atsCutoff}%</span>
-          {job.minCgpa != null && <span className="tag">Min CGPA: {job.minCgpa}</span>}
-          {job.salary && <span className="tag">{job.salary}</span>}
-          {job.openings > 1 && <span className="tag">{job.openings} openings</span>}
-          <span className="tag">
-            Rounds: {(job.interview?.rounds || []).map((r) => ROUND_LABEL[r] || r).join(" + ")} ({job.interview?.mode})
-          </span>
-        </div>
-
-        <div>
-          <div className="round-title" style={{ marginTop: 4 }}>About this role</div>
-          <p style={{ whiteSpace: "pre-wrap", margin: "6px 0 0" }}>{job.description}</p>
-        </div>
-
-        {job.responsibilities && (
-          <div>
-            <div className="round-title">Responsibilities</div>
-            <p style={{ whiteSpace: "pre-wrap", margin: "6px 0 0" }}>{job.responsibilities}</p>
-          </div>
+        {showApply && (
+          <ApplyModal
+            job={job}
+            onClose={() => {
+              setShowApply(false);
+              loadMine();
+            }}
+          />
         )}
-
-        {job.requirements && (
-          <div>
-            <div className="round-title">Requirements</div>
-            <p style={{ whiteSpace: "pre-wrap", margin: "6px 0 0" }}>{job.requirements}</p>
-          </div>
-        )}
-
-        <div>
-          <div className="round-title">Required skills</div>
-          <div className="chips" style={{ margin: "6px 0 0" }}>
-            {(job.skills || []).map((s) => (
-              <span className="chip" key={s}>{s}</span>
-            ))}
-          </div>
-        </div>
-
-        <div className="actions" style={{ marginTop: 8 }}>
-          {!user ? (
-            <Link className="btn" to={`/login?mode=register&next=/jobs/${job._id}`}>
-              Sign up / Log in to apply
-            </Link>
-          ) : user.role === "candidate" ? (
-            myApp?.status === "eligible" ? (
-              <Link className="btn" to={`/lobby/${myApp._id}`}>Start interview</Link>
-            ) : myApp && myApp.status !== "resume_rejected" ? (
-              <span className="chip ok">Already applied ({myApp.status})</span>
-            ) : (
-              <button className="btn" onClick={() => setShowApply(true)}>
-                {myApp?.status === "resume_rejected" ? "Apply with updated resume" : "Apply now"}
-              </button>
-            )
-          ) : (
-            <Link className="btn ghost" to="/">Manage in recruiter dashboard</Link>
-          )}
-        </div>
       </div>
-
-      {showApply && (
-        <ApplyModal
-          job={job}
-          onClose={() => {
-            setShowApply(false);
-            loadMine();
-          }}
-        />
-      )}
-      </div>
+      {!user && <PublicFooter />}
     </div>
   );
 }

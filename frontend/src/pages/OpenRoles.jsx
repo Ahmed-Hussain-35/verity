@@ -3,6 +3,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { api } from "../api";
 import PublicNav from "../components/PublicNav";
 import PublicFooter from "../components/PublicFooter";
+import { useScrollReveal } from "../utils/useScrollReveal";
 
 export default function OpenRoles() {
   const navigate = useNavigate();
@@ -11,6 +12,8 @@ export default function OpenRoles() {
   const [search, setSearch] = useState("");
   const [typeFilter, setTypeFilter] = useState("all");
   const [code, setCode] = useState("");
+
+  useScrollReveal([loading]);
 
   useEffect(() => {
     api("/api/jobs/public")
@@ -44,9 +47,8 @@ export default function OpenRoles() {
       <main className="page-section">
         <div className="landing-inner">
           <div className="page-hero fade-in">
-            <span className="kicker">Careers &amp; Invites</span>
-            <h1 className="page-title">
-              Open <em>roles.</em>
+            <h1 className="page-title" style={{ marginTop: 0 }}>
+              Available <em>Jobs</em>
             </h1>
             <p className="hero-lead">
               Explore live positions hiring through Verity or enter a company invite code directly.
@@ -101,22 +103,34 @@ export default function OpenRoles() {
 
             <div className="job-grid">
               {visible.map((job) => (
-                <div className="job-card" key={job._id}>
-                  <h3>{job.title}</h3>
-                  <div className="muted small" style={{ margin: 0 }}>
-                    {job.company} · {job.location} · {job.jobType}
+                <Link className="job-card-link" to={`/jobs/${job._id}`} key={job._id}>
+                  <div className="job-card-head">
+                    <div>
+                      <h3 style={{ margin: 0 }}>{job.title}</h3>
+                      <div className="muted small">{job.company}</div>
+                    </div>
+                    <span className="company-monogram">
+                      {(job.company || "V").slice(0, 2).toUpperCase()}
+                    </span>
                   </div>
                   <p className="job-desc">{job.description}</p>
                   <div className="chips" style={{ margin: 0 }}>
+                    <span className="tag">{job.jobType}</span>
+                    <span className="tag">{job.experience}</span>
                     {job.salary && <span className="tag">{job.salary}</span>}
-                    {(job.skills || []).slice(0, 3).map((s) => (
+                    {(job.skills || []).slice(0, 2).map((s) => (
                       <span className="tag" key={s}>{s}</span>
                     ))}
                   </div>
-                  <div style={{ marginTop: "auto", paddingTop: 6 }}>
-                    <Link className="btn ghost small-btn" to={`/jobs/${job._id}`}>View role →</Link>
+                  <div className="job-card-foot">
+                    <span>{job.location}</span>
+                    <span>
+                      {job.createdAt
+                        ? `Posted ${new Date(job.createdAt).toLocaleDateString()}`
+                        : "View role →"}
+                    </span>
                   </div>
-                </div>
+                </Link>
               ))}
             </div>
           </div>

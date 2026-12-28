@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import PublicNav from "../components/PublicNav";
 import PublicFooter from "../components/PublicFooter";
+import { useScrollReveal } from "../utils/useScrollReveal";
 
 const WORKFLOWS = {
   candidates: [
@@ -42,6 +43,7 @@ const WORKFLOWS = {
 
 export default function Platform() {
   const [audience, setAudience] = useState("candidates");
+  useScrollReveal([audience]);
 
   return (
     <div className="landing-shell">
@@ -88,8 +90,8 @@ export default function Platform() {
             </div>
 
             <div className="steps-list">
-              {WORKFLOWS[audience].map((step) => (
-                <div className="step-row" key={step.num}>
+              {WORKFLOWS[audience].map((step, idx) => (
+                <div className="step-row reveal is-visible" key={`${audience}-${step.num}`}>
                   <span className="step-num">{step.num}</span>
                   <div>
                     <h3>{step.title}</h3>

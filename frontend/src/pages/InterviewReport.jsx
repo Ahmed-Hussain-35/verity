@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { api } from "../api";
+import VerityLogo from "../components/Logo";
 
 const ROUND_LABEL = {
   hr: "HR round",
@@ -25,7 +26,7 @@ export default function InterviewReport() {
     return (
       <div className="page">
         <div className="error">{error}</div>
-        <Link to="/">Back to your home</Link>
+        <Link to="/">Back to home</Link>
       </div>
     );
   if (!interview) return <p className="muted center">Loading report...</p>;
@@ -35,8 +36,8 @@ export default function InterviewReport() {
       <div className="page">
         <div className="card">
           <h2 style={{ marginTop: 0 }}>This interview is still in progress</h2>
-          <p className="muted">Your report appears here once you end the interview.</p>
-          <Link className="btn" to={`/interview/${id}`}>Continue interview</Link>
+          <p className="muted">Your feedback appears here once you finish the interview.</p>
+          <Link className="btn" to={`/interview/${id}`}>Continue interview →</Link>
         </div>
       </div>
     );
@@ -44,11 +45,14 @@ export default function InterviewReport() {
   if (interview.reportHidden)
     return (
       <div className="page">
-        <header className="topbar">
-          <span className="brand">Verity</span>
-          <Link className="btn ghost" to="/">Back to home</Link>
+        <header className="topbar sticky-nav">
+          <Link className="brand-link" to="/">
+            <VerityLogo size={26} />
+            <span className="brand">Verity</span>
+          </Link>
+          <Link className="btn ghost small-btn" to="/">← Back to dashboard</Link>
         </header>
-        <div className="card stack">
+        <div className="card glass-card stack">
           <div className="round-title" style={{ marginTop: 0 }}>Interview submitted</div>
           <h2 style={{ margin: 0 }}>{interview.jobTitle || interview.role}</h2>
           {interview.company && <div className="muted">{interview.company}</div>}
@@ -65,7 +69,12 @@ export default function InterviewReport() {
   const answered = interview.questions.filter((q) => q.transcript);
   const skipped = interview.questions.length - answered.length;
   const overall = avg(answered.map(scoreOf));
-  const confidence = avg(answered.map((q) => q.analysis?.confidence || 0));
+  const correctnessAvg = avg(answered.map((q) => q.scores?.correctness || 0));
+  const clarityAvg = avg(answered.map((q) => q.scores?.clarity || 0));
+  const depthAvg = avg(answered.map((q) => q.scores?.depth || 0));
+  const confidenceAvg = avg(answered.map((q) => q.analysis?.confidence || 0));
+
+  const strengths = [...new Set(answered.filter((q) => scoreOf(q) >= 3.5).map((q) => q.topic))];
   const weak = [...new Set(answered.filter((q) => scoreOf(q) < 3).map((q) => q.topic))];
   const unsure = [
     ...new Set(
@@ -74,76 +83,183 @@ export default function InterviewReport() {
         .map((q) => q.topic)
     ),
   ];
-  const rounds = ["hr", "technical", "behavioral"]
-    .map((key) => ({ key, qs: answered.filter((q) => q.round === key) }))
-    .filter((r) => r.qs.length);
+
+  const tier =
+    overall >= 3.8
+      ? { label: "Strong Performance", cls: "ok" }
+      : overall >= 2.6
+      ? { label: "Solid Foundation", cls: "accent" }
+      : { label: "Needs Improvement", cls: "warn" };
+
+  function exportCsv() {
+    const csvCell = (v) => {
+      let s = String(v ?? "");
+      if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
+      return `"${s.replace(/"/g, '""')}"`;
+    };
+    const header = ["Question #", "Round", "Topic", "Question", "Your Answer", "Correctness", "Clarity", "Depth", "Confidence", "WPM", "Feedback"];
+    const rows = answered.map((q, idx) => [
+      idx + 1,
+      q.round,
+      q.topic,
+      q.text,
+      q.transcript,
+      q.scores?.correctness ?? "",
+      q.scores?.clarity ?? "",
+      q.scores?.depth ?? "",
+      q.analysis?.confidence ?? "",
+      q.analysis?.wpm ?? "",
+      q.feedback || "",
+    ]);
+    const csv = [header, ...rows].map((r) => r.map(csvCell).join(",")).join("\r\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `feedback-${(interview.role || "interview").toLowerCase().replace(/[^a-z0-9]+/g, "-")}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+  }
+
+  const metrics = [
+    { label: "Correctness", value: correctnessAvg },
+    { label: "Clarity", value: clarityAvg },
+    { label: "Depth", value: depthAvg },
+    { label: "Confidence", value: confidenceAvg },
+  ];
 
   return (
-    <div className="page">
-      <header className="topbar">
-        <span className="brand">Verity</span>
-        <Link className="btn ghost" to="/">Back to home</Link>
+    <div className="page page-wide">
+      <header className="topbar sticky-nav no-print">
+        <Link className="brand-link" to="/">
+          <VerityLogo size={26} />
+          <span className="brand">Verity</span>
+        </Link>
+        <div className="actions">
+          <button type="button" className="btn ghost small-btn" onClick={() => window.print()}>
+            Print / PDF
+          </button>
+          <button type="button" className="btn small-btn" onClick={exportCsv} disabled={!answered.length}>
+            Export as CSV
+          </button>
+          <Link className="btn ghost small-btn" to="/">← Dashboard</Link>
+        </div>
       </header>
 
-      <div className="card">
-        <div className="round-title">Interview report</div>
-        <h2 style={{ margin: "0 0 4px" }}>{interview.role}</h2>
-        <p className="muted small" style={{ margin: 0 }}>
-          {new Date(interview.createdAt).toLocaleString()}
-        </p>
+      <div className="card glass-card stack fade-in">
+        <div className="row" style={{ justifyContent: "space-between", alignItems: "flex-start" }}>
+          <div>
+            <div className="round-title" style={{ marginTop: 0 }}>Interview Feedback</div>
+            <h2 style={{ margin: "0 0 4px" }}>{interview.role}</h2>
+            <p className="muted small" style={{ margin: 0 }}>
+              {new Date(interview.createdAt).toLocaleString()} · {answered.length} answered
+              {skipped > 0 ? ` · ${skipped} skipped` : ""}
+            </p>
+          </div>
+          <span className={`chip ${tier.cls}`}>{tier.label}</span>
+        </div>
 
         {answered.length === 0 ? (
-          <p className="muted">No questions were answered in this interview.</p>
+          <p className="muted" style={{ margin: 0 }}>No questions were answered in this interview.</p>
         ) : (
-          <>
-            <p className="big-score">{overall.toFixed(1)} / 5</p>
-            <div className="chips">
-              <span className="chip">{answered.length} answered</span>
-              {skipped > 0 && <span className="chip">{skipped} skipped</span>}
-              <span className="chip">Avg confidence {confidence.toFixed(1)}/5</span>
-              <span className="chip">{interview.mode} mode</span>
+          <div className="feedback-banner">
+            <div>
+              <div className="kicker" style={{ color: "var(--accent-ink)", opacity: 0.78 }}>Overall Rating</div>
+              <div className="feedback-big-score">
+                {overall.toFixed(1)} <span>out of 5</span>
+              </div>
             </div>
-            {weak.length > 0 && <p className="muted">Weak topics: {weak.join(", ")}</p>}
-            {unsure.length > 0 && <p className="muted">Seemed unsure on: {unsure.join(", ")}</p>}
-          </>
+            <span className="chip" style={{ background: "rgba(33,21,14,0.16)", borderColor: "rgba(33,21,14,0.28)", color: "var(--accent-ink)" }}>
+              {tier.label}
+            </span>
+          </div>
         )}
       </div>
 
-      {rounds.map((r) => (
-        <div className="card" key={r.key}>
-          <div className="round-title">{ROUND_LABEL[r.key]}</div>
-          <div className="chips">
-            <span className="chip">Score {avg(r.qs.map(scoreOf)).toFixed(1)}/5</span>
-            <span className="chip">
-              Confidence {avg(r.qs.map((q) => q.analysis?.confidence || 0)).toFixed(1)}/5
-            </span>
-            <span className="chip">{r.qs.length} questions</span>
+      {answered.length > 0 && (
+        <>
+          <div className="two-col">
+            <div className="card glass-card stack">
+              <div className="round-title" style={{ marginTop: 0, color: "#6ee7b7" }}>Notable Strengths</div>
+              {strengths.length > 0 ? (
+                <ul className="rules" style={{ color: "var(--text)" }}>
+                  {strengths.map((s) => <li key={s}>Strong clarity &amp; depth on <strong>{s}</strong></li>)}
+                </ul>
+              ) : (
+                <p className="muted small" style={{ margin: 0 }}>Keep practicing specific technical examples to boost topic scores.</p>
+              )}
+            </div>
+
+            <div className="card glass-card stack">
+              <div className="round-title" style={{ marginTop: 0 }}>Areas for Improvement</div>
+              {weak.length > 0 || unsure.length > 0 ? (
+                <ul className="rules">
+                  {weak.map((w) => <li key={`w-${w}`}>Deepen concrete architecture details on <strong>{w}</strong></li>)}
+                  {unsure.map((u) => <li key={`u-${u}`}>Practice clearer framing for <strong>{u}</strong></li>)}
+                </ul>
+              ) : (
+                <p className="muted small" style={{ margin: 0 }}>Consistent answers across all covered topics.</p>
+              )}
+            </div>
           </div>
 
-          {r.qs.map((q) => (
-            <div key={q._id} className="report-q">
-              <b>
-                {answered.indexOf(q) + 1}. {q.text}
-              </b>
-              <div className="chips">
-                <span className="chip">Correctness {q.scores?.correctness ?? "-"}/5</span>
-                <span className="chip">Clarity {q.scores?.clarity ?? "-"}/5</span>
-                <span className="chip">Depth {q.scores?.depth ?? "-"}/5</span>
-                <span className="chip">Confidence {q.analysis?.confidence}/5</span>
-                <span className={`chip ${q.analysis?.confusion !== "none" ? "warn" : ""}`}>
-                  Confusion: {q.analysis?.confusion}
-                </span>
-                <span className="chip">Filler words {q.analysis?.fillerWords}</span>
-                <span className="chip">{q.analysis?.wordCount} words</span>
-              </div>
-              <div className="muted small">Your answer</div>
-              <div className="answer-box">{q.transcript}</div>
-              {q.analysis?.note && <p className="muted small">{q.analysis.note}</p>}
-              <p>{q.feedback}</p>
+          <div className="card glass-card stack">
+            <div className="round-title" style={{ marginTop: 0 }}>Skills Scorecard</div>
+            <div className="score-meters-grid">
+              {metrics.map((m) => (
+                <div className="meter-row" key={m.label}>
+                  <div className="row" style={{ justifyContent: "space-between", alignItems: "baseline" }}>
+                    <strong>{m.label}</strong>
+                    <span className="muted small">{m.value.toFixed(1)} / 5</span>
+                  </div>
+                  <div className="meter">
+                    <span style={{ width: `${Math.min(100, (m.value / 5) * 100)}%` }} />
+                  </div>
+                </div>
+              ))}
             </div>
-          ))}
-        </div>
-      ))}
+          </div>
+
+          <div className="card glass-card stack">
+            <div className="round-title" style={{ marginTop: 0 }}>Question Analysis</div>
+            {answered.map((q, idx) => {
+              const s = scoreOf(q);
+              return (
+                <div key={q._id} className="report-q">
+                  <div className="row" style={{ justifyContent: "space-between", alignItems: "flex-start" }}>
+                    <div style={{ flex: 1 }}>
+                      <div className="muted small" style={{ marginBottom: 4 }}>
+                        {ROUND_LABEL[q.round] || q.round} · {q.topic}
+                      </div>
+                      <b>Question {idx + 1}: {q.text}</b>
+                    </div>
+                    <span className={`chip ${s >= 3.5 ? "ok" : s >= 2.5 ? "accent" : "warn"}`}>
+                      {s.toFixed(1)} / 5
+                    </span>
+                  </div>
+
+                  <div className="muted small" style={{ marginTop: 10 }}>Your Answer</div>
+                  <div className="answer-box">{q.transcript}</div>
+
+                  <div className="chips">
+                    <span className="tag">Correctness {q.scores?.correctness ?? "-"}/5</span>
+                    <span className="tag">Clarity {q.scores?.clarity ?? "-"}/5</span>
+                    <span className="tag">Depth {q.scores?.depth ?? "-"}/5</span>
+                    <span className="tag">Confidence {q.analysis?.confidence ?? "-"}/5</span>
+                    {q.analysis?.wpm > 0 && <span className="tag">{q.analysis.wpm} WPM</span>}
+                    <span className="tag">{q.analysis?.wordCount ?? 0} words</span>
+                  </div>
+
+                  {q.analysis?.note && <p className="muted small">{q.analysis.note}</p>}
+                  <p style={{ marginBottom: 4 }}>{q.feedback}</p>
+                </div>
+              );
+            })}
+          </div>
+        </>
+      )}
     </div>
   );
 }

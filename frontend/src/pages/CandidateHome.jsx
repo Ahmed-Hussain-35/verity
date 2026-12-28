@@ -4,6 +4,7 @@ import { useUI } from "../UIContext";
 import { api } from "../api";
 import Topbar from "../components/Topbar";
 import ApplyModal from "../components/ApplyModal";
+import { useIsMobile } from "../utils/device";
 
 const EXPERIENCE_LABEL = {
   fresher: "Fresher (0 yrs)",
@@ -23,6 +24,7 @@ const STATUS_LABEL = {
 export default function CandidateHome() {
   const { confirm, toast } = useUI();
   const navigate = useNavigate();
+  const isMobile = useIsMobile();
 
   const [tab, setTab] = useState("jobs"); // jobs | applications | practice | history
   const [loading, setLoading] = useState(true);
@@ -138,7 +140,11 @@ export default function CandidateHome() {
     if (a.status === "resume_rejected")
       return <button className="btn ghost small-btn" onClick={() => setApplyJob(job)}>Apply again</button>;
     if (a.status === "eligible")
-      return <Link className="btn small-btn" to={`/lobby/${a._id}`}>Start interview</Link>;
+      return isMobile ? (
+        <span className="chip warn">Interview on desktop</span>
+      ) : (
+        <Link className="btn small-btn" to={`/lobby/${a._id}`}>Start interview</Link>
+      );
     return <span className="chip">Applied</span>;
   }
 
@@ -267,7 +273,11 @@ export default function CandidateHome() {
                   </div>
                 </div>
                 {a.status === "eligible" && (
-                  <Link className="btn small-btn" to={`/lobby/${a._id}`}>Start interview</Link>
+                  isMobile ? (
+                    <span className="chip warn">Interview on desktop</span>
+                  ) : (
+                    <Link className="btn small-btn" to={`/lobby/${a._id}`}>Start interview</Link>
+                  )
                 )}
                 {a.status !== "eligible" && a.interview && (
                   <Link className="btn ghost small-btn" to={`/interview/${a.interview}/report`}>
@@ -335,8 +345,13 @@ export default function CandidateHome() {
               <option value="fixed">Fixed length</option>
             </select>
           </div>
+          {isMobile && (
+            <div className="error" style={{ marginBottom: 0 }}>
+              Interviews are blocked on phones. You can browse &amp; apply on mobile, then use a desktop or laptop to run Practice Studio.
+            </div>
+          )}
           <div>
-            <button className="btn" disabled={practiceBusy}>
+            <button className="btn" disabled={practiceBusy || isMobile}>
               {practiceBusy ? "Preparing practice questions..." : "Start practice interview"}
             </button>
           </div>

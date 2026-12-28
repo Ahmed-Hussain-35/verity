@@ -1,12 +1,14 @@
 import { useEffect, useRef } from "react";
 
 export default function VoiceMesh() {
+  const wrapRef = useRef(null);
   const canvasRef = useRef(null);
   const pointerRef = useRef({ x: 0.42, y: 0.5, active: false });
 
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!canvas) return;
+    const wrap = wrapRef.current;
+    if (!canvas || !wrap) return;
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
@@ -15,33 +17,35 @@ export default function VoiceMesh() {
       window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
 
     let rafId = 0;
+    let inView = true;
+    let lastTs = 0;
     let t = 0;
+    let width = 0;
+    let height = 0;
 
     function resize() {
       const rect = canvas.getBoundingClientRect();
+      width = rect.width;
+      height = rect.height;
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      canvas.width = Math.max(1, Math.floor(rect.width * dpr));
-      canvas.height = Math.max(1, Math.floor(rect.height * dpr));
+      canvas.width = Math.max(1, Math.floor(width * dpr));
+      canvas.height = Math.max(1, Math.floor(height * dpr));
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     }
 
     resize();
-    window.addEventListener("resize", resize);
+    window.addEventListener("resize", resize, { passive: true });
 
     function drawFrame(phase) {
-      const rect = canvas.getBoundingClientRect();
-      const w = rect.width;
-      const h = rect.height;
-      if (!w || !h) return;
+      if (!width || !height) return;
+      ctx.clearRect(0, 0, width, height);
 
-      ctx.clearRect(0, 0, w, h);
-
-      const midY = h * 0.52;
+      const isCompact = width < 640;
+      const ribbons = isCompact ? 10 : 15;
+      const step = isCompact ? 6 : 4;
+      const midY = height * 0.52;
       const px = pointerRef.current.x;
-      const boost = pointerRef.current.active ? 1.28 : 1;
-
-      const ribbons = 16;
-      const step = 4;
+      const boost = pointerRef.current.active ? 1.26 : 1;
 
       for (let r = 0; r < ribbons; r++) {
         const ratio = r / (ribbons - 1);
@@ -53,15 +57,15 @@ export default function VoiceMesh() {
         ctx.lineWidth = 1;
         ctx.beginPath();
 
-        for (let x = 0; x <= w; x += step) {
-          const nx = x / w;
+        for (let x = 0; x <= width; x += step) {
+          const nx = x / width;
           const distFromFocus = Math.abs(nx - (pointerRef.current.active ? px : 0.48));
           const envelope = Math.exp(-Math.pow(distFromFocus * 2.5, 2)) * 0.85 + 0.15;
           const edgeFade = Math.sin(nx * Math.PI);
 
-          const wave1 = Math.sin(nx * 9.5 - phase * 1.15 + r * 0.24) * (h * 0.25);
-          const wave2 = Math.cos(nx * 16.5 + phase * 0.72 - r * 0.18) * (h * 0.14);
-          const wave3 = Math.sin(nx * 5.2 + phase * 0.45 + ratio * 3.1) * (h * 0.09);
+          const wave1 = Math.sin(nx * 9.5 - phase * 1.15 + r * 0.24) * (height * 0.25);
+          const wave2 = Math.cos(nx * 16.5 + phase * 0.72 - r * 0.18) * (height * 0.14);
+          const wave3 = Math.sin(nx * 5.2 + phase * 0.45 + ratio * 3.1) * (height * 0.09);
 
           const y = midY + (wave1 + wave2 + wave3) * envelope * edgeFade * boost;
           if (x === 0) ctx.moveTo(x, y);
@@ -76,15 +80,39 @@ export default function VoiceMesh() {
       return () => window.removeEventListener("resize", resize);
     }
 
-    const tick = () => {
-      t += 0.016;
+    const obs =
+      typeof IntersectionObserver !== "undefined"
+        ? new IntersectionObserver(
+            ([entry]) => {
+              inView = Boolean(entry?.isIntersecting);
+              if (inView && !rafId) {
+                lastTs = 0;
+                rafId = requestAnimationFrame(tick);
+              }
+            },
+            { threshold: 0.01 }
+          )
+        : null;
+    obs?.observe(wrap);
+
+    // Delta-time driven so 60Hz, 120Hz, and 144Hz displays animate at identical speed & full native FPS
+    function tick(now) {
+      if (!inView) {
+        rafId = 0;
+        return;
+      }
+      const dt = lastTs ? Math.min(0.05, (now - lastTs) / 1000) : 0.0083;
+      lastTs = now;
+      t += dt;
       drawFrame(t);
       rafId = requestAnimationFrame(tick);
-    };
+    }
+
     rafId = requestAnimationFrame(tick);
 
     return () => {
       cancelAnimationFrame(rafId);
+      obs?.disconnect();
       window.removeEventListener("resize", resize);
     };
   }, []);
@@ -101,6 +129,7 @@ export default function VoiceMesh() {
 
   return (
     <div
+      ref={wrapRef}
       className="voice-print"
       onPointerMove={onPointerMove}
       onPointerLeave={() => {

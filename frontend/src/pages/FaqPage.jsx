@@ -1,6 +1,7 @@
 import { Link } from "react-router-dom";
 import PublicNav from "../components/PublicNav";
 import PublicFooter from "../components/PublicFooter";
+import { useScrollReveal } from "../utils/useScrollReveal";
 
 const FAQ_ITEMS = [
   {
@@ -22,6 +23,7 @@ const FAQ_ITEMS = [
 ];
 
 export default function FaqPage() {
+  useScrollReveal();
   return (
     <div className="landing-shell">
       <PublicNav />
