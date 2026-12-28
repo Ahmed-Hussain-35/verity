@@ -78,7 +78,7 @@ export default function ApplyModal({ job, onClose }) {
             <div className="row" style={{ justifyContent: "space-between", alignItems: "center", gap: 16 }}>
               <ScoreRing value={result.match.score || 0} max={100} label="ATS Match" size={88} />
               <span className={`verdict-stamp ${result.passed ? "ok" : "warn"}`}>
-                {result.passed ? "✓ Shortlisted · Interview Unlocked" : "Below Role Cutoff"}
+                {result.passed ? "✓ ATS Passed · Interview Unlocked" : "Below Role Cutoff"}
               </span>
             </div>
             <div className={result.passed ? "ok-box" : "error"}>

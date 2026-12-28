@@ -31,6 +31,22 @@ const applicationSchema = new mongoose.Schema(
       default: "eligible",
     },
     interview: { type: mongoose.Schema.Types.ObjectId, ref: "Interview" },
+    retakeCount: { type: Number, default: 0, min: 0, max: 3 },
+    previousInterviews: [
+      {
+        interview: { type: mongoose.Schema.Types.ObjectId, ref: "Interview" },
+        reason: { type: String, default: "" },
+        answeredCount: { type: Number, default: 0 },
+        totalCount: { type: Number, default: 0 },
+        archivedAt: { type: Date, default: Date.now },
+      },
+    ],
+    retakeRequest: {
+      pending: { type: Boolean, default: false },
+      reason: { type: String, default: "", trim: true },
+      requestedAt: Date,
+      declinedReason: { type: String, default: "", trim: true },
+    },
     recruiterNote: { type: String, default: "" },
     decision: {
       decidedAt: Date,

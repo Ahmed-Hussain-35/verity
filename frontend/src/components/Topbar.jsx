@@ -89,12 +89,16 @@ export default function Topbar() {
         <Link className={`btn ghost small-btn ${pathname === "/roles" ? "nav-active" : ""}`} to="/roles">
           Open Roles
         </Link>
-        <Link className={`btn ghost small-btn ${pathname === "/proctor-lab" ? "nav-active" : ""}`} to="/proctor-lab">
-          Calibrate
-        </Link>
-        <Link className={`btn ghost small-btn ${pathname === "/test-mode" ? "nav-active" : ""}`} to="/test-mode">
-          Test Mode
-        </Link>
+        {user?.role === "candidate" && (
+          <>
+            <Link className={`btn ghost small-btn ${pathname === "/proctor-lab" ? "nav-active" : ""}`} to="/proctor-lab">
+              Calibrate
+            </Link>
+            <Link className={`btn ghost small-btn ${pathname === "/test-mode" ? "nav-active" : ""}`} to="/test-mode">
+              Test Mode
+            </Link>
+          </>
+        )}
         <Link
           className={`avatar-pill ${pathname === "/profile" ? "nav-active" : ""}`}
           to="/profile"
@@ -147,8 +151,12 @@ export default function Topbar() {
             </Link>
           )}
           <Link to="/roles" onClick={() => setMenuOpen(false)}>Open Roles</Link>
-          <Link to="/proctor-lab" onClick={() => setMenuOpen(false)}>Calibrate</Link>
-          <Link to="/test-mode" onClick={() => setMenuOpen(false)}>Test Mode</Link>
+          {user?.role === "candidate" && (
+            <>
+              <Link to="/proctor-lab" onClick={() => setMenuOpen(false)}>Calibrate</Link>
+              <Link to="/test-mode" onClick={() => setMenuOpen(false)}>Test Mode</Link>
+            </>
+          )}
           <Link to="/profile" onClick={() => setMenuOpen(false)}>Profile</Link>
           <button type="button" className="btn ghost small-btn" style={{ marginTop: 6 }} onClick={() => { setMenuOpen(false); logout(); }}>
             Log out

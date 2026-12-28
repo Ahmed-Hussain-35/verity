@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import { api } from "../api";
+import { useUI } from "../UIContext";
 import VerityLogo from "../components/Logo";
 import { buildZipBlob, dataUrlToBytes } from "../utils/zip";
 
@@ -16,8 +17,11 @@ const scoreOf = (q) =>
 
 export default function InterviewReport() {
   const { id } = useParams();
+  const navigate = useNavigate();
+  const { promptModal, toast } = useUI();
   const [interview, setInterview] = useState(null);
   const [zoomPhoto, setZoomPhoto] = useState(null);
+  const [retakeBusy, setRetakeBusy] = useState(false);
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -44,10 +48,107 @@ export default function InterviewReport() {
       </div>
     );
 
+  const appStatus = interview.applicationStatus;
+  const msg = interview.decision?.candidateMessage;
+  const contact = interview.decision?.contactEmail;
+
+  const renderApplicationOutcome = () => {
+    if (interview.isPractice || !interview.applicationId) return null;
+    return (
+      <>
+        {appStatus === "shortlisted" ? (
+          <div className="ok-box stack" style={{ margin: 0 }}>
+            <strong>
+              Congratulations! {interview.company || "The hiring team"} has shortlisted you for this role.
+            </strong>
+            {msg && <p style={{ margin: 0 }}>{msg}</p>}
+            {contact && (
+              <div className="actions" style={{ marginTop: 6 }}>
+                <a
+                  className="btn small-btn"
+                  href={`mailto:${encodeURIComponent(contact)}?subject=${encodeURIComponent(`Next steps: ${interview.jobTitle || interview.role}`)}`}
+                >
+                  Contact {contact}
+                </a>
+              </div>
+            )}
+          </div>
+        ) : appStatus === "rejected" ? (
+          <div className="stat-box stack" style={{ margin: 0 }}>
+            <strong>
+              {interview.company || "The company"} moved forward with other candidates for this round.
+            </strong>
+            {msg && <p className="muted" style={{ margin: 0 }}>{msg}</p>}
+          </div>
+        ) : null}
+        {appStatus !== "shortlisted" &&
+          appStatus !== "rejected" &&
+          (interview.retakeCount || 0) < 3 && (
+            <div className="stat-box stack" style={{ margin: 0 }}>
+              {interview.retakeRequest?.pending ? (
+                <div className="small">
+                  <strong>Retake request pending review</strong> — "{interview.retakeRequest.reason}"
+                </div>
+              ) : (
+                <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
+                  <div className="small">
+                    <strong>Faced a mic, camera, or network glitch mid-interview?</strong>
+                    <div className="muted small" style={{ margin: 0 }}>
+                      {interview.answeredCount != null && interview.totalCount
+                        ? `${interview.answeredCount}/${interview.totalCount} questions answered · `
+                        : ""}
+                      Attempt {(interview.retakeCount || 0) + 1} of 4
+                      {interview.retakeRequest?.declinedReason
+                        ? ` · Previous request declined: ${interview.retakeRequest.declinedReason}`
+                        : ""}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn ghost small-btn"
+                    disabled={retakeBusy}
+                    onClick={async () => {
+                      const reason = await promptModal({
+                        title: "Report technical issue for retake",
+                        message:
+                          "Describe what went wrong (e.g. mic disconnected on Q2, camera dropped). Early hardware drops unlock immediately (up to 4 total attempts); later requests go to the recruiter.",
+                        placeholder: "e.g. Microphone lost signal during question 2",
+                        confirmText: "Submit issue",
+                      });
+                      if (!reason) return;
+                      setRetakeBusy(true);
+                      try {
+                        const r = await api(`/api/applications/${interview.applicationId}/report-issue`, {
+                          method: "POST",
+                          body: { reason },
+                        });
+                        toast(r.message, "ok");
+                        if (r.autoApproved) {
+                          navigate(`/lobby/${interview.applicationId}`, { replace: true });
+                        } else {
+                          setInterview((prev) => ({
+                            ...prev,
+                            retakeRequest: { pending: true, reason },
+                          }));
+                        }
+                      } catch (err) {
+                        toast(err.message, "error");
+                      } finally {
+                        setRetakeBusy(false);
+                      }
+                    }}
+                  >
+                    {retakeBusy ? "Submitting..." : "Report issue / Retake"}
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+      </>
+    );
+  };
+
   if (interview.reportHidden) {
-    const appStatus = interview.applicationStatus;
-    const msg = interview.decision?.candidateMessage;
-    const contact = interview.decision?.contactEmail;
     return (
       <div className="page">
         <header className="topbar sticky-nav">
@@ -67,31 +168,8 @@ export default function InterviewReport() {
           </div>
           <h2 style={{ margin: 0 }}>{interview.jobTitle || interview.role}</h2>
           {interview.company && <div className="muted">{interview.company}</div>}
-          {appStatus === "shortlisted" ? (
-            <div className="ok-box stack" style={{ margin: 0 }}>
-              <strong>
-                Congratulations! {interview.company || "The hiring team"} has shortlisted you for this role.
-              </strong>
-              {msg && <p style={{ margin: 0 }}>{msg}</p>}
-              {contact && (
-                <div className="actions" style={{ marginTop: 6 }}>
-                  <a
-                    className="btn small-btn"
-                    href={`mailto:${encodeURIComponent(contact)}?subject=${encodeURIComponent(`Next steps: ${interview.jobTitle || interview.role}`)}`}
-                  >
-                    Contact {contact}
-                  </a>
-                </div>
-              )}
-            </div>
-          ) : appStatus === "rejected" ? (
-            <div className="stat-box stack" style={{ margin: 0 }}>
-              <strong>
-                {interview.company || "The company"} moved forward with other candidates for this round.
-              </strong>
-              {msg && <p className="muted" style={{ margin: 0 }}>{msg}</p>}
-            </div>
-          ) : (
+          {renderApplicationOutcome()}
+          {appStatus !== "shortlisted" && appStatus !== "rejected" && (
             <div className="ok-box">
               Your interview responses have been recorded and sent to {interview.company || "the recruiter"} for review.
             </div>
@@ -104,7 +182,7 @@ export default function InterviewReport() {
     );
   }
 
-  const answered = interview.questions.filter((q) => q.transcript);
+  const answered = interview.questions.filter((q) => q.transcript && q.transcript !== "__scoring__");
   const skipped = interview.questions.length - answered.length;
   const overall = avg(answered.map(scoreOf));
   const correctnessAvg = avg(answered.map((q) => q.scores?.correctness || 0));
@@ -185,6 +263,12 @@ export default function InterviewReport() {
           <Link className="btn ghost small-btn" to="/dashboard">← Dashboard</Link>
         </div>
       </header>
+
+      {!interview.isPractice && (appStatus === "shortlisted" || appStatus === "rejected" || (interview.applicationId && (interview.retakeCount || 0) < 3)) && (
+        <div className="card glass-card stack fade-in">
+          {renderApplicationOutcome()}
+        </div>
+      )}
 
       <div className="card glass-card stack fade-in">
         <div className="row" style={{ justifyContent: "space-between", alignItems: "flex-start" }}>

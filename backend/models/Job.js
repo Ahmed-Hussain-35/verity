@@ -5,6 +5,9 @@ const jobSchema = new mongoose.Schema(
     recruiter: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
     title: { type: String, required: true, trim: true },
     company: { type: String, required: true, trim: true },
+    companyVerified: { type: Boolean, default: false },
+    companyDomain: { type: String, default: "", trim: true },
+    companyWebsite: { type: String, default: "", trim: true },
     location: { type: String, default: "Remote", trim: true },
     jobType: {
       type: String,

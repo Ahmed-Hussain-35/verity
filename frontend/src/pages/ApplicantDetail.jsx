@@ -25,6 +25,7 @@ const VERDICT_CLS = {
   "Strong hire": "ok",
   "Lean hire": "accent",
   "Not yet": "warn",
+  Incomplete: "warn",
 };
 
 const avg = (arr) => (arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : 0);
@@ -33,7 +34,7 @@ const scoreOf = (q) =>
 
 export default function ApplicantDetail() {
   const { id } = useParams();
-  const { toast, confirm } = useUI();
+  const { toast, confirm, promptModal } = useUI();
 
   const [tab, setTab] = useState("overview"); // overview | scorecard | integrity | contact
   const [app, setApp] = useState(null);
@@ -177,6 +178,62 @@ export default function ApplicantDetail() {
     );
   }
 
+  async function grantRetake() {
+    const remaining = Math.max(0, (app?.maxRetakes ?? 3) - (app?.retakeCount || 0));
+    if (!remaining) {
+      toast("Maximum retake limit reached for this candidate.", "error");
+      return;
+    }
+    const ok = await confirm({
+      title: `Allow interview retake (Attempt #${(app?.retakeCount || 0) + 2})?`,
+      message:
+        "This archives the current interview session in the candidate's audit trail and resets their status so they can start a fresh interview attempt.",
+      confirmText: "Grant retake",
+    });
+    if (!ok) return;
+    setBusy(true);
+    try {
+      const updated = await api(`/api/applications/review/${id}/grant-retake`, { method: "POST" });
+      setApp((prev) => ({
+        ...prev,
+        status: updated.status,
+        retakeCount: updated.retakeCount,
+        previousInterviews: updated.previousInterviews,
+        retakeRequest: updated.retakeRequest,
+        interview: null,
+        interviewSummary: null,
+      }));
+      toast(`Retake granted (${(updated.maxRetakes ?? 3) - updated.retakeCount} retakes remaining)`, "ok");
+    } catch (err) {
+      toast(err.message, "error");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function declineRetake() {
+    const reason = await promptModal({
+      title: "Decline retake request",
+      message: "Optional reason shown to candidate or kept in request state:",
+      placeholder: "e.g. Integrity policy violation / sufficient evidence recorded",
+      confirmText: "Decline request",
+    });
+    if (reason === null) return;
+    setBusy(true);
+    try {
+      const updated = await api(`/api/applications/review/${id}/decline-retake`, {
+        method: "POST",
+        body: { reason },
+      });
+      setApp((prev) => ({ ...prev, retakeRequest: updated.retakeRequest }));
+      toast("Retake request declined", "info");
+    } catch (err) {
+      toast(err.message, "error");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function saveNote(e) {
     e.preventDefault();
     setError("");
@@ -263,7 +320,7 @@ export default function ApplicantDetail() {
   const candidatePhone = app.extracted?.phone || "";
   const iv = app.interview;
   const ivSum = app.interviewSummary;
-  const answered = (iv?.questions || []).filter((q) => q.transcript);
+  const answered = (iv?.questions || []).filter((q) => q.transcript && q.transcript !== "__scoring__");
   const skipped = (iv?.questions || []).length - answered.length;
   const rounds = ["hr", "technical", "behavioral"]
     .map((key) => ({ key, qs: answered.filter((q) => q.round === key) }))
@@ -306,8 +363,13 @@ export default function ApplicantDetail() {
                 </button>
               )}
               {ivSum?.verdict && (
-                <span className={`verdict-stamp ${ivSum.verdict === "Not yet" ? "warn" : "ok"}`}>
+                <span className={`verdict-stamp ${VERDICT_CLS[ivSum.verdict] || "ok"}`}>
                   {ivSum.verdict}
+                </span>
+              )}
+              {(app.retakeCount > 0 || app.previousInterviews?.length > 0) && (
+                <span className="chip accent">
+                  Attempt #{(app.retakeCount || 0) + 1} / {(app.maxRetakes ?? 3) + 1}
                 </span>
               )}
             </div>
@@ -343,6 +405,18 @@ export default function ApplicantDetail() {
               onClick={reopenDecision}
             >
               Reopen review
+            </button>
+          )}
+          {iv &&
+            !["shortlisted", "rejected", "resume_rejected"].includes(app.status) &&
+            (app.retakeCount || 0) < (app.maxRetakes ?? 3) && (
+            <button
+              type="button"
+              className="btn ghost small-btn"
+              disabled={busy}
+              onClick={grantRetake}
+            >
+              Allow retake ({(app.maxRetakes ?? 3) - (app.retakeCount || 0)} left)
             </button>
           )}
           <button className="btn ghost small-btn" disabled={resumeBusy} onClick={openResume}>
@@ -385,6 +459,38 @@ export default function ApplicantDetail() {
             onChange={setTab}
           />
         </div>
+
+        {app.retakeRequest?.pending && (
+          <div className="error stack" style={{ marginBottom: 0 }}>
+            <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
+              <div>
+                <strong>Candidate requested a retake</strong>
+                <div className="small" style={{ marginTop: 4 }}>
+                  Reported issue: "{app.retakeRequest.reason}"
+                </div>
+              </div>
+              <div className="actions">
+                <button type="button" className="btn small-btn" disabled={busy} onClick={grantRetake}>
+                  Approve retake
+                </button>
+                <button type="button" className="btn ghost small-btn" disabled={busy} onClick={declineRetake}>
+                  Decline
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {(app.previousInterviews || []).length > 0 && (
+          <div className="stat-box" style={{ padding: "10px 14px" }}>
+            <div className="muted small" style={{ margin: 0 }}>
+              <strong>Previous archived attempts ({app.previousInterviews.length}):</strong>{" "}
+              {app.previousInterviews
+                .map((p, idx) => `#${idx + 1} (${p.answeredCount}/${p.totalCount} Qs — ${p.reason || "Reset"})`)
+                .join(" · ")}
+            </div>
+          </div>
+        )}
 
         {error && <div className="error">{error}</div>}
       </div>

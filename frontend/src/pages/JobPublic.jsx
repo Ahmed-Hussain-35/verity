@@ -134,6 +134,23 @@ export default function JobPublic() {
                 <div className="muted">
                   {job.company} · {job.location} · {job.jobType}
                 </div>
+                <div className="chips" style={{ margin: "8px 0 0" }}>
+                  {job.companyVerified ? (
+                    <span className="chip accent">Work Domain ({job.companyDomain})</span>
+                  ) : (
+                    <span className="chip">Personal Email</span>
+                  )}
+                  {job.companyWebsite && (
+                    <a
+                      className="chip accent"
+                      href={job.companyWebsite}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      Company website ↗
+                    </a>
+                  )}
+                </div>
               </div>
               {job.joinCode && <span className="chip accent">Code: {job.joinCode}</span>}
             </div>
@@ -170,7 +187,12 @@ export default function JobPublic() {
           <aside className="card glass-card job-summary-card stack">
             <div className="round-title" style={{ marginTop: 0 }}>Job summary</div>
             <div className="summary-rows">
-              <div><span>Company</span><strong>{job.company}</strong></div>
+              <div>
+                <span>Company</span>
+                <strong>
+                  {job.company} {job.companyVerified ? "✓" : ""}
+                </strong>
+              </div>
               <div><span>Location</span><strong>{job.location}</strong></div>
               <div><span>Job type</span><strong>{job.jobType}</strong></div>
               <div><span>Experience</span><strong>{job.experience}</strong></div>

@@ -57,8 +57,8 @@ export default function App() {
       <Route path="/privacy" element={isolate(<Privacy />, "Privacy Policy")} />
       <Route path="/jobs/:idOrCode" element={isolate(<JobPublic />, "Role Details")} />
       <Route path="/profile" element={guard(<Profile />, null, "Profile")} />
-      <Route path="/proctor-lab" element={guard(<ProctorLab />, null, "Gaze Calibration")} />
-      <Route path="/test-mode" element={guard(<TestMode />, null, "Test Mode")} />
+      <Route path="/proctor-lab" element={guard(<ProctorLab />, "candidate", "Gaze Calibration")} />
+      <Route path="/test-mode" element={guard(<TestMode />, "candidate", "Test Mode")} />
       <Route path="/jobs/:jobId/applicants" element={guard(<Applicants />, "recruiter", "Applicants")} />
       <Route path="/applications/:id" element={guard(<ApplicantDetail />, "recruiter", "Candidate Scorecard")} />
       <Route path="/lobby/:applicationId" element={guard(<Lobby />, "candidate", "Interview Lobby")} />

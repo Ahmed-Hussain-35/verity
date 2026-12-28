@@ -6,8 +6,89 @@ import { Router } from "express";
 import Job from "../models/Job.js";
 import Application from "../models/Application.js";
 import Interview from "../models/Interview.js";
+import User from "../models/User.js";
 import { requireAuth, requireRole } from "../middleware/auth.js";
 import { rateLimit } from "../middleware/rateLimit.js";
+
+const FREE_EMAIL_DOMAINS = new Set([
+  "gmail.com",
+  "googlemail.com",
+  "yahoo.com",
+  "yahoo.in",
+  "yahoo.co.uk",
+  "outlook.com",
+  "hotmail.com",
+  "live.com",
+  "msn.com",
+  "icloud.com",
+  "me.com",
+  "proton.me",
+  "protonmail.com",
+  "aol.com",
+  "rediffmail.com",
+]);
+
+const PROTECTED_BRAND_DOMAINS = {
+  google: ["google.com", "youtube.com", "deepmind.com"],
+  alphabet: ["abc.xyz", "google.com"],
+  microsoft: ["microsoft.com", "github.com", "linkedin.com"],
+  amazon: ["amazon.com", "amazon.in", "aws.amazon.com"],
+  aws: ["amazon.com", "aws.amazon.com"],
+  apple: ["apple.com"],
+  meta: ["meta.com", "fb.com", "instagram.com", "whatsapp.com"],
+  facebook: ["fb.com", "meta.com"],
+  netflix: ["netflix.com"],
+  openai: ["openai.com"],
+  anthropic: ["anthropic.com"],
+  nvidia: ["nvidia.com"],
+  tesla: ["tesla.com"],
+  uber: ["uber.com"],
+  stripe: ["stripe.com"],
+  flipkart: ["flipkart.com"],
+  zomato: ["zomato.com"],
+  swiggy: ["swiggy.in", "swiggy.com"],
+};
+
+function normalizeWebsite(raw) {
+  const s = String(raw || "").trim();
+  if (!s) return { url: "", host: "" };
+  try {
+    const u = new URL(/^https?:\/\//i.test(s) ? s : `https://${s}`);
+    return { url: u.href, host: u.hostname.replace(/^www\./i, "").toLowerCase() };
+  } catch {
+    return { url: "", host: "" };
+  }
+}
+
+function evaluateCompanyTrust(recruiterUser, companyName) {
+  const email = String(recruiterUser?.email || "").toLowerCase();
+  const domain = email.includes("@") ? email.split("@")[1] : "";
+  const isWorkEmail = Boolean(domain && !FREE_EMAIL_DOMAINS.has(domain));
+  const words = String(companyName || "")
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, " ")
+    .split(/\s+/)
+    .filter(Boolean);
+  const compact = words.join("");
+  const matchedBrand = Object.keys(PROTECTED_BRAND_DOMAINS).find(
+    (b) => words.includes(b) || compact === b || compact.startsWith(b)
+  );
+  if (matchedBrand) {
+    const officialDomains = PROTECTED_BRAND_DOMAINS[matchedBrand];
+    const domainAllowed = officialDomains.some((d) => domain === d || domain.endsWith(`.${d}`));
+    if (!domainAllowed) {
+      return {
+        error: `Posting under "${companyName}" requires signing in with an official company email (${officialDomains[0]}).`,
+      };
+    }
+  }
+  const site = normalizeWebsite(recruiterUser?.profile?.links?.portfolio);
+  return {
+    companyVerified: isWorkEmail,
+    companyDomain: isWorkEmail ? domain : site.host || "",
+    companyWebsite: site.url || "",
+  };
+}
 
 const router = Router();
 const parseLimit = rateLimit({
@@ -25,7 +106,7 @@ const EXPERIENCES = ["fresher", "1-3", "3-5", "5+"];
 const JOB_TYPES = ["full-time", "internship", "part-time", "contract"];
 const ROUNDS = ["hr", "technical", "behavioral"];
 const PUBLIC_FIELDS =
-  "title company location jobType description requirements responsibilities salary openings deadline joinCode skills minCgpa experience interview atsCutoff showCandidateReport status createdAt";
+  "title company companyVerified companyDomain companyWebsite location jobType description requirements responsibilities salary openings deadline joinCode skills minCgpa experience interview atsCutoff showCandidateReport status createdAt";
 
 function makeJoinCode() {
   return `VRT-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
@@ -131,13 +212,17 @@ router.get("/mine", requireRole("recruiter"), async (req, res) => {
 
 router.get("/:id", async (req, res) => {
   try {
-    const job = await Job.findById(req.params.id);
+    const job = await Job.findById(req.params.id).lean();
     const owner = job && String(job.recruiter) === req.user.id;
+    const expired = job?.deadline && new Date(job.deadline) < new Date();
 
-    if (!job || (job.status !== "open" && !owner)) {
+    if (!job || (!owner && (job.status !== "open" || expired))) {
       return res.status(404).json({ error: "Not found" });
     }
 
+    if (!owner) {
+      delete job.recruiter;
+    }
     res.json(job);
   } catch {
     res.status(400).json({ error: "Invalid id" });
@@ -250,6 +335,10 @@ router.post("/", requireRole("recruiter"), async (req, res) => {
     const parsed = validateJobFields(req.body || {});
     if (parsed.error) return res.status(400).json({ error: parsed.error });
 
+    const recruiterUser = await User.findById(req.user.id).select("email profile.links.portfolio").lean();
+    const trust = evaluateCompanyTrust(recruiterUser, parsed.fields.company);
+    if (trust.error) return res.status(400).json({ error: trust.error });
+
     let job;
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
@@ -257,6 +346,9 @@ router.post("/", requireRole("recruiter"), async (req, res) => {
           recruiter: req.user.id,
           joinCode: makeJoinCode(),
           ...parsed.fields,
+          companyVerified: trust.companyVerified,
+          companyDomain: trust.companyDomain,
+          companyWebsite: trust.companyWebsite,
         });
         break;
       } catch (err) {
@@ -289,7 +381,10 @@ router.patch("/:id", requireRole("recruiter"), async (req, res) => {
     if (keys.length > 0) {
       const parsed = validateJobFields(req.body, job);
       if (parsed.error) return res.status(400).json({ error: parsed.error });
-      Object.assign(job, parsed.fields);
+      const recruiterUser = await User.findById(req.user.id).select("email profile.links.portfolio").lean();
+      const trust = evaluateCompanyTrust(recruiterUser, parsed.fields.company);
+      if (trust.error) return res.status(400).json({ error: trust.error });
+      Object.assign(job, parsed.fields, trust);
     }
     if (!job.joinCode) job.joinCode = makeJoinCode();
 

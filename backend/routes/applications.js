@@ -97,22 +97,144 @@ router.post("/apply/:jobId", requireRole("candidate"), applyLimit, upload.single
 // the candidate's own applications
 router.get("/mine", requireRole("candidate"), async (req, res) => {
   const list = await Application.find({ candidate: req.user.id })
-    .select("job status match.score interview decision.decidedAt decision.candidateMessage decision.contactEmail decision.seenByCandidate createdAt updatedAt")
-    .populate("job", "title company showCandidateReport location jobType status deadline")
-    .sort({ createdAt: -1 });
-  res.json(list);
+    .select(
+      "job status match.score interview retakeCount retakeRequest decision.decidedAt decision.candidateMessage decision.contactEmail decision.seenByCandidate createdAt updatedAt"
+    )
+    .populate("job", "title company companyVerified companyDomain showCandidateReport location jobType status deadline")
+    .populate("interview", "status questions terminationReason")
+    .sort({ createdAt: -1 })
+    .lean();
+
+  res.json(
+    list.map((a) => {
+      const iv = a.interview;
+      const qs = iv?.questions || [];
+      const answeredCount = qs.filter((q) => q.transcript && q.transcript !== "__scoring__").length;
+      return {
+        ...a,
+        interview: iv ? iv._id : null,
+        interviewProgress: iv
+          ? {
+              status: iv.status,
+              answeredCount,
+              totalCount: qs.length,
+              terminationReason: iv.terminationReason || "",
+            }
+          : null,
+      };
+    })
+  );
+});
+
+const MAX_RETAKES = 3; // 1 initial attempt + up to 3 retakes = 4 total attempts
+
+// candidate: report a technical issue and automatically unlock an early-crash retake (or send a retake request)
+router.post("/:id/report-issue", requireRole("candidate"), async (req, res) => {
+  try {
+    const reason = String(req.body?.reason || "").trim().slice(0, 600);
+    if (reason.length < 10) {
+      return res.status(400).json({ error: "Please briefly describe the technical issue (at least 10 characters)." });
+    }
+
+    const app = await Application.findOne({ _id: req.params.id, candidate: req.user.id }).populate("job");
+    if (!app) return res.status(404).json({ error: "Application not found" });
+    if (app.status === "shortlisted" || app.status === "rejected" || app.status === "resume_rejected") {
+      return res.status(409).json({ error: "This application is already finalized and cannot be retaken." });
+    }
+    if (!app.job || app.job.status !== "open" || (app.job.deadline && new Date(app.job.deadline) < new Date())) {
+      return res.status(409).json({ error: "This job is closed or past its application deadline." });
+    }
+    if (!app.interview) {
+      return res.status(400).json({ error: "Start your first interview attempt before reporting a mid-interview issue." });
+    }
+    if (app.retakeRequest?.pending) {
+      return res.status(409).json({ error: "Your retake request is already pending recruiter review." });
+    }
+    if ((app.retakeCount || 0) >= MAX_RETAKES) {
+      return res.status(400).json({ error: `Maximum retake limit reached (${MAX_RETAKES + 1} total attempts used).` });
+    }
+
+    const iv = await Interview.findById(app.interview);
+    if (!iv) return res.status(404).json({ error: "Interview record not found" });
+
+    const qs = iv.questions || [];
+    const answeredCount = qs.filter((q) => q.transcript && q.transcript !== "__scoring__").length;
+    const totalCount = qs.length;
+
+    // Only pre-Q1 drops (0 answered) or true camera/hardware termination unlock automatically (up to MAX_RETAKES);
+    // once a candidate answers >= 1 question or ends manually, require recruiter review so question pools cannot be farmed.
+    const canAutoApprove =
+      iv.terminationReason !== "violation_limit" &&
+      (answeredCount === 0 || iv.terminationReason === "camera_lost");
+
+    if (canAutoApprove) {
+      const archived = {
+        interview: iv._id,
+        reason,
+        answeredCount,
+        totalCount,
+        archivedAt: new Date(),
+      };
+      const updated = await Application.findOneAndUpdate(
+        { _id: app._id, interview: iv._id, retakeCount: { $lt: MAX_RETAKES } },
+        {
+          $push: { previousInterviews: archived },
+          $inc: { retakeCount: 1 },
+          $unset: { interview: 1 },
+          $set: {
+            status: "eligible",
+            retakeRequest: { pending: false, reason, requestedAt: new Date(), declinedReason: "" },
+          },
+        },
+        { new: true }
+      );
+      if (!updated) return res.status(409).json({ error: "Retake already processed or limit reached." });
+      if (iv.status !== "completed") {
+        await Interview.updateOne(
+          { _id: iv._id },
+          { $set: { status: "completed", "liveState.active": false, terminationReason: "tech_issue" } }
+        );
+      }
+      return res.json({
+        autoApproved: true,
+        retakeCount: updated.retakeCount,
+        remainingRetakes: MAX_RETAKES - updated.retakeCount,
+        message: `Retake #${updated.retakeCount} unlocked! You can start a fresh session from your dashboard.`,
+      });
+    }
+
+    app.retakeRequest = {
+      pending: true,
+      reason,
+      requestedAt: new Date(),
+      declinedReason: "",
+    };
+    await app.save();
+    return res.json({
+      autoApproved: false,
+      retakeCount: app.retakeCount || 0,
+      remainingRetakes: MAX_RETAKES - (app.retakeCount || 0),
+      message: "Technical issue report sent to the recruiter for retake approval.",
+    });
+  } catch (e) {
+    if (e.name === "CastError") return res.status(400).json({ error: "Invalid id" });
+    res.status(500).json({ error: e.message });
+  }
 });
 
 // lightweight unread decision count for topbar alert pill
 router.get("/unread-count", requireRole("candidate"), async (req, res) => {
   const list = await Application.find({
     candidate: req.user.id,
-    status: { $in: ["shortlisted", "rejected"] },
     "decision.seenByCandidate": false,
+    $or: [
+      { status: { $in: ["shortlisted", "rejected"] } },
+      { status: "eligible", retakeCount: { $gt: 0 } },
+    ],
   })
-    .select("status job decision.decidedAt")
+    .select("status job retakeCount decision.decidedAt")
     .populate("job", "title company")
-    .sort({ "decision.decidedAt": -1 })
+    .sort({ "decision.decidedAt": -1, updatedAt: -1 })
     .limit(10)
     .lean();
   res.json({ count: list.length, items: list });
@@ -143,7 +265,7 @@ router.get("/:id", requireRole("candidate"), async (req, res) => {
 function summarizeInterview(interview) {
   if (!interview) return null;
   const qs = interview.questions || [];
-  const answered = qs.filter((q) => q.transcript);
+  const answered = qs.filter((q) => q.transcript && q.transcript !== "__scoring__");
   const proctoring = interview.proctoring?.enabled
     ? {
         enabled: true,
@@ -177,7 +299,9 @@ function summarizeInterview(interview) {
       terminationReason: interview.terminationReason || "",
       answeredCount: 0,
       totalCount: qs.length,
+      completionPct: 0,
       avgScore: null,
+      weightedScore: null,
       avgConfidence: null,
       verdict: null,
       proctoring,
@@ -191,7 +315,16 @@ function summarizeInterview(interview) {
     ) / answered.length;
   const avgConfidence =
     answered.reduce((sum, q) => sum + (q.analysis?.confidence || 0), 0) / answered.length;
-  const verdict = avgScore >= 4 ? "Strong hire" : avgScore >= 3 ? "Lean hire" : "Not yet";
+  const completionRate = qs.length ? answered.length / qs.length : 1;
+  const weightedScore = avgScore * (0.35 + 0.65 * completionRate);
+  const incomplete = qs.length > 0 && answered.length < Math.ceil(qs.length * 0.5);
+  const verdict = incomplete
+    ? "Incomplete"
+    : avgScore >= 4
+    ? "Strong hire"
+    : avgScore >= 3
+    ? "Lean hire"
+    : "Not yet";
   return {
     _id: interview._id,
     status: interview.status,
@@ -199,7 +332,9 @@ function summarizeInterview(interview) {
     createdAt: interview.createdAt,
     answeredCount: answered.length,
     totalCount: qs.length,
+    completionPct: Math.round(completionRate * 100),
     avgScore: Number(avgScore.toFixed(2)),
+    weightedScore: Number(weightedScore.toFixed(2)),
     avgConfidence: Number(avgConfidence.toFixed(2)),
     verdict,
     terminationReason: interview.terminationReason || "",
@@ -210,6 +345,9 @@ function summarizeInterview(interview) {
 
 function rankApplicants(list) {
   return [...list].sort((a, b) => {
+    const wA = a.interviewSummary?.weightedScore ?? -1;
+    const wB = b.interviewSummary?.weightedScore ?? -1;
+    if (wB !== wA) return wB - wA;
     const scoreA = a.interviewSummary?.avgScore ?? -1;
     const scoreB = b.interviewSummary?.avgScore ?? -1;
     if (scoreB !== scoreA) return scoreB - scoreA;
@@ -371,6 +509,8 @@ router.get("/review/:id", requireRole("recruiter"), async (req, res) => {
     if (!app || !app.job || String(app.job.recruiter) !== req.user.id)
       return res.status(404).json({ error: "Application not found" });
 
+    const recruiterDoc = await User.findById(req.user.id).select("email").lean();
+
     res.json({
       _id: app._id,
       status: app.status,
@@ -386,12 +526,16 @@ router.get("/review/:id", requireRole("recruiter"), async (req, res) => {
         skills: app.job.skills,
       },
       candidate: app.candidate,
-      recruiterEmail: req.user.email || "",
+      recruiterEmail: recruiterDoc?.email || "",
       resumeFile: app.resumeFile ? { name: app.resumeFile.name, mime: app.resumeFile.mime } : null,
       extracted: app.extracted,
       match: app.match,
       skillCrossCheck: buildSkillCrossCheck(app),
       recruiterNote: app.recruiterNote || "",
+      retakeCount: app.retakeCount || 0,
+      maxRetakes: MAX_RETAKES,
+      previousInterviews: app.previousInterviews || [],
+      retakeRequest: app.retakeRequest || { pending: false },
       decision: {
         decidedAt: app.decision?.decidedAt || null,
         notifiedAt: app.decision?.notifiedAt || null,
@@ -444,6 +588,8 @@ router.patch("/review/:id", requireRole("recruiter"), async (req, res) => {
     if (!app || !app.job || String(app.job.recruiter) !== req.user.id)
       return res.status(404).json({ error: "Application not found" });
 
+    const recruiterDoc = await User.findById(req.user.id).select("email").lean();
+    const recruiterEmail = recruiterDoc?.email || "";
     const { status, recruiterNote, notifyCandidate, candidateMessage, contactEmail, reason } = req.body || {};
     if (status !== undefined) {
       if (!app.decision) app.decision = {};
@@ -455,15 +601,18 @@ router.patch("/review/:id", requireRole("recruiter"), async (req, res) => {
         app.decision.seenByCandidate = false;
         if (candidateMessage !== undefined) {
           app.decision.candidateMessage = String(candidateMessage).trim().slice(0, 1500);
-        } else if (status === "shortlisted" && !app.decision.candidateMessage) {
-          app.decision.candidateMessage = `Congratulations! ${app.job.company} has shortlisted you for ${app.job.title}. Our team will follow up shortly with next steps.`;
-        } else if (status === "rejected" && !app.decision.candidateMessage) {
-          app.decision.candidateMessage = `Thank you for interviewing for ${app.job.title} at ${app.job.company}. We are moving forward with other candidates at this stage.`;
+        } else {
+          app.decision.candidateMessage =
+            status === "shortlisted"
+              ? `Congratulations! ${app.job.company} has shortlisted you for ${app.job.title}. Our team will follow up shortly with next steps.`
+              : `Thank you for interviewing for ${app.job.title} at ${app.job.company}. We are moving forward with other candidates at this stage.`;
         }
         if (contactEmail !== undefined) {
           app.decision.contactEmail = String(contactEmail).trim().slice(0, 180);
-        } else if (status === "shortlisted" && !app.decision.contactEmail && req.user.email) {
-          app.decision.contactEmail = req.user.email;
+        } else if (status === "shortlisted") {
+          app.decision.contactEmail = recruiterEmail;
+        } else {
+          app.decision.contactEmail = "";
         }
         app.decision.history.push({
           status,
@@ -567,6 +716,98 @@ router.post("/review/:id/email", requireRole("recruiter"), async (req, res) => {
         mailtoUrl,
       });
     }
+  } catch (e) {
+    if (e.name === "CastError") return res.status(400).json({ error: "Invalid application id" });
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// recruiter: grant a candidate retake (up to 3 retakes / 4 total attempts)
+router.post("/review/:id/grant-retake", requireRole("recruiter"), async (req, res) => {
+  try {
+    const app = await Application.findById(req.params.id).populate("job").populate("candidate", "name email");
+    if (!app || !app.job || String(app.job.recruiter) !== req.user.id)
+      return res.status(404).json({ error: "Application not found" });
+    if (["shortlisted", "rejected", "resume_rejected"].includes(app.status))
+      return res.status(409).json({ error: "Reopen or review the application before granting a retake." });
+    if (app.job.status !== "open" || (app.job.deadline && new Date(app.job.deadline) < new Date()))
+      return res.status(409).json({ error: "Job is closed or past deadline; reopen or extend it before granting a retake." });
+    if ((app.retakeCount || 0) >= MAX_RETAKES)
+      return res.status(400).json({ error: `Maximum retake limit reached (${MAX_RETAKES + 1} attempts max).` });
+    if (!app.interview)
+      return res.status(400).json({ error: "Candidate already has a pending eligible interview attempt." });
+
+    const iv = await Interview.findById(app.interview);
+    let answeredCount = 0;
+    let totalCount = 0;
+    if (iv) {
+      const qs = iv.questions || [];
+      answeredCount = qs.filter((q) => q.transcript && q.transcript !== "__scoring__").length;
+      totalCount = qs.length;
+    }
+
+    const archived = {
+      interview: app.interview,
+      reason: String(req.body?.reason || app.retakeRequest?.reason || "Approved by recruiter").slice(0, 300),
+      answeredCount,
+      totalCount,
+      archivedAt: new Date(),
+    };
+    const nextAttempt = (app.retakeCount || 0) + 2;
+    const updated = await Application.findOneAndUpdate(
+      { _id: app._id, interview: app.interview, retakeCount: { $lt: MAX_RETAKES } },
+      {
+        $push: { previousInterviews: archived },
+        $inc: { retakeCount: 1 },
+        $unset: { interview: 1 },
+        $set: {
+          status: "eligible",
+          retakeRequest: {
+            pending: false,
+            reason: app.retakeRequest?.reason || "",
+            requestedAt: app.retakeRequest?.requestedAt,
+            declinedReason: "",
+          },
+          "decision.seenByCandidate": false,
+          "decision.candidateMessage": `A retake (Attempt #${nextAttempt}) has been approved for ${app.job.title}. Open your workspace to start when ready.`,
+        },
+      },
+      { new: true }
+    );
+    if (!updated)
+      return res.status(409).json({ error: "Retake already processed or limit reached." });
+
+    if (iv && iv.status !== "completed") {
+      await Interview.updateOne({ _id: iv._id }, { $set: { status: "completed", "liveState.active": false } });
+    }
+
+    res.json({
+      status: updated.status,
+      retakeCount: updated.retakeCount,
+      maxRetakes: MAX_RETAKES,
+      previousInterviews: updated.previousInterviews,
+      retakeRequest: updated.retakeRequest,
+    });
+  } catch (e) {
+    if (e.name === "CastError") return res.status(400).json({ error: "Invalid application id" });
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// recruiter: decline a pending retake request
+router.post("/review/:id/decline-retake", requireRole("recruiter"), async (req, res) => {
+  try {
+    const app = await Application.findById(req.params.id).populate("job");
+    if (!app || !app.job || String(app.job.recruiter) !== req.user.id)
+      return res.status(404).json({ error: "Application not found" });
+    app.retakeRequest = {
+      pending: false,
+      reason: app.retakeRequest?.reason || "",
+      requestedAt: app.retakeRequest?.requestedAt,
+      declinedReason: String(req.body?.reason || "Retake request declined by recruiter").slice(0, 300),
+    };
+    await app.save();
+    res.json({ retakeRequest: app.retakeRequest });
   } catch (e) {
     if (e.name === "CastError") return res.status(400).json({ error: "Invalid application id" });
     res.status(500).json({ error: e.message });

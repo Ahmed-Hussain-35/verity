@@ -15,6 +15,7 @@ const VERDICT_CLS = {
   "Strong hire": "ok",
   "Lean hire": "accent",
   "Not yet": "warn",
+  Incomplete: "warn",
 };
 
 const FILTERS = [
@@ -212,8 +213,9 @@ export default function Applicants() {
               </span>
               <span className="chip">Resume match: {a.match?.score ?? 0}%</span>
               {iv && (
-                <span className="chip">
+                <span className={`chip ${iv.completionPct != null && iv.completionPct < 50 ? "warn" : ""}`}>
                   Answered: {iv.answeredCount}/{iv.totalCount}
+                  {iv.completionPct != null ? ` (${iv.completionPct}%)` : ""}
                 </span>
               )}
               {a.recruiterNote && <span className="tag">Has note</span>}

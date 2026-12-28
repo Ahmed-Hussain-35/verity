@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api";
+import { useAuth } from "../AuthContext";
 import { useUI } from "../UIContext";
 import Topbar from "../components/Topbar";
 import SlidingTabs from "../components/SlidingTabs";
@@ -38,8 +39,17 @@ const EMPTY = {
   showCandidateReport: false,
 };
 
+const FREE_DOMAINS = new Set([
+  "gmail.com", "googlemail.com", "yahoo.com", "yahoo.in", "yahoo.co.uk",
+  "outlook.com", "hotmail.com", "live.com", "msn.com", "icloud.com",
+  "me.com", "proton.me", "protonmail.com", "aol.com", "rediffmail.com",
+]);
+
 export default function RecruiterHome() {
+  const { user } = useAuth();
   const { confirm, toast } = useUI();
+  const recruiterDomain = String(user?.email || "").toLowerCase().split("@")[1] || "";
+  const usingPersonalEmail = Boolean(recruiterDomain && FREE_DOMAINS.has(recruiterDomain));
   const [jobs, setJobs] = useState([]);
   const [loading, setLoading] = useState(true);
   const [view, setView] = useState("list"); // list | form
@@ -54,7 +64,7 @@ export default function RecruiterHome() {
   const load = () =>
     api("/api/jobs/mine")
       .then(setJobs)
-      .catch(() => {})
+      .catch((e) => setError(e.message))
       .finally(() => setLoading(false));
 
   useEffect(() => {
@@ -265,6 +275,15 @@ export default function RecruiterHome() {
           </div>
         </div>
       </div>
+
+      {usingPersonalEmail && (
+        <div className="stat-box row" style={{ justifyContent: "space-between", alignItems: "center" }}>
+          <span className="muted small" style={{ margin: 0 }}>
+            You are signed in with a personal email (<strong>@{recruiterDomain}</strong>). Postings display a Personal Email label; use an official company email to display a <strong>Work Domain</strong> badge and post major enterprise brands.
+          </span>
+          <Link className="btn ghost small-btn" to="/profile">Company Profile</Link>
+        </div>
+      )}
 
       {view === "form" ? (
         <form className="card glass-card stack fade-in" onSubmit={saveJob}>

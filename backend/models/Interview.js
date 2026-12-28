@@ -6,6 +6,7 @@ const questionSchema = new mongoose.Schema({
   round: { type: String, enum: ["hr", "technical", "behavioral"], default: "technical" },
   difficulty: { type: Number, min: 1, max: 5, default: 3 },
   transcript: { type: String, default: "" },
+  scoringAt: Date,
   scores: {
     correctness: Number,
     clarity: Number,

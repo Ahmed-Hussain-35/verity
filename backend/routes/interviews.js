@@ -352,37 +352,47 @@ router.get("/:id", async (req, res) => {
       return res.status(404).json({ error: "Not found" });
     }
     if (interview.status === "completed") {
-      if (!interview.isPractice && interview.job?.showCandidateReport !== true) {
-        let applicationStatus = null;
-        let decision = null;
-        if (interview.application) {
-          const appDoc = await Application.findById(interview.application)
-            .select("status decision.decidedAt decision.candidateMessage decision.contactEmail")
-            .lean();
-          if (appDoc) {
-            applicationStatus = appDoc.status;
-            if (appDoc.status === "shortlisted" || appDoc.status === "rejected") {
-              decision = {
-                decidedAt: appDoc.decision?.decidedAt || null,
-                candidateMessage: appDoc.decision?.candidateMessage || "",
-                contactEmail: appDoc.decision?.contactEmail || "",
-              };
-            }
-          }
+      let metaExtra = {};
+      if (!interview.isPractice && interview.application) {
+        const appDoc = await Application.findById(interview.application)
+          .select("status retakeCount retakeRequest decision.decidedAt decision.candidateMessage decision.contactEmail")
+          .lean();
+        if (appDoc) {
+          const qs = interview.questions || [];
+          const answeredCount = qs.filter((q) => q.transcript && q.transcript !== "__scoring__").length;
+          const decision =
+            appDoc.status === "shortlisted" || appDoc.status === "rejected"
+              ? {
+                  decidedAt: appDoc.decision?.decidedAt || null,
+                  candidateMessage: appDoc.decision?.candidateMessage || "",
+                  contactEmail: appDoc.decision?.contactEmail || "",
+                }
+              : null;
+          metaExtra = {
+            applicationId: interview.application,
+            applicationStatus: appDoc.status,
+            decision,
+            retakeCount: appDoc.retakeCount || 0,
+            retakeRequest: appDoc.retakeRequest || { pending: false },
+            answeredCount,
+            totalCount: qs.length,
+            terminationReason: interview.terminationReason || "",
+          };
         }
+      }
+      if (!interview.isPractice && interview.job?.showCandidateReport !== true) {
         return res.json({
           _id: interview._id,
           role: interview.role,
           experience: interview.experience,
           mode: interview.mode,
-          status: interview.status,
           isPractice: false,
+          status: interview.status,
           createdAt: interview.createdAt,
           reportHidden: true,
           jobTitle: interview.job?.title || interview.role,
           company: interview.job?.company || "",
-          applicationStatus,
-          decision,
+          ...metaExtra,
         });
       }
       const out = interview.toObject();
@@ -392,6 +402,10 @@ router.get("/:id", async (req, res) => {
       }
       // Ideal answers & missed points are strictly for recruiters
       out.questions = (out.questions || []).map(({ idealAnswer, missedPoints, ...q }) => q);
+      Object.assign(out, metaExtra, {
+        jobTitle: interview.job?.title || interview.role,
+        company: interview.job?.company || "",
+      });
       return res.json(out);
     }
     res.json(roomView(interview));
@@ -403,14 +417,15 @@ router.get("/:id", async (req, res) => {
 // store browser-side proctoring events, calibration, live heartbeat & compressed snapshots (atomic, race-free)
 router.post("/:id/proctor", requireRole("candidate"), async (req, res) => {
   try {
-    const filter = { _id: req.params.id, candidate: req.user.id };
-    const existing = await Interview.findOne(filter)
+    const baseFilter = { _id: req.params.id, candidate: req.user.id };
+    const existing = await Interview.findOne(baseFilter)
       .select("status isPractice questions proctoring.snapshots")
       .lean();
     if (!existing) return res.status(404).json({ error: "Not found" });
     if (existing.status === "completed") {
       return res.status(409).json({ error: "Interview already ended" });
     }
+    const filter = { ...baseFilter, status: { $ne: "completed" } };
 
     const { enabled, calibrated, events, liveState, snapshot } = req.body || {};
     const setOps = {};
@@ -507,13 +522,22 @@ router.post("/:id/proctor", requireRole("candidate"), async (req, res) => {
 });
 
 async function processSubmittedAnswer({ interview, q, answer, delivery, userId }) {
+  const staleCutoff = new Date(Date.now() - 60 * 1000);
   const claimed = await Interview.updateOne(
     {
       _id: interview._id,
       status: { $ne: "completed" },
-      questions: { $elemMatch: { _id: q._id, transcript: { $in: [null, ""] } } },
+      questions: {
+        $elemMatch: {
+          _id: q._id,
+          $or: [
+            { transcript: { $in: [null, ""] } },
+            { transcript: "__scoring__", scoringAt: { $lt: staleCutoff } },
+          ],
+        },
+      },
     },
-    { $set: { "questions.$.transcript": "__scoring__" } }
+    { $set: { "questions.$.transcript": "__scoring__", "questions.$.scoringAt": new Date() } }
   );
   if (!claimed.matchedCount) {
     const err = new Error("Question already submitted or interview has ended");
@@ -533,7 +557,7 @@ async function processSubmittedAnswer({ interview, q, answer, delivery, userId }
   } catch (err) {
     await Interview.updateOne(
       { _id: interview._id, "questions._id": q._id, "questions.transcript": "__scoring__" },
-      { $set: { "questions.$.transcript": "" } }
+      { $set: { "questions.$.transcript": "" }, $unset: { "questions.$.scoringAt": 1 } }
     ).catch(() => {});
     throw err;
   }
@@ -549,6 +573,7 @@ async function processSubmittedAnswer({ interview, q, answer, delivery, userId }
         "questions.$.idealAnswer": result.idealAnswer,
         "questions.$.missedPoints": result.missedPoints,
       },
+      $unset: { "questions.$.scoringAt": 1 },
     },
     { new: true }
   );

@@ -31,7 +31,7 @@ const STATUS_CHIP = {
 };
 
 export default function CandidateHome() {
-  const { confirm, toast } = useUI();
+  const { confirm, toast, promptModal } = useUI();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const isMobile = useIsMobile();
@@ -190,8 +190,10 @@ export default function CandidateHome() {
 
   const decisionHighlights = apps.filter(
     (a) =>
-      (a.status === "shortlisted" || a.status === "rejected") &&
-      a.decision?.seenByCandidate === false
+      a.decision?.seenByCandidate === false &&
+      (a.status === "shortlisted" ||
+        a.status === "rejected" ||
+        (a.status === "eligible" && (a.retakeCount || 0) > 0))
   );
 
   return (
@@ -233,10 +235,11 @@ export default function CandidateHome() {
             const company = a.job?.company || "The hiring team";
             const title = a.job?.title || "this role";
             const shortlisted = a.status === "shortlisted";
+            const isRetake = a.status === "eligible" && (a.retakeCount || 0) > 0;
             return (
               <div
                 key={a._id}
-                className={shortlisted ? "ok-box stack" : "stat-box stack"}
+                className={shortlisted || isRetake ? "ok-box stack" : "stat-box stack"}
                 style={{ margin: 0, padding: "14px 16px" }}
               >
                 <div className="row" style={{ justifyContent: "space-between", alignItems: "flex-start" }}>
@@ -244,10 +247,19 @@ export default function CandidateHome() {
                     <strong style={{ fontSize: "1.02rem" }}>
                       {shortlisted
                         ? `Congratulations! ${company} has shortlisted you for ${title}`
+                        : isRetake
+                        ? `Retake Approved (${company} · ${title})`
                         : `Application update from ${company} (${title})`}
                     </strong>
                     {a.decision?.candidateMessage && (
                       <p style={{ margin: "6px 0 0" }}>{a.decision.candidateMessage}</p>
+                    )}
+                    {isRetake && (
+                      <div className="actions" style={{ marginTop: 10 }}>
+                        <Link className="btn small-btn" to={`/lobby/${a._id}`}>
+                          Start Retake Attempt #{(a.retakeCount || 0) + 1} →
+                        </Link>
+                      </div>
                     )}
                     {a.decision?.contactEmail && (
                       <div className="actions" style={{ marginTop: 10 }}>
@@ -319,7 +331,15 @@ export default function CandidateHome() {
                     </Link>
                   </h3>
                   <div className="muted small" style={{ margin: 0 }}>
-                    {job.company} · {job.location} · {job.jobType}
+                    {job.company}{" "}
+                    {job.companyVerified ? (
+                      <span className="chip accent" style={{ padding: "1px 6px", fontSize: "0.72rem" }}>
+                        Work Domain
+                      </span>
+                    ) : (
+                      <span className="tag" style={{ fontSize: "0.72rem" }}>Personal Email</span>
+                    )}{" "}
+                    · {job.location} · {job.jobType}
                   </div>
                   <p className="job-desc">{job.description}</p>
                   <div className="chips" style={{ margin: 0 }}>
@@ -361,7 +381,25 @@ export default function CandidateHome() {
                   <div className="muted small" style={{ marginTop: 4 }}>
                     Resume match {a.match?.score ?? 0}% · Applied {dateOf(a.createdAt)}
                     {a.decision?.decidedAt ? ` · Updated ${dateOf(a.decision.decidedAt)}` : ""}
+                    {(a.retakeCount > 0 || a.interviewProgress) && (
+                      <>
+                        {" "}· Attempt {(a.retakeCount || 0) + 1} / 4
+                        {a.interviewProgress
+                          ? ` (${a.interviewProgress.answeredCount}/${a.interviewProgress.totalCount} Qs)`
+                          : ""}
+                      </>
+                    )}
                   </div>
+                  {a.retakeRequest?.pending && (
+                    <div className="muted small" style={{ marginTop: 4 }}>
+                      Retake request pending recruiter review: "{a.retakeRequest.reason}"
+                    </div>
+                  )}
+                  {!a.retakeRequest?.pending && a.retakeRequest?.declinedReason && (
+                    <div className="muted small" style={{ marginTop: 4 }}>
+                      Retake request declined: "{a.retakeRequest.declinedReason}"
+                    </div>
+                  )}
                   {(a.status === "shortlisted" || a.status === "rejected") && (
                     <div
                       className={a.status === "shortlisted" ? "ok-box" : "stat-box"}
@@ -412,9 +450,41 @@ export default function CandidateHome() {
                   )
                 )}
                 {a.status !== "eligible" && a.interview && (
-                  <Link className="btn ghost small-btn" to={`/interview/${a.interview}/report`}>
-                    {a.job?.showCandidateReport ? "View report" : "View status"}
-                  </Link>
+                  <div className="actions">
+                    <Link className="btn ghost small-btn" to={`/interview/${a.interview}/report`}>
+                      {a.job?.showCandidateReport ? "View report" : "View status"}
+                    </Link>
+                    {a.status === "interviewed" &&
+                      (a.retakeCount || 0) < 3 &&
+                      !a.retakeRequest?.pending && (
+                        <button
+                          type="button"
+                          className="btn ghost small-btn"
+                          onClick={async () => {
+                            const reason = await promptModal({
+                              title: "Report technical issue for retake",
+                              message:
+                                "Describe the technical glitch you faced (e.g. mic/camera failed, network disconnected). Early interruptions unlock immediately (max 4 total attempts).",
+                              placeholder: "e.g. Mic cut out on Q2",
+                              confirmText: "Submit issue",
+                            });
+                            if (!reason) return;
+                            try {
+                              const r = await api(`/api/applications/${a._id}/report-issue`, {
+                                method: "POST",
+                                body: { reason },
+                              });
+                              toast(r.message, "ok");
+                              loadApps();
+                            } catch (err) {
+                              toast(err.message, "error");
+                            }
+                          }}
+                        >
+                          Tech issue / Retake
+                        </button>
+                      )}
+                  </div>
                 )}
               </div>
             ))

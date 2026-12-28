@@ -107,7 +107,9 @@ export default function OpenRoles() {
                   <div className="job-card-head">
                     <div>
                       <h3 style={{ margin: 0 }}>{job.title}</h3>
-                      <div className="muted small">{job.company}</div>
+                      <div className="muted small">
+                        {job.company} {job.companyVerified ? "✓" : ""}
+                      </div>
                     </div>
                     <span className="company-monogram">
                       {(job.company || "V").slice(0, 2).toUpperCase()}
