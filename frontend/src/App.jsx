@@ -1,5 +1,6 @@
 import { Routes, Route, Navigate } from "react-router-dom";
 import { useAuth } from "./AuthContext";
+import ErrorBoundary from "./components/ErrorBoundary";
 import Landing from "./pages/Landing";
 import Platform from "./pages/Platform";
 import OpenRoles from "./pages/OpenRoles";
@@ -24,33 +25,38 @@ export default function App() {
   const { user, loading } = useAuth();
   if (loading) return <p className="muted center">Loading...</p>;
 
-  const guard = (el, role) => {
+  const isolate = (el, title) => (
+    <ErrorBoundary title={title}>{el}</ErrorBoundary>
+  );
+
+  const guard = (el, role, title) => {
     if (!user) return <Navigate to="/login" />;
     if (role && user.role !== role) return <Navigate to="/" />;
-    return el;
+    return isolate(el, title);
   };
+
   const Home = user?.role === "recruiter" ? RecruiterHome : CandidateHome;
 
   return (
     <Routes>
-      <Route path="/login" element={user ? <Navigate to="/" /> : <Auth />} />
-      <Route path="/forgot-password" element={<ForgotPassword />} />
-      <Route path="/reset-password" element={<ResetPassword />} />
-      <Route path="/" element={user ? <Home /> : <Landing />} />
-      <Route path="/platform" element={<Platform />} />
-      <Route path="/roles" element={<OpenRoles />} />
-      <Route path="/faq" element={<FaqPage />} />
-      <Route path="/privacy" element={<Privacy />} />
-      <Route path="/jobs/:idOrCode" element={<JobPublic />} />
-      <Route path="/profile" element={guard(<Profile />)} />
-      <Route path="/proctor-lab" element={guard(<ProctorLab />)} />
-      <Route path="/test-mode" element={guard(<TestMode />)} />
-      <Route path="/jobs/:jobId/applicants" element={guard(<Applicants />, "recruiter")} />
-      <Route path="/applications/:id" element={guard(<ApplicantDetail />, "recruiter")} />
-      <Route path="/lobby/:applicationId" element={guard(<Lobby />, "candidate")} />
-      <Route path="/lobby/interview/:interviewId" element={guard(<Lobby />, "candidate")} />
-      <Route path="/interview/:id" element={guard(<InterviewRoom />, "candidate")} />
-      <Route path="/interview/:id/report" element={guard(<InterviewReport />, "candidate")} />
+      <Route path="/login" element={user ? <Navigate to="/" /> : isolate(<Auth />, "Sign in")} />
+      <Route path="/forgot-password" element={isolate(<ForgotPassword />, "Reset password")} />
+      <Route path="/reset-password" element={isolate(<ResetPassword />, "Reset password")} />
+      <Route path="/" element={isolate(user ? <Home /> : <Landing />, "Home")} />
+      <Route path="/platform" element={isolate(<Platform />, "Platform")} />
+      <Route path="/roles" element={isolate(<OpenRoles />, "Open Roles")} />
+      <Route path="/faq" element={isolate(<FaqPage />, "FAQ")} />
+      <Route path="/privacy" element={isolate(<Privacy />, "Privacy Policy")} />
+      <Route path="/jobs/:idOrCode" element={isolate(<JobPublic />, "Role Details")} />
+      <Route path="/profile" element={guard(<Profile />, null, "Profile")} />
+      <Route path="/proctor-lab" element={guard(<ProctorLab />, null, "Gaze Calibration")} />
+      <Route path="/test-mode" element={guard(<TestMode />, null, "Test Mode")} />
+      <Route path="/jobs/:jobId/applicants" element={guard(<Applicants />, "recruiter", "Applicants")} />
+      <Route path="/applications/:id" element={guard(<ApplicantDetail />, "recruiter", "Candidate Scorecard")} />
+      <Route path="/lobby/:applicationId" element={guard(<Lobby />, "candidate", "Interview Lobby")} />
+      <Route path="/lobby/interview/:interviewId" element={guard(<Lobby />, "candidate", "Interview Lobby")} />
+      <Route path="/interview/:id" element={guard(<InterviewRoom />, "candidate", "Interview Room")} />
+      <Route path="/interview/:id/report" element={guard(<InterviewReport />, "candidate", "Interview Report")} />
       <Route path="*" element={<Navigate to="/" />} />
     </Routes>
   );

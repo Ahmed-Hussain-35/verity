@@ -4,6 +4,7 @@ import { api } from "../api";
 import { useUI } from "../UIContext";
 import AiOrb from "../components/AiOrb";
 import ProctorMonitor from "../components/ProctorMonitor";
+import ErrorBoundary from "../components/ErrorBoundary";
 import VerityLogo from "../components/Logo";
 import DesktopRequired from "../components/DesktopRequired";
 import { useIsMobile } from "../utils/device";
@@ -899,54 +900,78 @@ export default function InterviewRoom() {
                   <span className="chip accent">{effectiveVoiceMode ? aiState : "typing"}</span>
                 </div>
 
-                {effectiveVoiceMode ? (
-                  <div className="stack" style={{ alignItems: "center", width: "100%", gap: 16 }}>
-                    <div className="orb-enlarged-wrap">
-                      <AiOrb state={aiState} ringRef={ringRef} label={orbLabel} />
+                <ErrorBoundary
+                  title="Voice AI module"
+                  fallback={(err, retry) => (
+                    <div className="stack" style={{ width: "100%", padding: 12 }}>
+                      <p className="muted small" style={{ margin: 0 }}>
+                        Voice renderer paused ({err?.message || "audio error"}). Type your response below or retry voice; proctoring and End Interview stay active.
+                      </p>
+                      <button type="button" className="btn ghost small-btn" onClick={retry}>Retry voice UI</button>
+                      <form onSubmit={submit} className="stack" style={{ width: "100%" }}>
+                        <textarea
+                          rows={5}
+                          placeholder="Type your answer..."
+                          value={answer}
+                          onChange={(e) => onAnswerChange(e.target.value)}
+                          required
+                        />
+                        <button className="btn" disabled={busy || !answer.trim()}>
+                          {busy ? "Saving your answer..." : "Submit answer"}
+                        </button>
+                      </form>
                     </div>
-                    {liveCaption && <div className="answer-box" style={{ width: "100%", margin: 0 }}>{liveCaption}</div>}
-                    {error && <div className="error" style={{ width: "100%", margin: 0 }}>{error}</div>}
-                    <div className="actions" style={{ justifyContent: "center" }}>
-                      {aiState === "speaking" && (
-                        <button type="button" className="btn ghost small-btn" onClick={skipTtsNow}>
-                          Skip AI voice &amp; answer now
-                        </button>
-                      )}
-                      {aiState === "listening" && (
-                        <button type="button" className="btn" onClick={finishVoiceEarly}>
-                          Done speaking
-                        </button>
-                      )}
-                      {aiState === "idle" && !busy && (
-                        <button
-                          type="button"
-                          className="btn ghost small-btn"
-                          onClick={() => {
-                            setError("");
-                            setVoiceMode(false);
-                            setTimeout(() => setVoiceMode(true), 50);
-                          }}
-                        >
-                          Replay question &amp; answer
-                        </button>
-                      )}
+                  )}
+                >
+                  {effectiveVoiceMode ? (
+                    <div className="stack" style={{ alignItems: "center", width: "100%", gap: 16 }}>
+                      <div className="orb-enlarged-wrap">
+                        <AiOrb state={aiState} ringRef={ringRef} label={orbLabel} />
+                      </div>
+                      {liveCaption && <div className="answer-box" style={{ width: "100%", margin: 0 }}>{liveCaption}</div>}
+                      {error && <div className="error" style={{ width: "100%", margin: 0 }}>{error}</div>}
+                      <div className="actions" style={{ justifyContent: "center" }}>
+                        {aiState === "speaking" && (
+                          <button type="button" className="btn ghost small-btn" onClick={skipTtsNow}>
+                            Skip AI voice &amp; answer now
+                          </button>
+                        )}
+                        {aiState === "listening" && (
+                          <button type="button" className="btn" onClick={finishVoiceEarly}>
+                            Done speaking
+                          </button>
+                        )}
+                        {aiState === "idle" && !busy && (
+                          <button
+                            type="button"
+                            className="btn ghost small-btn"
+                            onClick={() => {
+                              setError("");
+                              setVoiceMode(false);
+                              setTimeout(() => setVoiceMode(true), 50);
+                            }}
+                          >
+                            Replay question &amp; answer
+                          </button>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                ) : (
-                  <form onSubmit={submit} className="stack" style={{ width: "100%" }}>
-                    <textarea
-                      rows={7}
-                      placeholder="Type your answer..."
-                      value={answer}
-                      onChange={(e) => onAnswerChange(e.target.value)}
-                      required
-                    />
-                    {error && <div className="error">{error}</div>}
-                    <button className="btn" disabled={busy || !answer.trim()}>
-                      {busy ? "Saving your answer..." : "Submit answer"}
-                    </button>
-                  </form>
-                )}
+                  ) : (
+                    <form onSubmit={submit} className="stack" style={{ width: "100%" }}>
+                      <textarea
+                        rows={7}
+                        placeholder="Type your answer..."
+                        value={answer}
+                        onChange={(e) => onAnswerChange(e.target.value)}
+                        required
+                      />
+                      {error && <div className="error">{error}</div>}
+                      <button className="btn" disabled={busy || !answer.trim()}>
+                        {busy ? "Saving your answer..." : "Submit answer"}
+                      </button>
+                    </form>
+                  )}
+                </ErrorBoundary>
               </div>
 
               {proctorEnabled && !sessionEnded && (
@@ -954,13 +979,34 @@ export default function InterviewRoom() {
                   <div className="stage-tile-head">
                     <span className="kicker">Your Camera</span>
                   </div>
-                  <ProctorMonitor
-                    variant="stage"
-                    retryKey={cameraRetryKey}
-                    onStatusChange={onProctorStatus}
-                    onEvent={onProctorEvent}
-                    onSnapshot={onProctorSnapshot}
-                  />
+                  <ErrorBoundary
+                    title="Camera monitor"
+                    fallback={(err, retry) => (
+                      <div className="stack" style={{ padding: 14, width: "100%" }}>
+                        <p className="muted small" style={{ margin: 0 }}>
+                          Camera proctoring paused ({err?.message || "device error"}). Voice interview and End Interview remain unaffected.
+                        </p>
+                        <button
+                          type="button"
+                          className="btn ghost small-btn"
+                          onClick={() => {
+                            setCameraRetryKey((k) => k + 1);
+                            retry();
+                          }}
+                        >
+                          Reconnect camera
+                        </button>
+                      </div>
+                    )}
+                  >
+                    <ProctorMonitor
+                      variant="stage"
+                      retryKey={cameraRetryKey}
+                      onStatusChange={onProctorStatus}
+                      onEvent={onProctorEvent}
+                      onSnapshot={onProctorSnapshot}
+                    />
+                  </ErrorBoundary>
                 </div>
               )}
             </div>

@@ -1,20 +1,25 @@
 import { useState } from "react";
-import { Link, useLocation } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../AuthContext";
 import VerityLogo from "./Logo";
 
 export default function PublicNav() {
   const { user, logout } = useAuth();
   const { pathname } = useLocation();
+  const navigate = useNavigate();
   const [menuOpen, setMenuOpen] = useState(false);
+  const [joinCode, setJoinCode] = useState("");
 
-  const is = (p) => (pathname === p ? "active" : "");
-  const initials = (user?.name || "V")
-    .split(/\s+/)
-    .map((x) => x[0])
-    .join("")
-    .slice(0, 2)
-    .toUpperCase();
+  const is = (p) => (pathname === p ? "nav-active" : undefined);
+
+  function goToCode(e) {
+    e.preventDefault();
+    const clean = joinCode.trim().toUpperCase();
+    if (!clean) return;
+    setMenuOpen(false);
+    setJoinCode("");
+    navigate(`/jobs/${encodeURIComponent(clean)}`);
+  }
 
   return (
     <header className="landing-bar">
@@ -28,18 +33,35 @@ export default function PublicNav() {
           <Link className={is("/")} to="/">Home</Link>
           <Link className={is("/roles")} to="/roles">Jobs</Link>
           <a href="/#features">Features</a>
-          <Link className={is("/platform")} to="/platform">How it works</Link>
-          <Link className={is("/faq")} to="/faq">FAQ</Link>
+          <a href="/#how-it-works">How it works</a>
+          <a href="/#pricing">Pricing</a>
+          <a href="/#testimonials">Testimonials</a>
         </nav>
 
         <div className="landing-nav-actions desktop-only-flex">
+          <form className="nav-code-form" onSubmit={goToCode} role="search" aria-label="Open job by invite code">
+            <svg className="nav-code-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <circle cx="11" cy="11" r="7" />
+              <path d="m21 21-4.3-4.3" />
+            </svg>
+            <input
+              type="text"
+              className="nav-code-input"
+              placeholder="Job ID (VRT-XXXX)"
+              value={joinCode}
+              onChange={(e) => setJoinCode(e.target.value)}
+              aria-label="Job invite code"
+            />
+            {joinCode.trim() && (
+              <button type="submit" className="nav-code-go">Go</button>
+            )}
+          </form>
+
           {user ? (
             <>
               <Link className="btn ghost small-btn" to="/">Dashboard</Link>
-              <button type="button" className="btn ghost small-btn" onClick={logout}>Log out</button>
-              <Link className="avatar-pill" to="/profile" title={user.name}>
-                <span className="avatar-dot">{initials}</span>
-              </Link>
+              <Link className="btn ghost small-btn" to="/profile">Profile</Link>
+              <button type="button" className="btn small-btn" onClick={logout}>Log out</button>
             </>
           ) : (
             <>
@@ -67,13 +89,31 @@ export default function PublicNav() {
       </div>
 
       {menuOpen && (
-        <div className="mobile-drawer" onClick={() => setMenuOpen(false)}>
-          <Link className={is("/")} to="/">Home</Link>
-          <Link className={is("/roles")} to="/roles">Jobs</Link>
-          <a href="/#features">Features</a>
-          <Link className={is("/platform")} to="/platform">How it works</Link>
-          <Link className={is("/faq")} to="/faq">FAQ</Link>
-          <div className="mobile-drawer-actions">
+        <div className="mobile-drawer">
+          <form className="nav-code-form nav-code-form-mobile" onSubmit={goToCode} role="search">
+            <svg className="nav-code-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <circle cx="11" cy="11" r="7" />
+              <path d="m21 21-4.3-4.3" />
+            </svg>
+            <input
+              type="text"
+              className="nav-code-input"
+              placeholder="Search Job ID (VRT-XXXX)"
+              value={joinCode}
+              onChange={(e) => setJoinCode(e.target.value)}
+            />
+            <button type="submit" className="nav-code-go">Open</button>
+          </form>
+
+          <Link className={is("/")} to="/" onClick={() => setMenuOpen(false)}>Home</Link>
+          <Link className={is("/roles")} to="/roles" onClick={() => setMenuOpen(false)}>Jobs</Link>
+          <a href="/#features" onClick={() => setMenuOpen(false)}>Features</a>
+          <a href="/#how-it-works" onClick={() => setMenuOpen(false)}>How it works</a>
+          <a href="/#pricing" onClick={() => setMenuOpen(false)}>Pricing</a>
+          <a href="/#testimonials" onClick={() => setMenuOpen(false)}>Testimonials</a>
+          <Link className={is("/faq")} to="/faq" onClick={() => setMenuOpen(false)}>FAQ</Link>
+
+          <div className="mobile-drawer-actions" onClick={() => setMenuOpen(false)}>
             {user ? (
               <>
                 <Link className="btn small-btn" to="/">Dashboard</Link>
