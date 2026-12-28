@@ -10,6 +10,7 @@ import jobRoutes from "./routes/jobs.js";
 import applicationRoutes from "./routes/applications.js";
 
 const app = express();
+app.set("trust proxy", 1);
 const allowedOrigin = process.env.FRONTEND_URL
   ? process.env.FRONTEND_URL.replace(/\/+$/, "")
   : "*";
@@ -24,7 +25,9 @@ app.get("/api/health", async (req, res) => {
   let ai = "down";
   if (process.env.AI_URL) {
     try {
-      const r = await fetch(`${process.env.AI_URL.replace(/\/+$/, "")}/health`);
+      const r = await fetch(`${process.env.AI_URL.replace(/\/+$/, "")}/health`, {
+        signal: AbortSignal.timeout(8000),
+      });
       if (r.ok) ai = "up";
     } catch {}
   }

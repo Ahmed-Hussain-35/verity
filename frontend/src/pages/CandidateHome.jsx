@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useUI } from "../UIContext";
 import { api } from "../api";
 import Topbar from "../components/Topbar";
@@ -16,18 +16,37 @@ const EXPERIENCE_LABEL = {
 
 const STATUS_LABEL = {
   resume_rejected: "Resume did not match",
-  eligible: "Eligible",
-  interviewed: "Interview completed",
+  eligible: "Eligible for interview",
+  interviewed: "Under recruiter review",
   shortlisted: "Shortlisted",
   rejected: "Not selected",
+};
+
+const STATUS_CHIP = {
+  shortlisted: "ok",
+  rejected: "warn",
+  interviewed: "accent",
+  eligible: "accent",
+  resume_rejected: "warn",
 };
 
 export default function CandidateHome() {
   const { confirm, toast } = useUI();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const isMobile = useIsMobile();
 
-  const [tab, setTab] = useState("jobs"); // jobs | applications | practice | history
+  const initialTab = searchParams.get("tab");
+  const [tab, setTab] = useState(
+    ["jobs", "applications", "practice", "history"].includes(initialTab) ? initialTab : "jobs"
+  ); // jobs | applications | practice | history
+
+  useEffect(() => {
+    const reqTab = searchParams.get("tab");
+    if (["jobs", "applications", "practice", "history"].includes(reqTab)) {
+      setTab(reqTab);
+    }
+  }, [searchParams]);
   const [loading, setLoading] = useState(true);
   const [jobs, setJobs] = useState([]);
   const [apps, setApps] = useState([]);
@@ -47,12 +66,29 @@ export default function CandidateHome() {
     mode: "dynamic",
   });
 
-  const loadHistory = () => api("/api/interviews").then(setHistory).catch(() => {});
-  const loadApps = () => api("/api/applications/mine").then(setApps).catch(() => {});
+  const loadHistory = () => api("/api/interviews").then(setHistory).catch((e) => setError(e.message));
+  const loadApps = () => api("/api/applications/mine").then(setApps).catch((e) => setError(e.message));
+
+  async function markDecisionSeen(applicationId) {
+    try {
+      await api("/api/applications/mine/mark-seen", {
+        method: "POST",
+        body: applicationId ? { applicationId } : {},
+      });
+      setApps((prev) =>
+        prev.map((a) =>
+          !applicationId || a._id === applicationId
+            ? { ...a, decision: { ...(a.decision || {}), seenByCandidate: true } }
+            : a
+        )
+      );
+      window.dispatchEvent(new Event("verity-updates-changed"));
+    } catch {}
+  }
 
   useEffect(() => {
     Promise.all([
-      api("/api/jobs").then(setJobs).catch(() => {}),
+      api("/api/jobs").then(setJobs).catch((e) => setError(e.message)),
       loadHistory(),
       loadApps(),
     ]).finally(() => setLoading(false));
@@ -145,8 +181,18 @@ export default function CandidateHome() {
       ) : (
         <Link className="btn small-btn" to={`/lobby/${a._id}`}>Start interview</Link>
       );
-    return <span className="chip">Applied</span>;
+    return (
+      <span className={`chip ${STATUS_CHIP[a.status] || ""}`}>
+        {STATUS_LABEL[a.status] || "Applied"}
+      </span>
+    );
   }
+
+  const decisionHighlights = apps.filter(
+    (a) =>
+      (a.status === "shortlisted" || a.status === "rejected") &&
+      a.decision?.seenByCandidate === false
+  );
 
   return (
     <div className="page page-wide">
@@ -174,6 +220,69 @@ export default function CandidateHome() {
       </div>
 
       {error && <div className="error">{error}</div>}
+
+      {decisionHighlights.length > 0 && (
+        <div className="card glass-card stack fade-in" style={{ borderColor: "rgba(5, 150, 105, 0.35)" }}>
+          <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
+            <div className="round-title" style={{ margin: 0 }}>New Hiring Decision Updates</div>
+            <button type="button" className="btn ghost small-btn" onClick={() => markDecisionSeen()}>
+              Dismiss all
+            </button>
+          </div>
+          {decisionHighlights.map((a) => {
+            const company = a.job?.company || "The hiring team";
+            const title = a.job?.title || "this role";
+            const shortlisted = a.status === "shortlisted";
+            return (
+              <div
+                key={a._id}
+                className={shortlisted ? "ok-box stack" : "stat-box stack"}
+                style={{ margin: 0, padding: "14px 16px" }}
+              >
+                <div className="row" style={{ justifyContent: "space-between", alignItems: "flex-start" }}>
+                  <div>
+                    <strong style={{ fontSize: "1.02rem" }}>
+                      {shortlisted
+                        ? `Congratulations! ${company} has shortlisted you for ${title}`
+                        : `Application update from ${company} (${title})`}
+                    </strong>
+                    {a.decision?.candidateMessage && (
+                      <p style={{ margin: "6px 0 0" }}>{a.decision.candidateMessage}</p>
+                    )}
+                    {a.decision?.contactEmail && (
+                      <div className="actions" style={{ marginTop: 10 }}>
+                        <a
+                          className="btn small-btn"
+                          href={`mailto:${encodeURIComponent(a.decision.contactEmail)}?subject=${encodeURIComponent(`Next steps: ${title} at ${company}`)}`}
+                        >
+                          Contact {a.decision.contactEmail}
+                        </a>
+                        <button
+                          type="button"
+                          className="btn ghost small-btn"
+                          onClick={() => {
+                            navigator.clipboard?.writeText(a.decision.contactEmail);
+                            toast("Recruiter email copied", "ok");
+                          }}
+                        >
+                          Copy email
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    className="btn ghost small-btn"
+                    onClick={() => markDecisionSeen(a._id)}
+                  >
+                    Mark read
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
 
       {tab === "jobs" && (
         <div className="card glass-card stack fade-in">
@@ -240,17 +349,62 @@ export default function CandidateHome() {
             </p>
           ) : (
             apps.map((a) => (
-              <div className="history-row" key={a._id}>
+              <div className="history-row" key={a._id} style={{ alignItems: "flex-start" }}>
                 <div style={{ flex: 1 }}>
-                  <div>
-                    <strong>{a.job?.title || "Job removed"}</strong>{" "}
+                  <div className="row" style={{ gap: 8, alignItems: "center" }}>
+                    <strong>{a.job?.title || "Job removed"}</strong>
                     <span className="muted small">{a.job?.company}</span>
+                    <span className={`chip ${STATUS_CHIP[a.status] || ""}`}>
+                      {STATUS_LABEL[a.status] || a.status}
+                    </span>
                   </div>
-                  <div className="muted small">
-                    {STATUS_LABEL[a.status]} · resume match {a.match?.score ?? 0}% · {dateOf(a.createdAt)}
+                  <div className="muted small" style={{ marginTop: 4 }}>
+                    Resume match {a.match?.score ?? 0}% · Applied {dateOf(a.createdAt)}
+                    {a.decision?.decidedAt ? ` · Updated ${dateOf(a.decision.decidedAt)}` : ""}
                   </div>
+                  {(a.status === "shortlisted" || a.status === "rejected") && (
+                    <div
+                      className={a.status === "shortlisted" ? "ok-box" : "stat-box"}
+                      style={{ marginTop: 8, marginBottom: 0, padding: "10px 12px" }}
+                    >
+                      <div className="small">
+                        <strong>
+                          {a.status === "shortlisted"
+                            ? `${a.job?.company || "Company"} shortlisted you:`
+                            : `${a.job?.company || "Company"} update:`}
+                        </strong>{" "}
+                        {a.decision?.candidateMessage ||
+                          (a.status === "shortlisted"
+                            ? "You have been shortlisted. The hiring team will reach out with next steps."
+                            : "We are moving forward with other candidates for this role.")}
+                      </div>
+                      {a.decision?.contactEmail && (
+                        <div className="actions" style={{ marginTop: 8 }}>
+                          <a
+                            className="btn small-btn"
+                            href={`mailto:${encodeURIComponent(a.decision.contactEmail)}?subject=${encodeURIComponent(`Next steps: ${a.job?.title || "Role"} at ${a.job?.company || ""}`)}`}
+                          >
+                            Reply to {a.decision.contactEmail}
+                          </a>
+                          <button
+                            type="button"
+                            className="btn ghost small-btn"
+                            onClick={() => {
+                              navigator.clipboard?.writeText(a.decision.contactEmail);
+                              toast("Recruiter email copied", "ok");
+                            }}
+                          >
+                            Copy email
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
-                {a.status === "eligible" && (
+                {a.status === "eligible" &&
+                  a.job &&
+                  a.job.status !== "closed" &&
+                  (!a.job.deadline || new Date(a.job.deadline) >= new Date()) && (
                   isMobile ? (
                     <span className="chip warn">Interview on desktop</span>
                   ) : (
@@ -350,7 +504,13 @@ export default function CandidateHome() {
             history.map((i) => (
               <div className="history-row" key={i._id}>
                 <Link
-                  to={i.status === "completed" ? `/interview/${i._id}/report` : `/interview/${i._id}`}
+                  to={
+                    i.status === "completed"
+                      ? `/interview/${i._id}/report`
+                      : !i.isPractice || i.isTestMode
+                      ? `/lobby/interview/${i._id}${i.isTestMode ? "?test=1" : ""}`
+                      : `/interview/${i._id}`
+                  }
                 >
                   <div>
                     <strong>{i.role}</strong>{" "}

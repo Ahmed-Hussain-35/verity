@@ -6,7 +6,7 @@ import Job from "../models/Job.js";
 import User from "../models/User.js";
 import { requireAuth, requireRole } from "../middleware/auth.js";
 import { rateLimit } from "../middleware/rateLimit.js";
-import { fileToText, analyzeResume } from "../services/resume.js";
+import { fileToText, analyzeResume, detectResumeMime } from "../services/resume.js";
 import { isEmailConfigured, sendEmail } from "../services/email.js";
 
 const router = Router();
@@ -34,9 +34,14 @@ router.post("/apply/:jobId", requireRole("candidate"), applyLimit, upload.single
       }
     }
     if (!fileBuffer) return res.status(400).json({ error: "Attach your resume as a PDF or Word file" });
+    const detectedMime = detectResumeMime(fileBuffer);
+    if (!detectedMime) return res.status(400).json({ error: "Please upload a PDF or Word (.docx) file" });
 
     const job = await Job.findById(req.params.jobId);
     if (!job || job.status !== "open") return res.status(404).json({ error: "Job not found or closed" });
+    if (job.deadline && new Date(job.deadline) < new Date()) {
+      return res.status(410).json({ error: "The application deadline for this job has passed" });
+    }
 
     const existing = await Application.findOne({ job: job._id, candidate: req.user.id });
     if (existing && existing.status !== "resume_rejected")
@@ -44,8 +49,12 @@ router.post("/apply/:jobId", requireRole("candidate"), applyLimit, upload.single
 
     const resumeText = await fileToText(fileBuffer);
 
-    // a rejected candidate may re-apply, but only with a different resume
-    if (existing && existing.resumeText === resumeText)
+    // a rejected candidate may re-apply with a different resume, or the same resume if cutoff/CGPA requirements changed
+    if (
+      existing &&
+      existing.resumeText === resumeText &&
+      ((existing.match?.score ?? 0) < job.atsCutoff || !existing.match?.cgpaOk)
+    )
       return res.status(409).json({
         error: "This is the same resume you already submitted. Update it and try again.",
       });
@@ -57,13 +66,20 @@ router.post("/apply/:jobId", requireRole("candidate"), applyLimit, upload.single
     app.resumeText = resumeText;
     app.resumeFile = {
       data: fileBuffer,
-      mime: fileMime,
+      mime: detectedMime,
       name: fileName,
     };
     app.extracted = extracted;
     app.match = match;
     app.status = passed ? "eligible" : "resume_rejected";
-    await app.save();
+    try {
+      await app.save();
+    } catch (saveErr) {
+      if (saveErr?.code === 11000) {
+        return res.status(409).json({ error: "You have already applied to this job" });
+      }
+      throw saveErr;
+    }
 
     res.json({
       id: app._id,
@@ -74,17 +90,41 @@ router.post("/apply/:jobId", requireRole("candidate"), applyLimit, upload.single
       extracted: { cgpa: extracted.cgpa, skills: extracted.skills },
     });
   } catch (e) {
-    res.status(e.message?.includes("PDF") ? 400 : 500).json({ error: e.message });
+    res.status(e.message?.includes("PDF") || e.message?.includes("Word") ? 400 : 500).json({ error: e.message });
   }
 });
 
 // the candidate's own applications
 router.get("/mine", requireRole("candidate"), async (req, res) => {
   const list = await Application.find({ candidate: req.user.id })
-    .select("job status match.score interview createdAt")
-    .populate("job", "title company showCandidateReport")
+    .select("job status match.score interview decision.decidedAt decision.candidateMessage decision.contactEmail decision.seenByCandidate createdAt updatedAt")
+    .populate("job", "title company showCandidateReport location jobType status deadline")
     .sort({ createdAt: -1 });
   res.json(list);
+});
+
+// lightweight unread decision count for topbar alert pill
+router.get("/unread-count", requireRole("candidate"), async (req, res) => {
+  const list = await Application.find({
+    candidate: req.user.id,
+    status: { $in: ["shortlisted", "rejected"] },
+    "decision.seenByCandidate": false,
+  })
+    .select("status job decision.decidedAt")
+    .populate("job", "title company")
+    .sort({ "decision.decidedAt": -1 })
+    .limit(10)
+    .lean();
+  res.json({ count: list.length, items: list });
+});
+
+// mark decision notifications as read
+router.post("/mine/mark-seen", requireRole("candidate"), async (req, res) => {
+  const appId = req.body?.applicationId;
+  const filter = { candidate: req.user.id };
+  if (appId) filter._id = appId;
+  await Application.updateMany(filter, { $set: { "decision.seenByCandidate": true } });
+  res.json({ ok: true });
 });
 
 // one application (used by the interview lobby)
@@ -92,7 +132,7 @@ router.get("/:id", requireRole("candidate"), async (req, res) => {
   try {
     const app = await Application.findOne({ _id: req.params.id, candidate: req.user.id })
       .select("job status match.score interview")
-      .populate("job", "title company location jobType interview");
+      .populate("job", "title company location jobType status deadline interview");
     if (!app) return res.status(404).json({ error: "Not found" });
     res.json(app);
   } catch {
@@ -113,9 +153,13 @@ function summarizeInterview(interview) {
         snapshotCount: interview.proctoring.snapshots?.length || 0,
       }
     : null;
+  const lastHb = interview.liveState?.lastHeartbeatAt
+    ? new Date(interview.liveState.lastHeartbeatAt).getTime()
+    : 0;
+  const freshHeartbeat = lastHb > 0 && Date.now() - lastHb < 35000;
   const live = interview.liveState
     ? {
-        active: Boolean(interview.liveState.active),
+        active: Boolean(interview.liveState.active && interview.status !== "completed" && freshHeartbeat),
         lastHeartbeatAt: interview.liveState.lastHeartbeatAt || null,
         currentQuestionIndex: interview.liveState.currentQuestionIndex || 0,
         totalQuestions: interview.liveState.totalQuestions || qs.length,
@@ -342,11 +386,20 @@ router.get("/review/:id", requireRole("recruiter"), async (req, res) => {
         skills: app.job.skills,
       },
       candidate: app.candidate,
+      recruiterEmail: req.user.email || "",
       resumeFile: app.resumeFile ? { name: app.resumeFile.name, mime: app.resumeFile.mime } : null,
       extracted: app.extracted,
       match: app.match,
       skillCrossCheck: buildSkillCrossCheck(app),
       recruiterNote: app.recruiterNote || "",
+      decision: {
+        decidedAt: app.decision?.decidedAt || null,
+        notifiedAt: app.decision?.notifiedAt || null,
+        candidateMessage: app.decision?.candidateMessage || "",
+        contactEmail: app.decision?.contactEmail || "",
+        seenByCandidate: app.decision?.seenByCandidate ?? true,
+        history: app.decision?.history || [],
+      },
       interview: app.interview,
       interviewSummary: summarizeInterview(app.interview),
     });
@@ -368,8 +421,13 @@ router.get("/review/:id/resume", requireRole("recruiter"), async (req, res) => {
       return res.status(404).json({ error: "Resume file not found" });
 
     const safeName = String(app.resumeFile.name || "resume.pdf").replace(/["\r\n]/g, "_");
-    res.setHeader("Content-Type", app.resumeFile.mime || "application/octet-stream");
-    res.setHeader("Content-Disposition", `inline; filename="${safeName}"`);
+    const safeMime = detectResumeMime(app.resumeFile.data) || "application/octet-stream";
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Content-Type", safeMime);
+    res.setHeader(
+      "Content-Disposition",
+      `${safeMime === "application/pdf" ? "inline" : "attachment"}; filename="${safeName}"`
+    );
     res.send(app.resumeFile.data);
   } catch (e) {
     if (e.name === "CastError") return res.status(400).json({ error: "Invalid application id" });
@@ -386,10 +444,32 @@ router.patch("/review/:id", requireRole("recruiter"), async (req, res) => {
     if (!app || !app.job || String(app.job.recruiter) !== req.user.id)
       return res.status(404).json({ error: "Application not found" });
 
-    const { status, recruiterNote, notifyCandidate } = req.body || {};
+    const { status, recruiterNote, notifyCandidate, candidateMessage, contactEmail, reason } = req.body || {};
     if (status !== undefined) {
+      if (!app.decision) app.decision = {};
+      if (!Array.isArray(app.decision.history)) app.decision.history = [];
       if (status === "shortlisted" || status === "rejected") {
         app.status = status;
+        app.decision.decidedAt = new Date();
+        app.decision.notifiedAt = new Date();
+        app.decision.seenByCandidate = false;
+        if (candidateMessage !== undefined) {
+          app.decision.candidateMessage = String(candidateMessage).trim().slice(0, 1500);
+        } else if (status === "shortlisted" && !app.decision.candidateMessage) {
+          app.decision.candidateMessage = `Congratulations! ${app.job.company} has shortlisted you for ${app.job.title}. Our team will follow up shortly with next steps.`;
+        } else if (status === "rejected" && !app.decision.candidateMessage) {
+          app.decision.candidateMessage = `Thank you for interviewing for ${app.job.title} at ${app.job.company}. We are moving forward with other candidates at this stage.`;
+        }
+        if (contactEmail !== undefined) {
+          app.decision.contactEmail = String(contactEmail).trim().slice(0, 180);
+        } else if (status === "shortlisted" && !app.decision.contactEmail && req.user.email) {
+          app.decision.contactEmail = req.user.email;
+        }
+        app.decision.history.push({
+          status,
+          note: app.decision.candidateMessage.slice(0, 300),
+          at: new Date(),
+        });
       } else if (status === "clear") {
         const interview = app.interview ? await Interview.findById(app.interview).select("status") : null;
         if (interview?.status === "completed") {
@@ -399,6 +479,14 @@ router.patch("/review/:id", requireRole("recruiter"), async (req, res) => {
             (app.match?.score ?? 0) >= (app.job.atsCutoff ?? 50) && app.match?.cgpaOk !== false;
           app.status = passed ? "eligible" : "resume_rejected";
         }
+        app.decision.candidateMessage = "";
+        app.decision.contactEmail = "";
+        app.decision.seenByCandidate = true;
+        app.decision.history.push({
+          status: "reopened",
+          note: String(reason || "Review reopened by recruiter").trim().slice(0, 300),
+          at: new Date(),
+        });
       } else {
         return res.status(400).json({ error: "Invalid status action" });
       }
@@ -411,24 +499,34 @@ router.patch("/review/:id", requireRole("recruiter"), async (req, res) => {
     await app.save();
 
     let emailSent = false;
-    if (notifyCandidate && (status === "shortlisted" || status === "rejected") && app.candidate?.email) {
+    let emailError = "";
+    const recipientEmail = app.candidate?.email || app.extracted?.email;
+    if (notifyCandidate && (status === "shortlisted" || status === "rejected") && recipientEmail) {
       try {
         const subject =
           status === "shortlisted"
-            ? `Update on your ${app.job.title} application at ${app.job.company}`
-            : `Your ${app.job.title} application at ${app.job.company}`;
-        const text =
-          status === "shortlisted"
-            ? `Hi ${app.candidate.name},\n\nGreat news! You have been shortlisted for ${app.job.title} at ${app.job.company}. The hiring team will follow up with next steps.\n\nBest,\n${app.job.company}`
-            : `Hi ${app.candidate.name},\n\nThank you for interviewing for ${app.job.title} at ${app.job.company}. We are moving forward with other candidates for this round.\n\nBest,\n${app.job.company}`;
-        const r = await sendEmail({ to: app.candidate.email, subject, text });
+            ? `Shortlisted: ${app.job.title} at ${app.job.company}`
+            : `Update on your ${app.job.title} application at ${app.job.company}`;
+        const replyLine =
+          status === "shortlisted" && app.decision?.contactEmail
+            ? `\n\nReply / Contact: ${app.decision.contactEmail}`
+            : "";
+        const text = `Hi ${app.candidate?.name || "Candidate"},\n\n${app.decision?.candidateMessage || ""}${replyLine}\n\nBest,\n${app.job.company}`;
+        const r = await sendEmail({ to: recipientEmail, subject, text });
         emailSent = Boolean(r.sent);
-      } catch {
-        // Decision still saves cleanly even if email fails
+      } catch (mailErr) {
+        emailError = mailErr.message || "Email delivery failed";
       }
     }
 
-    res.json({ _id: app._id, status: app.status, recruiterNote: app.recruiterNote, emailSent });
+    res.json({
+      _id: app._id,
+      status: app.status,
+      recruiterNote: app.recruiterNote,
+      decision: app.decision,
+      emailSent,
+      emailError,
+    });
   } catch (e) {
     if (e.name === "CastError") return res.status(400).json({ error: "Invalid application id" });
     res.status(500).json({ error: e.message });
@@ -460,8 +558,15 @@ router.post("/review/:id/email", requireRole("recruiter"), async (req, res) => {
       });
     }
 
-    await sendEmail({ to, subject, text: message });
-    res.json({ sent: true, to });
+    try {
+      await sendEmail({ to, subject, text: message });
+      res.json({ sent: true, to });
+    } catch (mailErr) {
+      return res.status(502).json({
+        error: `Could not send via email server (${mailErr.message}). Use your email client instead.`,
+        mailtoUrl,
+      });
+    }
   } catch (e) {
     if (e.name === "CastError") return res.status(400).json({ error: "Invalid application id" });
     res.status(500).json({ error: e.message });

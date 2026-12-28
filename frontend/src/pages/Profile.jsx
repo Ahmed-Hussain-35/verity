@@ -183,7 +183,8 @@ export default function Profile() {
     if (!ok) return;
     try {
       await api("/api/interviews", { method: "DELETE" });
-      toast("Interview history cleared", "ok");
+      setHistory((prev) => prev.filter((iv) => !iv.isPractice && iv.status !== "completed"));
+      toast("Completed & practice history cleared", "ok");
     } catch (err) {
       toast(err.message, "error");
     }
@@ -372,7 +373,17 @@ export default function Profile() {
               ) : (
                 history.slice(0, 8).map((iv) => (
                   <div className="history-row" key={iv._id}>
-                    <Link to={iv.status === "completed" ? `/interview/${iv._id}/report` : `/interview/${iv._id}`} className="row" style={{ justifyContent: "space-between", alignItems: "center", width: "100%" }}>
+                    <Link
+                      to={
+                        iv.status === "completed"
+                          ? `/interview/${iv._id}/report`
+                          : !iv.isPractice || iv.isTestMode
+                          ? `/lobby/interview/${iv._id}${iv.isTestMode ? "?test=1" : ""}`
+                          : `/interview/${iv._id}`
+                      }
+                      className="row"
+                      style={{ justifyContent: "space-between", alignItems: "center", width: "100%" }}
+                    >
                       <div>
                         <strong>{iv.role}</strong>{" "}
                         {iv.isPractice && <span className="tag">Practice</span>}

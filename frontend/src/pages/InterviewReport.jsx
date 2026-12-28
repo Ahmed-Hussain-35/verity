@@ -44,7 +44,10 @@ export default function InterviewReport() {
       </div>
     );
 
-  if (interview.reportHidden)
+  if (interview.reportHidden) {
+    const appStatus = interview.applicationStatus;
+    const msg = interview.decision?.candidateMessage;
+    const contact = interview.decision?.contactEmail;
     return (
       <div className="page">
         <header className="topbar sticky-nav">
@@ -52,21 +55,54 @@ export default function InterviewReport() {
             <VerityLogo size={26} />
             <span className="brand">Verity</span>
           </Link>
-          <Link className="btn ghost small-btn" to="/dashboard">← Back to dashboard</Link>
+          <Link className="btn ghost small-btn" to="/dashboard?tab=applications">← Back to applications</Link>
         </header>
         <div className="card glass-card stack">
-          <div className="round-title" style={{ marginTop: 0 }}>Interview submitted</div>
+          <div className="round-title" style={{ marginTop: 0 }}>
+            {appStatus === "shortlisted"
+              ? "Application Shortlisted"
+              : appStatus === "rejected"
+              ? "Application Update"
+              : "Interview Submitted"}
+          </div>
           <h2 style={{ margin: 0 }}>{interview.jobTitle || interview.role}</h2>
           {interview.company && <div className="muted">{interview.company}</div>}
-          <div className="ok-box">
-            Your interview responses have been recorded and sent to the recruiter for review.
-          </div>
+          {appStatus === "shortlisted" ? (
+            <div className="ok-box stack" style={{ margin: 0 }}>
+              <strong>
+                Congratulations! {interview.company || "The hiring team"} has shortlisted you for this role.
+              </strong>
+              {msg && <p style={{ margin: 0 }}>{msg}</p>}
+              {contact && (
+                <div className="actions" style={{ marginTop: 6 }}>
+                  <a
+                    className="btn small-btn"
+                    href={`mailto:${encodeURIComponent(contact)}?subject=${encodeURIComponent(`Next steps: ${interview.jobTitle || interview.role}`)}`}
+                  >
+                    Contact {contact}
+                  </a>
+                </div>
+              )}
+            </div>
+          ) : appStatus === "rejected" ? (
+            <div className="stat-box stack" style={{ margin: 0 }}>
+              <strong>
+                {interview.company || "The company"} moved forward with other candidates for this round.
+              </strong>
+              {msg && <p className="muted" style={{ margin: 0 }}>{msg}</p>}
+            </div>
+          ) : (
+            <div className="ok-box">
+              Your interview responses have been recorded and sent to {interview.company || "the recruiter"} for review.
+            </div>
+          )}
           <p className="muted small" style={{ margin: 0 }}>
-            Detailed scores and feedback are restricted to the hiring team for this position.
+            Detailed AI scores and evaluation feedback are restricted to the hiring team for this position.
           </p>
         </div>
       </div>
     );
+  }
 
   const answered = interview.questions.filter((q) => q.transcript);
   const skipped = interview.questions.length - answered.length;

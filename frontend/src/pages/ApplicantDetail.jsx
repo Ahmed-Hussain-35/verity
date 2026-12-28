@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { api, fetchBlob } from "../api";
 import { useUI } from "../UIContext";
@@ -33,12 +33,12 @@ const scoreOf = (q) =>
 
 export default function ApplicantDetail() {
   const { id } = useParams();
-  const { toast } = useUI();
+  const { toast, confirm } = useUI();
 
   const [tab, setTab] = useState("overview"); // overview | scorecard | integrity | contact
   const [app, setApp] = useState(null);
   const [note, setNote] = useState("");
-  const [notifyOnDecision, setNotifyOnDecision] = useState(false);
+  const [decisionModal, setDecisionModal] = useState(null);
   const [emailForm, setEmailForm] = useState({ subject: "", message: "" });
   const [mailtoFallback, setMailtoFallback] = useState("");
   const [busy, setBusy] = useState(false);
@@ -47,23 +47,30 @@ export default function ApplicantDetail() {
   const [resumePreview, setResumePreview] = useState(null);
   const [zoomPhoto, setZoomPhoto] = useState(null);
   const [error, setError] = useState("");
+  const noteDirtyRef = useRef(false);
+  const emailDirtyRef = useRef(false);
 
   useEffect(() => {
     let active = true;
+    setApp(null);
+    setNote("");
+    setEmailForm({ subject: "", message: "" });
+    setMailtoFallback("");
+    setError("");
+    noteDirtyRef.current = false;
+    emailDirtyRef.current = false;
     const loadReview = () =>
       api(`/api/applications/review/${id}`)
         .then((d) => {
           if (!active) return;
           setApp(d);
-          setNote((prev) => prev || d.recruiterNote || "");
-          setEmailForm((prev) =>
-            prev.subject
-              ? prev
-              : {
-                  subject: `Regarding your ${d.job.title} application at ${d.job.company}`,
-                  message: `Hi ${d.candidate?.name || ""},\n\nThank you for interviewing for ${d.job.title} at ${d.job.company}.\n\nBest regards,\n${d.job.company}`,
-                }
-          );
+          if (!noteDirtyRef.current) setNote(d.recruiterNote || "");
+          if (!emailDirtyRef.current) {
+            setEmailForm({
+              subject: `Regarding your ${d.job.title} application at ${d.job.company}`,
+              message: `Hi ${d.candidate?.name || ""},\n\nThank you for interviewing for ${d.job.title} at ${d.job.company}.\n\nBest regards,\n${d.job.company}`,
+            });
+          }
         })
         .catch((e) => active && setError(e.message));
     loadReview();
@@ -80,26 +87,94 @@ export default function ApplicantDetail() {
     };
   }, [resumePreview]);
 
-  async function updateDecision(status) {
+  function openDecisionModal(status) {
+    if (!app) return;
+    if (status === "shortlisted") {
+      setDecisionModal({
+        status: "shortlisted",
+        candidateMessage: `Congratulations! ${app.job.company} has shortlisted you for ${app.job.title}. Reply with your availability so our team can schedule the next step.`,
+        contactEmail: app.decision?.contactEmail || app.recruiterEmail || "",
+        sendEmail: Boolean(app.emailConfigured),
+      });
+      return;
+    }
+    setDecisionModal({
+      status: "rejected",
+      candidateMessage: `Thank you for interviewing for ${app.job.title} at ${app.job.company}. We are moving forward with other candidates for this round.`,
+      contactEmail: "",
+      sendEmail: Boolean(app.emailConfigured),
+    });
+  }
+
+  async function submitDecision(e) {
+    e?.preventDefault();
+    if (!decisionModal) return;
     setError("");
     setBusy(true);
     try {
       const updated = await api(`/api/applications/review/${id}`, {
         method: "PATCH",
-        body: { status, notifyCandidate: notifyOnDecision },
+        body: {
+          status: decisionModal.status,
+          candidateMessage: decisionModal.candidateMessage,
+          contactEmail: decisionModal.contactEmail,
+          notifyCandidate: decisionModal.sendEmail,
+        },
       });
-      setApp((prev) => ({ ...prev, status: updated.status }));
-      toast(
-        updated.emailSent
-          ? `Decision updated to ${STATUS_META[updated.status]?.label || updated.status} & email sent`
-          : `Decision updated to ${STATUS_META[updated.status]?.label || updated.status}`,
-        "ok"
-      );
-    } catch (e) {
-      setError(e.message);
+      setApp((prev) => ({ ...prev, status: updated.status, decision: updated.decision }));
+      setDecisionModal(null);
+      if (decisionModal.sendEmail && !updated.emailSent) {
+        toast(
+          updated.emailError
+            ? `Decision saved in Verity, but email failed (${updated.emailError}). You can send via Email / Contact.`
+            : "Decision saved in Verity, but automatic email did not send.",
+          "error"
+        );
+      } else {
+        toast(
+          updated.emailSent
+            ? `Decision updated to ${STATUS_META[updated.status]?.label || updated.status} & email sent`
+            : `Decision published to candidate's Verity dashboard (${STATUS_META[updated.status]?.label || updated.status})`,
+          "ok"
+        );
+      }
+    } catch (err) {
+      setError(err.message);
     } finally {
       setBusy(false);
     }
+  }
+
+  async function reopenDecision() {
+    const ok = await confirm({
+      title: "Reopen review for this candidate?",
+      message:
+        "This candidate already sees your current decision in their Verity dashboard. Reopening review will change their status back to Interviewed and clear the decision banner.",
+      confirmText: "Reopen review",
+    });
+    if (!ok) return;
+    setError("");
+    setBusy(true);
+    try {
+      const updated = await api(`/api/applications/review/${id}`, {
+        method: "PATCH",
+        body: { status: "clear" },
+      });
+      setApp((prev) => ({ ...prev, status: updated.status, decision: updated.decision }));
+      toast("Review reopened — status returned to Interviewed", "ok");
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function copyCandidateEmail(email) {
+    if (!email) return;
+    navigator.clipboard?.writeText(email).then(
+      () => toast("Candidate email copied", "ok"),
+      () => toast(email, "ok")
+    );
   }
 
   async function saveNote(e) {
@@ -112,6 +187,7 @@ export default function ApplicantDetail() {
         body: { recruiterNote: note },
       });
       setApp((prev) => ({ ...prev, recruiterNote: updated.recruiterNote }));
+      noteDirtyRef.current = false;
       toast("Private note saved", "ok");
     } catch (e) {
       setError(e.message);
@@ -183,6 +259,8 @@ export default function ApplicantDetail() {
   if (!app) return <p className="muted center">Loading applicant...</p>;
 
   const st = STATUS_META[app.status] || { label: app.status, cls: "" };
+  const candidateEmail = app.candidate?.email || app.extracted?.email || "";
+  const candidatePhone = app.extracted?.phone || "";
   const iv = app.interview;
   const ivSum = app.interviewSummary;
   const answered = (iv?.questions || []).filter((q) => q.transcript);
@@ -247,14 +325,14 @@ export default function ApplicantDetail() {
           <button
             className="btn small-btn"
             disabled={busy || app.status === "shortlisted"}
-            onClick={() => updateDecision("shortlisted")}
+            onClick={() => openDecisionModal("shortlisted")}
           >
             Shortlist
           </button>
           <button
             className="btn danger small-btn"
             disabled={busy || app.status === "rejected"}
-            onClick={() => updateDecision("rejected")}
+            onClick={() => openDecisionModal("rejected")}
           >
             Reject
           </button>
@@ -262,31 +340,35 @@ export default function ApplicantDetail() {
             <button
               className="btn ghost small-btn"
               disabled={busy}
-              onClick={() => updateDecision("clear")}
+              onClick={reopenDecision}
             >
-              Clear decision
+              Reopen review
             </button>
           )}
           <button className="btn ghost small-btn" disabled={resumeBusy} onClick={openResume}>
             {resumeBusy ? "Opening..." : `Open resume (${app.resumeFile?.name || "file"})`}
           </button>
+          {candidateEmail && (
+            <button
+              type="button"
+              className="btn ghost small-btn"
+              onClick={() => copyCandidateEmail(candidateEmail)}
+            >
+              Copy email
+            </button>
+          )}
+          {candidatePhone && (
+            <a className="btn ghost small-btn" href={`tel:${candidatePhone}`}>
+              Call {candidatePhone}
+            </a>
+          )}
+          <button type="button" className="btn ghost small-btn" onClick={() => setTab("contact")}>
+            Email / Contact
+          </button>
           <button type="button" className="btn ghost small-btn" onClick={() => window.print()}>
             Print / Save PDF
           </button>
         </div>
-
-        {app.emailConfigured && (
-          <label className="check-row no-print">
-            <input
-              type="checkbox"
-              checked={notifyOnDecision}
-              onChange={(e) => setNotifyOnDecision(e.target.checked)}
-            />
-            <span className="muted small" style={{ margin: 0 }}>
-              Send automatic email notification when clicking Shortlist or Reject
-            </span>
-          </label>
-        )}
 
         <div className="no-print">
           <SlidingTabs
@@ -630,13 +712,56 @@ export default function ApplicantDetail() {
 
       {tab === "contact" && (
         <div className="stack no-print fade-in">
+          <div className="card glass-card stack">
+            <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
+              <div>
+                <div className="round-title" style={{ marginTop: 0 }}>Direct contact &amp; decision summary</div>
+                <div className="muted small" style={{ margin: 0 }}>
+                  {candidateEmail || "No email on file"}
+                  {candidatePhone ? ` · ${candidatePhone}` : ""}
+                </div>
+              </div>
+              <div className="actions">
+                {candidateEmail && (
+                  <>
+                    <button type="button" className="btn ghost small-btn" onClick={() => copyCandidateEmail(candidateEmail)}>
+                      Copy email
+                    </button>
+                    <a
+                      className="btn ghost small-btn"
+                      href={`mailto:${encodeURIComponent(candidateEmail)}?subject=${encodeURIComponent(emailForm.subject || `${app.job.title} — ${app.job.company}`)}`}
+                    >
+                      Open mail app
+                    </a>
+                  </>
+                )}
+                {candidatePhone && (
+                  <a className="btn ghost small-btn" href={`tel:${candidatePhone}`}>Call candidate</a>
+                )}
+              </div>
+            </div>
+            {(app.status === "shortlisted" || app.status === "rejected") && app.decision?.candidateMessage && (
+              <div className={app.status === "shortlisted" ? "ok-box" : "muted small"} style={{ margin: 0 }}>
+                <strong>Visible to candidate:</strong> {app.decision.candidateMessage}
+                {app.decision.contactEmail && (
+                  <div className="small" style={{ marginTop: 4 }}>
+                    Shared contact: <strong>{app.decision.contactEmail}</strong>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
           <form className="card glass-card stack" onSubmit={saveNote}>
             <div className="round-title" style={{ marginTop: 0 }}>Private recruiter note</div>
             <textarea
               rows={3}
               placeholder="Add private hiring notes (visible only to you, included in CSV export)..."
               value={note}
-              onChange={(e) => setNote(e.target.value)}
+              onChange={(e) => {
+                noteDirtyRef.current = true;
+                setNote(e.target.value);
+              }}
             />
             <div>
               <button className="btn ghost small-btn" disabled={busy}>
@@ -678,14 +803,20 @@ export default function ApplicantDetail() {
             <input
               placeholder="Email subject"
               value={emailForm.subject}
-              onChange={(e) => setEmailForm({ ...emailForm, subject: e.target.value })}
+              onChange={(e) => {
+                emailDirtyRef.current = true;
+                setEmailForm({ ...emailForm, subject: e.target.value });
+              }}
               required
             />
             <textarea
               rows={5}
               placeholder="Write your custom message..."
               value={emailForm.message}
-              onChange={(e) => setEmailForm({ ...emailForm, message: e.target.value })}
+              onChange={(e) => {
+                emailDirtyRef.current = true;
+                setEmailForm({ ...emailForm, message: e.target.value });
+              }}
               required
             />
             <div className="actions">
@@ -697,6 +828,73 @@ export default function ApplicantDetail() {
                   Open in your email app
                 </a>
               )}
+            </div>
+          </form>
+        </div>
+      )}
+
+      {decisionModal && (
+        <div className="modal-back" onClick={() => !busy && setDecisionModal(null)}>
+          <form className="modal stack" onClick={(e) => e.stopPropagation()} onSubmit={submitDecision}>
+            <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
+              <h3 style={{ margin: 0 }}>
+                {decisionModal.status === "shortlisted" ? "Shortlist Candidate" : "Mark Candidate Not Selected"}
+              </h3>
+              <button type="button" className="btn ghost small-btn" disabled={busy} onClick={() => setDecisionModal(null)}>
+                Cancel
+              </button>
+            </div>
+            <p className="muted small" style={{ margin: 0 }}>
+              This decision card and message appear immediately in <strong>{app.candidate?.name || "the candidate"}'s</strong> Verity dashboard.
+            </p>
+            <div>
+              <label className="small muted">Message / next steps shown to candidate</label>
+              <textarea
+                rows={4}
+                required
+                value={decisionModal.candidateMessage}
+                onChange={(e) => setDecisionModal((d) => ({ ...d, candidateMessage: e.target.value }))}
+              />
+            </div>
+            {decisionModal.status === "shortlisted" && (
+              <div>
+                <label className="small muted">Contact email for candidate replies (optional)</label>
+                <input
+                  type="email"
+                  placeholder="hr@company.com"
+                  value={decisionModal.contactEmail}
+                  onChange={(e) => setDecisionModal((d) => ({ ...d, contactEmail: e.target.value }))}
+                />
+              </div>
+            )}
+            {app.emailConfigured ? (
+              <label className="check-row">
+                <input
+                  type="checkbox"
+                  checked={decisionModal.sendEmail}
+                  onChange={(e) => setDecisionModal((d) => ({ ...d, sendEmail: e.target.checked }))}
+                />
+                <span className="muted small" style={{ margin: 0 }}>
+                  Also send email notification to {candidateEmail || "candidate"}
+                </span>
+              </label>
+            ) : (
+              <p className="muted small" style={{ margin: 0 }}>
+                Server SMTP isn't configured yet, so this updates the candidate's Verity dashboard right away. You can still send an external email from the <strong>Email / Contact</strong> tab afterwards.
+              </p>
+            )}
+            <div className="actions" style={{ justifyContent: "flex-end" }}>
+              <button
+                type="submit"
+                className={`btn ${decisionModal.status === "rejected" ? "danger" : ""}`}
+                disabled={busy}
+              >
+                {busy
+                  ? "Saving..."
+                  : decisionModal.status === "shortlisted"
+                  ? "Confirm Shortlist"
+                  : "Confirm Rejection"}
+              </button>
             </div>
           </form>
         </div>

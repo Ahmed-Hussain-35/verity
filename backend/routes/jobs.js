@@ -5,9 +5,16 @@ import { fileToText, parseJobDescription } from "../services/resume.js";
 import { Router } from "express";
 import Job from "../models/Job.js";
 import Application from "../models/Application.js";
+import Interview from "../models/Interview.js";
 import { requireAuth, requireRole } from "../middleware/auth.js";
+import { rateLimit } from "../middleware/rateLimit.js";
 
 const router = Router();
+const parseLimit = rateLimit({
+  windowMs: 10 * 60 * 1000,
+  max: 15,
+  message: "Too many JD parse requests. Please wait a few minutes.",
+});
 
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -21,12 +28,17 @@ const PUBLIC_FIELDS =
   "title company location jobType description requirements responsibilities salary openings deadline joinCode skills minCgpa experience interview atsCutoff showCandidateReport status createdAt";
 
 function makeJoinCode() {
-  return `VRT-${crypto.randomBytes(2).toString("hex").toUpperCase()}`;
+  return `VRT-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
 }
+
+const openJobFilter = () => ({
+  status: "open",
+  $or: [{ deadline: null }, { deadline: { $gt: new Date() } }],
+});
 
 // Public job board preview (for landing page, no login needed)
 router.get("/public", async (req, res) => {
-  const jobs = await Job.find({ status: "open" })
+  const jobs = await Job.find(openJobFilter())
     .select(PUBLIC_FIELDS)
     .sort({ createdAt: -1 })
     .limit(20);
@@ -39,10 +51,10 @@ router.get("/public/:idOrCode", async (req, res) => {
     const key = String(req.params.idOrCode || "").trim();
     const byId = mongoose.Types.ObjectId.isValid(key) ? { _id: key } : null;
     const job = await Job.findOne({
-      status: "open",
+      ...openJobFilter(),
       ...(byId ? { $or: [byId, { joinCode: key.toUpperCase() }] } : { joinCode: key.toUpperCase() }),
     }).select(PUBLIC_FIELDS);
-    if (!job) return res.status(404).json({ error: "Job not found or closed" });
+    if (!job) return res.status(404).json({ error: "Job not found, closed, or past deadline" });
     res.json(job);
   } catch {
     res.status(400).json({ error: "Invalid job link or code" });
@@ -55,6 +67,7 @@ router.use(requireAuth);
 router.post(
   "/parse-jd",
   requireRole("recruiter"),
+  parseLimit,
   upload.single("jd"),
   async (req, res) => {
     try {
@@ -74,9 +87,12 @@ router.post(
   }
 );
 
-// job board: every open job (candidates and recruiters)
+// job board: every open, non-expired job (candidates and recruiters)
 router.get("/", async (req, res) => {
-  const jobs = await Job.find({ status: "open" }).sort({ createdAt: -1 });
+  const jobs = await Job.find(openJobFilter())
+    .select(PUBLIC_FIELDS)
+    .sort({ createdAt: -1 })
+    .limit(100);
   res.json(jobs);
 });
 
@@ -187,7 +203,17 @@ function validateJobFields(b, existing = null) {
 
   let deadline = existing?.deadline;
   if (b.deadline !== undefined) {
-    deadline = b.deadline ? new Date(b.deadline) : undefined;
+    if (!b.deadline) {
+      deadline = undefined;
+    } else {
+      const s = String(b.deadline).trim();
+      const normalized = /^\d{4}-\d{2}-\d{2}$/.test(s) ? `${s}T23:59:59.999Z` : s;
+      const d = new Date(normalized);
+      if (Number.isNaN(d.getTime())) {
+        return { error: "Invalid application deadline date" };
+      }
+      deadline = d;
+    }
   }
 
   return {
@@ -224,11 +250,20 @@ router.post("/", requireRole("recruiter"), async (req, res) => {
     const parsed = validateJobFields(req.body || {});
     if (parsed.error) return res.status(400).json({ error: parsed.error });
 
-    const job = await Job.create({
-      recruiter: req.user.id,
-      joinCode: makeJoinCode(),
-      ...parsed.fields,
-    });
+    let job;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        job = await Job.create({
+          recruiter: req.user.id,
+          joinCode: makeJoinCode(),
+          ...parsed.fields,
+        });
+        break;
+      } catch (err) {
+        if (err?.code === 11000 && attempt < 2) continue;
+        throw err;
+      }
+    }
 
     res.json(job);
   } catch (e) {
@@ -275,7 +310,10 @@ router.delete("/:id", requireRole("recruiter"), async (req, res) => {
 
     if (!job) return res.status(404).json({ error: "Not found" });
 
-    await Application.deleteMany({ job: job._id });
+    await Promise.all([
+      Application.deleteMany({ job: job._id }),
+      Interview.deleteMany({ job: job._id }),
+    ]);
     res.json({ deleted: true });
   } catch {
     res.status(400).json({ error: "Invalid id" });

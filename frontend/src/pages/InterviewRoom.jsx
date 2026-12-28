@@ -34,6 +34,8 @@ export default function InterviewRoom() {
   const [escapeCount, setEscapeCount] = useState(0);
   const [cameraState, setCameraState] = useState("loading");
   const [cameraRetryKey, setCameraRetryKey] = useState(0);
+  const [micBlocked, setMicBlocked] = useState(false);
+  const [voiceRetryKey, setVoiceRetryKey] = useState(0);
   const [sessionEnded, setSessionEnded] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [roundBanner, setRoundBanner] = useState("");
@@ -53,6 +55,8 @@ export default function InterviewRoom() {
   const completedRef = useRef(false);
   const lastLockLogRef = useRef(0);
   const escapeCountRef = useRef(0);
+  const lockedOutRef = useRef(false);
+  lockedOutRef.current = lockedOut;
 
   const voiceCleanupRef = useRef(null);
   const recorderRef = useRef(null);
@@ -210,10 +214,10 @@ export default function InterviewRoom() {
   );
 
   const flushProctorKeepalive = useCallback(
-    (extraEvents = []) => {
+    (extraEvents = [], forceInactive = false) => {
       if (!proctorEnabled) return;
       const batch = [...eventQueueRef.current.splice(0, 50), ...extraEvents];
-      if (!batch.length) return;
+      if (!batch.length && !forceInactive) return;
       const base = (import.meta.env.VITE_API_URL || "").replace(/\/+$/, "");
       const token = localStorage.getItem("verity_token");
       if (!base || !token) return;
@@ -225,11 +229,16 @@ export default function InterviewRoom() {
             "Content-Type": "application/json",
             Authorization: `Bearer ${token}`,
           },
-          body: JSON.stringify({ enabled: true, calibrated: calibratedRef.current, events: batch }),
+          body: JSON.stringify({
+            enabled: true,
+            calibrated: calibratedRef.current,
+            events: batch,
+            ...(forceInactive ? { liveState: buildLiveState(false) } : {}),
+          }),
         }).catch(() => {});
       } catch {}
     },
-    [id, proctorEnabled]
+    [buildLiveState, id, proctorEnabled]
   );
 
   const releaseMic = useCallback(() => {
@@ -301,6 +310,8 @@ export default function InterviewRoom() {
   const registerEscapeViolation = useCallback(
     (reasonText) => {
       if (completedRef.current || !proctorEnabled) return;
+      if (lockedOutRef.current) return;
+      lockedOutRef.current = true;
       const next = escapeCountRef.current + 1;
       escapeCountRef.current = next;
       setEscapeCount(next);
@@ -405,6 +416,7 @@ export default function InterviewRoom() {
       if (completedRef.current) return;
       if (proctorEnabled) {
         recordAttempt("close_attempt", "Attempted to close or reload the browser", false, true);
+        flushProctorKeepalive([], true);
       }
       e.preventDefault();
       e.returnValue = "";
@@ -502,40 +514,51 @@ export default function InterviewRoom() {
           toast(`Transcribed: "${r.transcript.slice(0, 80)}${r.transcript.length > 80 ? "..." : ""}"`, "info");
         }
         if (r.status === "completed") {
+          const pendingEvents = proctorEnabled ? eventQueueRef.current.splice(0, 50) : [];
           completedRef.current = true;
           setSessionEnded(true);
           exitFullscreenSafe();
           releaseMic();
-          flushProctorKeepalive();
+          if (proctorEnabled) {
+            await api(`/api/interviews/${id}/proctor`, {
+              method: "POST",
+              body: {
+                enabled: true,
+                calibrated: calibratedRef.current,
+                events: pendingEvents,
+                liveState: buildLiveState(false),
+              },
+            }).catch(() => {});
+          }
           navigate(`/interview/${id}/report${testMode ? "?test=1" : ""}`, { replace: true });
           return;
         }
         await load();
       } catch (err) {
         setError(err.message);
-        toast("Voice upload failed — you can retry or switch to typing.", "error");
+        toast("Voice upload failed — tap 'Replay question & answer' to try again.", "error");
         setAiState("idle");
       } finally {
         submittingVoiceRef.current = false;
         setBusy(false);
       }
     },
-    [id, exitFullscreenSafe, flushProctor, load, navigate, releaseMic, testMode, toast]
+    [buildLiveState, id, exitFullscreenSafe, load, navigate, proctorEnabled, releaseMic, testMode, toast]
   );
 
   const submitVoiceRef = useRef(submitVoiceBlob);
   submitVoiceRef.current = submitVoiceBlob;
 
   useEffect(() => {
-    if (lockedOut || cameraBlocked || sessionEnded) {
+    if (lockedOut || cameraBlocked || micBlocked || sessionEnded) {
       stopVoiceSession();
       setAiState("idle");
     }
-  }, [lockedOut, cameraBlocked, sessionEnded, stopVoiceSession]);
+  }, [lockedOut, cameraBlocked, micBlocked, sessionEnded, stopVoiceSession]);
 
   // Voice Q&A lifecycle: zero 60fps React re-renders (ringRef updated directly via DOM)
   useEffect(() => {
-    if (isMobile || !effectiveVoiceMode || !current || busy || lockedOut || cameraBlocked || sessionEnded) return;
+    if (isMobile || !effectiveVoiceMode || !current || busy || lockedOut || cameraBlocked || micBlocked || sessionEnded) return;
 
     let cancelled = false;
     let rafId = null;
@@ -689,9 +712,13 @@ export default function InterviewRoom() {
         };
         rafId = requestAnimationFrame(tick);
       } catch {
-        setVoiceMode(false);
         setAiState("idle");
-        toast("Microphone unavailable — switched to typing mode.", "info");
+        if (proctorEnabled) {
+          setMicBlocked(true);
+        } else {
+          setVoiceMode(false);
+          toast("Microphone unavailable — switched to typing mode.", "info");
+        }
       }
     };
 
@@ -739,16 +766,20 @@ export default function InterviewRoom() {
         }
       })
       .catch(() => {
-        setVoiceMode(false);
         setAiState("idle");
-        toast("Microphone unavailable — switched to typing mode.", "info");
+        if (proctorEnabled) {
+          setMicBlocked(true);
+        } else {
+          setVoiceMode(false);
+          toast("Microphone unavailable — switched to typing mode.", "info");
+        }
       });
 
     return () => {
       cancelled = true;
       stopVoiceSession();
     };
-  }, [isMobile, effectiveVoiceMode, current?._id, busy, lockedOut, cameraBlocked, sessionEnded, stopVoiceSession, toast]);
+  }, [isMobile, effectiveVoiceMode, proctorEnabled, current?._id, busy, lockedOut, cameraBlocked, micBlocked, sessionEnded, voiceRetryKey, stopVoiceSession, toast]);
 
   function finishVoiceEarly() {
     if (recorderRef.current?.state === "recording") recorderRef.current.stop();
@@ -786,9 +817,20 @@ export default function InterviewRoom() {
       } catch {}
       setAnswer("");
       if (r.status === "completed") {
+        const pendingEvents = proctorEnabled ? eventQueueRef.current.splice(0, 50) : [];
         completedRef.current = true;
         exitFullscreenSafe();
-        await flushProctor().catch(() => {});
+        if (proctorEnabled) {
+          await api(`/api/interviews/${id}/proctor`, {
+            method: "POST",
+            body: {
+              enabled: true,
+              calibrated: calibratedRef.current,
+              events: pendingEvents,
+              liveState: buildLiveState(false),
+            },
+          }).catch(() => {});
+        }
         navigate(`/interview/${id}/report${testMode ? "?test=1" : ""}`, { replace: true });
         return;
       }
@@ -928,6 +970,36 @@ export default function InterviewRoom() {
         </div>
       )}
 
+      {proctorEnabled && micBlocked && !lockedOut && !cameraBlocked && (
+        <div className="modal-back" style={{ zIndex: 88 }} role="dialog" aria-modal="true">
+          <div className="modal stack">
+            <div className="round-title" style={{ marginTop: 0, color: "var(--danger)" }}>
+              Microphone Required
+            </div>
+            <h3 style={{ margin: 0 }}>Microphone unavailable</h3>
+            <p className="muted" style={{ margin: 0 }}>
+              Live company interviews require an active microphone for voice answers. Allow microphone access in your browser bar and retry.
+            </p>
+            <div className="actions" style={{ justifyContent: "flex-end", marginTop: 6 }}>
+              <button type="button" className="btn ghost danger small-btn" onClick={endInterview} disabled={busy}>
+                End interview
+              </button>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => {
+                  releaseMic();
+                  setMicBlocked(false);
+                  setVoiceRetryKey((k) => k + 1);
+                }}
+              >
+                Retry microphone
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {gradingStage > 0 && (
         <div className="modal-back" style={{ zIndex: 105 }} role="status" aria-live="polite">
           <div className="modal stack">
@@ -1024,8 +1096,7 @@ export default function InterviewRoom() {
                             className="btn ghost small-btn"
                             onClick={() => {
                               setError("");
-                              setVoiceMode(false);
-                              setTimeout(() => setVoiceMode(true), 50);
+                              setVoiceRetryKey((k) => k + 1);
                             }}
                           >
                             Replay question &amp; answer

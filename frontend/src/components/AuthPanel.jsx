@@ -7,6 +7,7 @@ const GOOGLE_CLIENT_ID = import.meta.env.VITE_GOOGLE_CLIENT_ID;
 export default function AuthPanel({ initialMode = "login", nextPath = "/dashboard", showBrand = false }) {
   const { authenticate, googleLogin } = useAuth();
   const navigate = useNavigate();
+  const safeNext = nextPath && nextPath.startsWith("/") && !nextPath.startsWith("//") ? nextPath : "/dashboard";
   const [mode, setMode] = useState(initialMode === "register" ? "register" : "login");
   const [form, setForm] = useState({ name: "", email: "", password: "", role: "candidate" });
   const [error, setError] = useState("");
@@ -40,7 +41,7 @@ export default function AuthPanel({ initialMode = "login", nextPath = "/dashboar
           setError("");
           try {
             await googleLogin(resp.credential, roleRef.current);
-            navigate(nextPath);
+            navigate(safeNext);
           } catch (err) {
             setError(err.message);
           }
@@ -76,7 +77,7 @@ export default function AuthPanel({ initialMode = "login", nextPath = "/dashboar
     setBusy(true);
     try {
       await authenticate(mode, form);
-      navigate(nextPath);
+      navigate(safeNext);
     } catch (err) {
       setError(err.message);
     } finally {
@@ -109,23 +110,25 @@ export default function AuthPanel({ initialMode = "login", nextPath = "/dashboar
         </a>
       </p>
 
-      <div className="seg-toggle" role="tablist" aria-label="Account role">
-        <div className={`seg-slider ${form.role === "recruiter" ? "right" : ""}`} />
-        <button
-          type="button"
-          className={`seg-btn ${form.role === "candidate" ? "on" : ""}`}
-          onClick={() => setRole("candidate")}
-        >
-          Candidate
-        </button>
-        <button
-          type="button"
-          className={`seg-btn ${form.role === "recruiter" ? "on" : ""}`}
-          onClick={() => setRole("recruiter")}
-        >
-          Recruiter
-        </button>
-      </div>
+      {mode === "register" && (
+        <div className="seg-toggle" role="tablist" aria-label="Account role">
+          <div className={`seg-slider ${form.role === "recruiter" ? "right" : ""}`} />
+          <button
+            type="button"
+            className={`seg-btn ${form.role === "candidate" ? "on" : ""}`}
+            onClick={() => setRole("candidate")}
+          >
+            Candidate
+          </button>
+          <button
+            type="button"
+            className={`seg-btn ${form.role === "recruiter" ? "on" : ""}`}
+            onClick={() => setRole("recruiter")}
+          >
+            Recruiter
+          </button>
+        </div>
+      )}
 
       {mode === "register" && (
         <>

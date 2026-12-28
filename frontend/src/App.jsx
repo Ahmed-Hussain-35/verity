@@ -1,4 +1,4 @@
-import { Routes, Route, Navigate } from "react-router-dom";
+import { Routes, Route, Navigate, useSearchParams } from "react-router-dom";
 import { useAuth } from "./AuthContext";
 import ErrorBoundary from "./components/ErrorBoundary";
 import Landing from "./pages/Landing";
@@ -21,6 +21,13 @@ import Lobby from "./pages/Lobby";
 import InterviewRoom from "./pages/InterviewRoom";
 import InterviewReport from "./pages/InterviewReport";
 
+function LoginRoute({ user }) {
+  const [searchParams] = useSearchParams();
+  const rawNext = searchParams.get("next") || "/dashboard";
+  const safeNext = rawNext.startsWith("/") && !rawNext.startsWith("//") ? rawNext : "/dashboard";
+  return user ? <Navigate to={safeNext} replace /> : <ErrorBoundary title="Sign in"><Auth /></ErrorBoundary>;
+}
+
 export default function App() {
   const { user, loading } = useAuth();
   if (loading) return <p className="muted center">Loading...</p>;
@@ -39,7 +46,7 @@ export default function App() {
 
   return (
     <Routes>
-      <Route path="/login" element={user ? <Navigate to="/dashboard" /> : isolate(<Auth />, "Sign in")} />
+      <Route path="/login" element={<LoginRoute user={user} />} />
       <Route path="/forgot-password" element={isolate(<ForgotPassword />, "Reset password")} />
       <Route path="/reset-password" element={isolate(<ResetPassword />, "Reset password")} />
       <Route path="/" element={isolate(<Landing />, "Home")} />

@@ -25,6 +25,11 @@ const practiceLimit = rateLimit({
   max: 6,
   message: "Too many practice interviews started. Please wait a few minutes.",
 });
+const startLimit = rateLimit({
+  windowMs: 10 * 60 * 1000,
+  max: 12,
+  message: "Too many interview starts. Please wait a few minutes.",
+});
 const PROCTOR_TYPES = new Set([
   "looking_away",
   "no_face",
@@ -89,10 +94,13 @@ const DYNAMIC = {
   behavioral: { min: 2, max: 5 },
 };
 
-// interviews the candidate has removed from their history are skipped
+// interviews the candidate has removed from their history are skipped (never hide active company interviews)
 const visibleToCandidate = (userId, extra = {}) => ({
   candidate: userId,
-  hiddenForCandidate: { $ne: true },
+  $or: [
+    { hiddenForCandidate: { $ne: true } },
+    { isPractice: { $ne: true }, status: { $ne: "completed" } },
+  ],
   ...extra,
 });
 
@@ -109,7 +117,7 @@ const roomView = (interview) => ({
     _id: q._id,
     text: q.text,
     round: q.round,
-    answered: Boolean(q.transcript),
+    answered: Boolean(q.transcript && q.transcript !== "__scoring__"),
   })),
 });
 
@@ -272,7 +280,7 @@ router.post("/practice", requireRole("candidate"), practiceLimit, async (req, re
 });
 
 // start (or re-enter) the interview for an eligible application
-router.post("/from-application/:applicationId", requireRole("candidate"), async (req, res) => {
+router.post("/from-application/:applicationId", requireRole("candidate"), startLimit, async (req, res) => {
   try {
     const app = await Application.findOne({
       _id: req.params.applicationId,
@@ -280,8 +288,8 @@ router.post("/from-application/:applicationId", requireRole("candidate"), async 
     }).populate("job");
     if (!app) return res.status(404).json({ error: "Application not found" });
     if (!app.job) return res.status(404).json({ error: "This job no longer exists" });
-    if (app.status === "resume_rejected")
-      return res.status(403).json({ error: "Your resume did not pass the check for this job" });
+    if (app.status === "resume_rejected" || app.status === "rejected")
+      return res.status(403).json({ error: "You are not eligible to start an interview for this application" });
 
     if (app.interview) {
       const existing = await Interview.findById(app.interview);
@@ -291,6 +299,11 @@ router.post("/from-application/:applicationId", requireRole("candidate"), async 
         return res.json(roomView(existing));
       }
     }
+
+    if (app.job.status !== "open")
+      return res.status(403).json({ error: "This job is no longer accepting interviews" });
+    if (app.job.deadline && new Date(app.job.deadline) < new Date())
+      return res.status(410).json({ error: "The deadline for this job has passed" });
 
     const job = app.job;
     const mode = job.interview?.mode === "fixed" ? "fixed" : "dynamic";
@@ -332,11 +345,31 @@ router.post("/from-application/:applicationId", requireRole("candidate"), async 
 // while running: room view. after it ends: the full report (unless recruiter hid reports on this job)
 router.get("/:id", async (req, res) => {
   try {
-    const interview = await Interview.findOne(visibleToCandidate(req.user.id, { _id: req.params.id }))
+    const interview = await Interview.findOne({ _id: req.params.id, candidate: req.user.id })
       .populate("job", "title company showCandidateReport");
     if (!interview) return res.status(404).json({ error: "Not found" });
+    if (interview.hiddenForCandidate && (interview.status === "completed" || interview.isPractice)) {
+      return res.status(404).json({ error: "Not found" });
+    }
     if (interview.status === "completed") {
       if (!interview.isPractice && interview.job?.showCandidateReport !== true) {
+        let applicationStatus = null;
+        let decision = null;
+        if (interview.application) {
+          const appDoc = await Application.findById(interview.application)
+            .select("status decision.decidedAt decision.candidateMessage decision.contactEmail")
+            .lean();
+          if (appDoc) {
+            applicationStatus = appDoc.status;
+            if (appDoc.status === "shortlisted" || appDoc.status === "rejected") {
+              decision = {
+                decidedAt: appDoc.decision?.decidedAt || null,
+                candidateMessage: appDoc.decision?.candidateMessage || "",
+                contactEmail: appDoc.decision?.contactEmail || "",
+              };
+            }
+          }
+        }
         return res.json({
           _id: interview._id,
           role: interview.role,
@@ -348,6 +381,8 @@ router.get("/:id", async (req, res) => {
           reportHidden: true,
           jobTitle: interview.job?.title || interview.role,
           company: interview.job?.company || "",
+          applicationStatus,
+          decision,
         });
       }
       const out = interview.toObject();
@@ -370,13 +405,21 @@ router.post("/:id/proctor", requireRole("candidate"), async (req, res) => {
   try {
     const filter = { _id: req.params.id, candidate: req.user.id };
     const existing = await Interview.findOne(filter)
-      .select("status questions proctoring.snapshots")
+      .select("status isPractice questions proctoring.snapshots")
       .lean();
     if (!existing) return res.status(404).json({ error: "Not found" });
+    if (existing.status === "completed") {
+      return res.status(409).json({ error: "Interview already ended" });
+    }
 
     const { enabled, calibrated, events, liveState, snapshot } = req.body || {};
     const setOps = {};
-    if (typeof enabled === "boolean") setOps["proctoring.enabled"] = enabled;
+    // Company interviews always enforce proctoring enabled; only practice sessions can toggle it off
+    if (!existing.isPractice) {
+      setOps["proctoring.enabled"] = true;
+    } else if (typeof enabled === "boolean") {
+      setOps["proctoring.enabled"] = enabled;
+    }
     if (typeof calibrated === "boolean") setOps["proctoring.calibrated"] = calibrated;
 
     if (liveState && existing.status !== "completed") {
@@ -464,49 +507,89 @@ router.post("/:id/proctor", requireRole("candidate"), async (req, res) => {
 });
 
 async function processSubmittedAnswer({ interview, q, answer, delivery, userId }) {
-  const result = await scoreAnswer({
-    question: q.text,
-    topic: q.topic,
-    round: q.round,
-    answer,
-    delivery,
-  });
-  q.transcript = answer;
-  q.scores = result.scores;
-  q.analysis = result.analysis;
-  q.feedback = result.feedback;
-  q.idealAnswer = result.idealAnswer;
-  q.missedPoints = result.missedPoints;
+  const claimed = await Interview.updateOne(
+    {
+      _id: interview._id,
+      status: { $ne: "completed" },
+      questions: { $elemMatch: { _id: q._id, transcript: { $in: [null, ""] } } },
+    },
+    { $set: { "questions.$.transcript": "__scoring__" } }
+  );
+  if (!claimed.matchedCount) {
+    const err = new Error("Question already submitted or interview has ended");
+    err.status = 409;
+    throw err;
+  }
 
-  if (interview.mode === "dynamic") {
-    const roundQs = interview.questions.filter((x) => x.round === q.round);
-    const roundDone = roundQs.every((x) => x.transcript);
+  let result;
+  try {
+    result = await scoreAnswer({
+      question: q.text,
+      topic: q.topic,
+      round: q.round,
+      answer,
+      delivery,
+    });
+  } catch (err) {
+    await Interview.updateOne(
+      { _id: interview._id, "questions._id": q._id, "questions.transcript": "__scoring__" },
+      { $set: { "questions.$.transcript": "" } }
+    ).catch(() => {});
+    throw err;
+  }
+
+  let updated = await Interview.findOneAndUpdate(
+    { _id: interview._id, status: { $ne: "completed" }, "questions._id": q._id },
+    {
+      $set: {
+        "questions.$.transcript": answer,
+        "questions.$.scores": result.scores,
+        "questions.$.analysis": result.analysis,
+        "questions.$.feedback": result.feedback,
+        "questions.$.idealAnswer": result.idealAnswer,
+        "questions.$.missedPoints": result.missedPoints,
+      },
+    },
+    { new: true }
+  );
+  if (!updated) {
+    return { status: "completed", transcript: answer };
+  }
+
+  if (updated.mode === "dynamic") {
+    const roundQs = updated.questions.filter((x) => x.round === q.round);
+    const roundDone = roundQs.every((x) => x.transcript && x.transcript !== "__scoring__");
     if (roundDone) {
       const decision = decideNext(roundQs, DYNAMIC[q.round].max);
       if (decision.more) {
         try {
           const avoid = await loadAvoid(userId);
           let context = "";
-          if (interview.application) {
+          if (updated.application) {
             const [job, application] = await Promise.all([
-              Job.findById(interview.job),
-              Application.findById(interview.application),
+              Job.findById(updated.job),
+              Application.findById(updated.application),
             ]);
             context = buildContext(job, application);
           }
           const extra = await generateExtraQuestion({
             round: q.round,
-            role: interview.role,
-            experience: interview.experience,
-            topics: interview.topics,
+            role: updated.role,
+            experience: updated.experience,
+            topics: updated.topics,
             avoid: avoid[q.round],
             hint: extraHint(q.round, decision),
             difficulty: q.round === "technical" ? decision.difficulty : undefined,
             context,
           });
           if (extra) {
-            const lastIdx = interview.questions.map((x) => x.round).lastIndexOf(q.round);
-            interview.questions.splice(lastIdx + 1, 0, extra);
+            const insertPos = updated.questions.map((x) => x.round).lastIndexOf(q.round) + 1;
+            const pushed = await Interview.findOneAndUpdate(
+              { _id: interview._id, status: { $ne: "completed" } },
+              { $push: { questions: { $each: [extra], $position: insertPos } } },
+              { new: true }
+            );
+            if (pushed) updated = pushed;
           }
         } catch {
           // if the extra question fails, the round simply ends
@@ -515,16 +598,27 @@ async function processSubmittedAnswer({ interview, q, answer, delivery, userId }
     }
   }
 
-  const remaining = interview.questions.some((x) => !x.transcript);
-  interview.status = remaining ? "in_progress" : "completed";
-  if (!remaining && interview.liveState) interview.liveState.active = false;
-  await interview.save();
-  if (interview.status === "completed") await onCompleted(interview);
+  const remaining = updated.questions.some((x) => !x.transcript || x.transcript === "__scoring__");
+  const nextStatus = remaining ? "in_progress" : "completed";
+  const finalDoc = await Interview.findOneAndUpdate(
+    { _id: interview._id, status: { $ne: "completed" } },
+    {
+      $set: {
+        status: nextStatus,
+        ...(!remaining ? { "liveState.active": false } : {}),
+      },
+    },
+    { new: true }
+  );
+  if (!finalDoc) {
+    return { status: "completed", transcript: answer };
+  }
+  if (finalDoc.status === "completed") await onCompleted(finalDoc);
 
-  return { status: interview.status, transcript: answer };
+  return { status: finalDoc.status, transcript: answer };
 }
 
-// submit a typed answer. Scores are stored but NOT returned until the interview ends
+// submit a typed answer (practice interviews only). Scores are stored but NOT returned until the interview ends
 router.post("/:id/answer", requireRole("candidate"), answerLimit, async (req, res) => {
   try {
     const { questionId, answer } = req.body;
@@ -533,6 +627,8 @@ router.post("/:id/answer", requireRole("candidate"), answerLimit, async (req, re
 
     const interview = await Interview.findOne(visibleToCandidate(req.user.id, { _id: req.params.id }));
     if (!interview) return res.status(404).json({ error: "Not found" });
+    if (!interview.isPractice)
+      return res.status(403).json({ error: "Live company interviews require voice responses." });
     if (interview.status === "completed")
       return res.status(400).json({ error: "This interview has already ended" });
 
@@ -548,7 +644,7 @@ router.post("/:id/answer", requireRole("candidate"), answerLimit, async (req, re
     });
     res.json({ status: out.status });
   } catch (e) {
-    res.status(500).json({ error: e.message });
+    res.status(e.status || 500).json({ error: e.message });
   }
 });
 
@@ -606,7 +702,7 @@ router.post(
       });
       res.json({ status: out.status, transcript: out.transcript });
     } catch (e) {
-      res.status(500).json({ error: e.message });
+      res.status(e.status || 500).json({ error: e.message });
     }
   }
 );
@@ -614,7 +710,7 @@ router.post(
 // the candidate ends the interview early (or it ends by itself / on violation limit)
 router.post("/:id/finish", requireRole("candidate"), async (req, res) => {
   try {
-    const interview = await Interview.findOne(visibleToCandidate(req.user.id, { _id: req.params.id }))
+    const interview = await Interview.findOne({ _id: req.params.id, candidate: req.user.id })
       .select("_id status application");
     if (!interview) return res.status(404).json({ error: "Not found" });
     if (interview.status !== "completed") {
@@ -625,9 +721,11 @@ router.post("/:id/finish", requireRole("candidate"), async (req, res) => {
           $set: {
             status: "completed",
             "liveState.active": false,
+            "questions.$[q].transcript": "",
             ...(reason ? { terminationReason: reason } : {}),
           },
-        }
+        },
+        { arrayFilters: [{ "q.transcript": "__scoring__" }] }
       );
       await onCompleted(interview);
     }
@@ -638,23 +736,28 @@ router.post("/:id/finish", requireRole("candidate"), async (req, res) => {
   }
 });
 
-// remove one interview from the candidate's history
+// remove one completed or practice interview from the candidate's history (active company interviews stay accessible)
 router.delete("/:id", async (req, res) => {
   try {
     const r = await Interview.updateOne(
-      { _id: req.params.id, candidate: req.user.id },
+      { _id: req.params.id, candidate: req.user.id, $or: [{ status: "completed" }, { isPractice: true }] },
       { hiddenForCandidate: true }
     );
-    if (!r.matchedCount) return res.status(404).json({ error: "Not found" });
+    if (!r.matchedCount) {
+      return res.status(400).json({ error: "Finish this interview before removing it from history." });
+    }
     res.json({ deleted: true });
   } catch {
     res.status(400).json({ error: "Invalid id" });
   }
 });
 
-// clear the candidate's whole history
+// clear completed & practice interviews from history
 router.delete("/", async (req, res) => {
-  await Interview.updateMany({ candidate: req.user.id }, { hiddenForCandidate: true });
+  await Interview.updateMany(
+    { candidate: req.user.id, $or: [{ status: "completed" }, { isPractice: true }] },
+    { hiddenForCandidate: true }
+  );
   res.json({ deleted: true });
 });
 

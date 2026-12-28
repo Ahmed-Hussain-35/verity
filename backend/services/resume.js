@@ -6,6 +6,15 @@ const MAX_CHARS = 40000;
 const EXPERIENCES = ["fresher", "1-3", "3-5", "5+"];
 const JOB_TYPES = ["full-time", "internship", "part-time", "contract"];
 
+export function detectResumeMime(buffer) {
+  if (!buffer || buffer.length < 4) return null;
+  if (buffer.slice(0, 4).toString() === "%PDF") return "application/pdf";
+  if (buffer[0] === 0x50 && buffer[1] === 0x4b) {
+    return "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+  }
+  return null;
+}
+
 // PDF or Word (.docx) -> plain text
 export async function fileToText(buffer) {
   let text = "";
@@ -65,7 +74,7 @@ export async function analyzeResume({ resumeText, job }) {
       : Math.round(0.5 * skillScore + 0.5 * Math.min(aiScore, skillScore + 15));
 
   const cgpa = p.cgpa == null || p.cgpa === "" ? undefined : clamp(p.cgpa, 0, 10);
-  const cgpaOk = job.minCgpa == null || cgpa == null ? true : cgpa >= job.minCgpa;
+  const cgpaOk = job.minCgpa == null ? true : cgpa != null && cgpa >= job.minCgpa;
   return {
     extracted: {
       skills: list(p.skills),

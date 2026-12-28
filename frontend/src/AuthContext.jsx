@@ -16,7 +16,7 @@ export function AuthProvider({ children }) {
     }
 
     async function loadMe() {
-      for (let attempt = 0; attempt < 8 && !cancelled; attempt++) {
+      for (let attempt = 0; attempt < 2 && !cancelled; attempt++) {
         try {
           const d = await api("/api/auth/me");
           if (!cancelled) {
@@ -29,8 +29,9 @@ export function AuthProvider({ children }) {
             localStorage.removeItem("verity_token");
             break;
           }
-          // Retry silently if backend is still waking up (502/503/network error)
-          await new Promise((res) => setTimeout(res, 3000));
+          if (attempt === 0) {
+            await new Promise((res) => setTimeout(res, 1500));
+          }
         }
       }
       if (!cancelled) setLoading(false);

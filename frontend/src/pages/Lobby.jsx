@@ -94,14 +94,13 @@ export default function Lobby() {
       snapTimerRef.current = setTimeout(async () => {
         capturePhoto();
         const centerPt = await sampleVideoGazeMetrics(videoRef.current).catch(() => null);
-        if (centerPt) {
-          const prev = getSavedBaseline();
+        if (centerPt && !getSavedBaseline()) {
           const next = {
             yaw: centerPt.yaw,
             pitch: centerPt.pitch,
             irisX: centerPt.irisX,
             irisY: centerPt.irisY,
-            bounds: prev?.bounds || {
+            bounds: {
               maxPitchDown: 0.06,
               maxIrisDown: 0.13,
               maxLookDown: 0.38,
@@ -145,7 +144,10 @@ export default function Lobby() {
             subtitle: app.job?.company,
             rounds: app.job?.interview?.rounds || [],
             mode: app.job?.interview?.mode,
-            blocked: app.status === "resume_rejected",
+            blocked:
+              app.status === "resume_rejected" ||
+              app.status === "rejected" ||
+              (!app.interview && app.job?.status && app.job.status !== "open"),
           })
         )
         .catch((e) => setError(e.message));
@@ -253,7 +255,7 @@ export default function Lobby() {
             image: photo,
           },
         },
-      }).catch(() => {});
+      });
 
       stopDevices();
       navigate(`/interview/${targetId}${isTest ? "?test=1" : ""}`, { replace: true });

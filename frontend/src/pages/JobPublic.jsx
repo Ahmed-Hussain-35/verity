@@ -20,6 +20,9 @@ export default function JobPublic() {
   const [error, setError] = useState("");
 
   useEffect(() => {
+    setError("");
+    setJob(null);
+    setMyApp(null);
     api(`/api/jobs/public/${encodeURIComponent(idOrCode)}`)
       .then(setJob)
       .catch((e) => setError(e.message));
@@ -77,7 +80,35 @@ export default function JobPublic() {
       );
     }
     if (myApp && myApp.status !== "resume_rejected") {
-      return <span className="chip ok">Already applied ({myApp.status})</span>;
+      if (myApp.status === "shortlisted") {
+        return (
+          <div className="ok-box stack" style={{ margin: 0 }}>
+            <strong>{job.company} shortlisted you for this role</strong>
+            {myApp.decision?.candidateMessage && (
+              <p className="small" style={{ margin: 0 }}>{myApp.decision.candidateMessage}</p>
+            )}
+            {myApp.decision?.contactEmail && (
+              <a
+                className="btn small-btn"
+                href={`mailto:${encodeURIComponent(myApp.decision.contactEmail)}?subject=${encodeURIComponent(`Next steps: ${job.title}`)}`}
+              >
+                Contact {myApp.decision.contactEmail}
+              </a>
+            )}
+          </div>
+        );
+      }
+      if (myApp.status === "rejected") {
+        return (
+          <div className="stat-box stack" style={{ margin: 0 }}>
+            <span className="chip warn">Not selected</span>
+            {myApp.decision?.candidateMessage && (
+              <p className="muted small" style={{ margin: 0 }}>{myApp.decision.candidateMessage}</p>
+            )}
+          </div>
+        );
+      }
+      return <span className="chip accent">Under recruiter review</span>;
     }
     return (
       <button className="btn" style={{ width: "100%" }} onClick={() => setShowApply(true)}>
@@ -94,7 +125,7 @@ export default function JobPublic() {
 
         <div className="job-detail-grid fade-in">
           <div className="card glass-card stack">
-            <Link className="muted small" to={user ? "/" : "/roles"}>
+            <Link className="muted small" to={user ? "/dashboard" : "/roles"}>
               ← Back to {user ? "dashboard" : "open roles"}
             </Link>
             <div className="row" style={{ justifyContent: "space-between", alignItems: "flex-start" }}>
@@ -147,6 +178,9 @@ export default function JobPublic() {
               {job.minCgpa != null && <div><span>Min CGPA</span><strong>{job.minCgpa}</strong></div>}
               {job.salary && <div><span>Compensation</span><strong>{job.salary}</strong></div>}
               {job.openings > 1 && <div><span>Openings</span><strong>{job.openings}</strong></div>}
+              {job.deadline && (
+                <div><span>Apply by</span><strong>{new Date(job.deadline).toLocaleDateString()}</strong></div>
+              )}
               <div>
                 <span>Rounds</span>
                 <strong>{(job.interview?.rounds || []).map((r) => ROUND_LABEL[r] || r).join(" · ")}</strong>

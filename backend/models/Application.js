@@ -32,6 +32,20 @@ const applicationSchema = new mongoose.Schema(
     },
     interview: { type: mongoose.Schema.Types.ObjectId, ref: "Interview" },
     recruiterNote: { type: String, default: "" },
+    decision: {
+      decidedAt: Date,
+      notifiedAt: Date,
+      candidateMessage: { type: String, default: "", trim: true },
+      contactEmail: { type: String, default: "", trim: true },
+      seenByCandidate: { type: Boolean, default: true },
+      history: [
+        {
+          status: String,
+          note: { type: String, default: "" },
+          at: { type: Date, default: Date.now },
+        },
+      ],
+    },
   },
   { timestamps: true }
 );

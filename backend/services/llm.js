@@ -57,6 +57,7 @@ const BEHAVIORAL_THEMES = [
 
 // Exported so other files can import chatJSON.
 export async function chatJSON({ system, user, temperature }) {
+  if (!API_KEY) throw new Error("LLM service is not configured on the server");
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       const res = await fetch(`${BASE_URL}/chat/completions`, {
@@ -65,6 +66,7 @@ export async function chatJSON({ system, user, temperature }) {
           "Content-Type": "application/json",
           Authorization: `Bearer ${API_KEY}`,
         },
+        signal: AbortSignal.timeout(25000),
         body: JSON.stringify({
           model: MODEL,
           temperature,
@@ -77,8 +79,9 @@ export async function chatJSON({ system, user, temperature }) {
       });
 
       if (!res.ok) {
-        const body = await res.text();
-        const err = new Error(`LLM ${res.status}: ${body}`);
+        await res.text().catch(() => "");
+        const err = new Error("AI service is temporarily unavailable. Please try again.");
+        err.status = 502;
         if (attempt === 0 && (res.status === 429 || res.status >= 500)) {
           await new Promise((r) => setTimeout(r, 800));
           continue;
@@ -87,9 +90,17 @@ export async function chatJSON({ system, user, temperature }) {
       }
 
       const data = await res.json();
-      return JSON.parse(data.choices[0].message.content);
+      const rawContent = data?.choices?.[0]?.message?.content;
+      if (typeof rawContent !== "string") {
+        throw new SyntaxError("Empty AI response");
+      }
+      const parsed = JSON.parse(rawContent);
+      if (!parsed || typeof parsed !== "object") {
+        throw new SyntaxError("Invalid AI JSON response");
+      }
+      return parsed;
     } catch (e) {
-      if (attempt === 0 && (e instanceof SyntaxError || e.name === "TypeError")) {
+      if (attempt === 0 && (e instanceof SyntaxError || e.name === "TypeError" || e.name === "TimeoutError")) {
         await new Promise((r) => setTimeout(r, 800));
         continue;
       }
@@ -104,6 +115,7 @@ export async function transcribeAudio({
   filename = "answer.webm",
   hint = "",
 }) {
+  if (!API_KEY) throw new Error("Speech transcription service is not configured");
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       const form = new FormData();
@@ -119,12 +131,14 @@ export async function transcribeAudio({
       const res = await fetch(`${BASE_URL}/audio/transcriptions`, {
         method: "POST",
         headers: { Authorization: `Bearer ${API_KEY}` },
+        signal: AbortSignal.timeout(25000),
         body: form,
       });
 
       if (!res.ok) {
-        const body = await res.text();
-        const err = new Error(`Whisper ${res.status}: ${body}`);
+        await res.text().catch(() => "");
+        const err = new Error("Speech transcription failed. Please try again.");
+        err.status = 502;
         if (attempt === 0 && (res.status === 429 || res.status >= 500)) {
           await new Promise((r) => setTimeout(r, 800));
           continue;
@@ -133,13 +147,13 @@ export async function transcribeAudio({
       }
 
       const data = await res.json();
-      const text = String(data.text || "").trim();
+      const text = String(data?.text || "").trim();
       if (/^(thank you( for watching)?|thanks for watching|subtitles by.*|you\.?|bye\.?)$/i.test(text)) {
         return "";
       }
       return text;
     } catch (e) {
-      if (attempt === 0 && (e instanceof SyntaxError || e.name === "TypeError")) {
+      if (attempt === 0 && (e instanceof SyntaxError || e.name === "TypeError" || e.name === "TimeoutError")) {
         await new Promise((r) => setTimeout(r, 800));
         continue;
       }

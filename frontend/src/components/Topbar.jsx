@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../AuthContext";
+import { api } from "../api";
 import VerityLogo from "./Logo";
 
 export default function Topbar() {
@@ -9,6 +10,26 @@ export default function Topbar() {
   const navigate = useNavigate();
   const [menuOpen, setMenuOpen] = useState(false);
   const [joinCode, setJoinCode] = useState("");
+  const [unreadCount, setUnreadCount] = useState(0);
+
+  useEffect(() => {
+    if (user?.role !== "candidate") return;
+    let active = true;
+    const loadUnread = () =>
+      api("/api/applications/unread-count")
+        .then((d) => {
+          if (active) setUnreadCount(d?.count || 0);
+        })
+        .catch(() => {});
+    loadUnread();
+    const timer = setInterval(loadUnread, 15000);
+    window.addEventListener("verity-updates-changed", loadUnread);
+    return () => {
+      active = false;
+      clearInterval(timer);
+      window.removeEventListener("verity-updates-changed", loadUnread);
+    };
+  }, [user?.role, pathname]);
 
   const initials = (user?.name || "V")
     .split(/\s+/)
@@ -55,6 +76,16 @@ export default function Topbar() {
         <Link className={`btn ghost small-btn ${pathname === "/dashboard" ? "nav-active" : ""}`} to="/dashboard">
           Dashboard
         </Link>
+        {user?.role === "candidate" && unreadCount > 0 && (
+          <Link
+            className="chip ok"
+            style={{ textDecoration: "none", fontWeight: 600 }}
+            to="/dashboard?tab=applications"
+            title="View new hiring decision updates"
+          >
+            ● {unreadCount} {unreadCount === 1 ? "Decision Update" : "Decision Updates"}
+          </Link>
+        )}
         <Link className={`btn ghost small-btn ${pathname === "/roles" ? "nav-active" : ""}`} to="/roles">
           Open Roles
         </Link>
@@ -110,6 +141,11 @@ export default function Topbar() {
             <button type="submit" className="nav-code-go">Go</button>
           </form>
           <Link to="/dashboard" onClick={() => setMenuOpen(false)}>Dashboard</Link>
+          {user?.role === "candidate" && unreadCount > 0 && (
+            <Link to="/dashboard?tab=applications" onClick={() => setMenuOpen(false)}>
+              Decision Updates ({unreadCount})
+            </Link>
+          )}
           <Link to="/roles" onClick={() => setMenuOpen(false)}>Open Roles</Link>
           <Link to="/proctor-lab" onClick={() => setMenuOpen(false)}>Calibrate</Link>
           <Link to="/test-mode" onClick={() => setMenuOpen(false)}>Test Mode</Link>

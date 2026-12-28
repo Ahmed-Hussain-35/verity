@@ -10,7 +10,7 @@ import { OAuth2Client } from "google-auth-library";
 import User from "../models/User.js";
 import { requireAuth } from "../middleware/auth.js";
 import { rateLimit } from "../middleware/rateLimit.js";
-import { fileToText } from "../services/resume.js";
+import { fileToText, detectResumeMime } from "../services/resume.js";
 import { isEmailConfigured, sendEmail } from "../services/email.js";
 
 const router = Router();
@@ -20,6 +20,12 @@ const resetLimit = rateLimit({
   max: 5,
   message: "Too many password reset requests. Please try again in 15 minutes.",
 });
+const authLimit = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 25,
+  message: "Too many authentication attempts. Please try again later.",
+});
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 const sign = (u) =>
   jwt.sign({ id: u._id, role: u.role, name: u.name }, process.env.JWT_SECRET, { expiresIn: "7d" });
@@ -50,16 +56,27 @@ const publicUser = (u) => ({
   },
 });
 
-router.post("/register", async (req, res) => {
+router.post("/register", authLimit, async (req, res) => {
   try {
-    const { name, email, password, role } = req.body;
-    if (!name || !email || !password) return res.status(400).json({ error: "Missing fields" });
-    if (password.length < 6) return res.status(400).json({ error: "Password too short" });
+    const rawName = req.body?.name;
+    const rawEmail = req.body?.email;
+    const rawPassword = req.body?.password;
+    const role = req.body?.role;
+    if (typeof rawName !== "string" || typeof rawEmail !== "string" || typeof rawPassword !== "string") {
+      return res.status(400).json({ error: "Name, email, and password are required" });
+    }
+    const name = rawName.trim();
+    const email = rawEmail.trim().toLowerCase();
+    if (name.length < 2) return res.status(400).json({ error: "Name must be at least 2 characters" });
+    if (!EMAIL_RE.test(email)) return res.status(400).json({ error: "Enter a valid email address" });
+    if (rawPassword.length < 6 || rawPassword.length > 128) {
+      return res.status(400).json({ error: "Password must be 6 to 128 characters" });
+    }
     if (await User.findOne({ email })) return res.status(409).json({ error: "Email already used" });
     const user = await User.create({
       name,
       email,
-      password: await bcrypt.hash(password, 10),
+      password: await bcrypt.hash(rawPassword, 10),
       role: role === "recruiter" ? "recruiter" : "candidate",
     });
     res.json({ token: sign(user), user: publicUser(user) });
@@ -68,14 +85,19 @@ router.post("/register", async (req, res) => {
   }
 });
 
-router.post("/login", async (req, res) => {
+router.post("/login", authLimit, async (req, res) => {
   try {
-    const { email, password } = req.body;
+    const rawEmail = req.body?.email;
+    const rawPassword = req.body?.password;
+    if (typeof rawEmail !== "string" || typeof rawPassword !== "string") {
+      return res.status(400).json({ error: "Email and password are required" });
+    }
+    const email = rawEmail.trim().toLowerCase();
     const user = await User.findOne({ email });
     if (!user) return res.status(401).json({ error: "Wrong email or password" });
     if (!user.password)
       return res.status(400).json({ error: "This account uses Google sign-in" });
-    if (!(await bcrypt.compare(password, user.password)))
+    if (!(await bcrypt.compare(rawPassword, user.password)))
       return res.status(401).json({ error: "Wrong email or password" });
     res.json({ token: sign(user), user: publicUser(user) });
   } catch (e) {
@@ -83,10 +105,11 @@ router.post("/login", async (req, res) => {
   }
 });
 
-router.post("/google", async (req, res) => {
+router.post("/google", authLimit, async (req, res) => {
   try {
     const { credential, role } = req.body;
-    if (!credential) return res.status(400).json({ error: "Missing Google credential" });
+    if (typeof credential !== "string" || !credential)
+      return res.status(400).json({ error: "Missing Google credential" });
 
     const client = new OAuth2Client(process.env.GOOGLE_CLIENT_ID);
     const ticket = await client.verifyIdToken({
@@ -97,17 +120,19 @@ router.post("/google", async (req, res) => {
     if (!p?.email || !p.email_verified)
       return res.status(401).json({ error: "Google email not verified" });
 
-    let user = await User.findOne({ email: p.email });
+    const normalizedEmail = String(p.email).trim().toLowerCase();
+    let user = await User.findOne({ email: normalizedEmail });
     if (!user) {
       user = await User.create({
-        name: p.name || p.email.split("@")[0],
-        email: p.email,
+        name: p.name || normalizedEmail.split("@")[0],
+        email: normalizedEmail,
         googleId: p.sub,
         role: role === "recruiter" ? "recruiter" : "candidate",
       });
     } else if (!user.googleId) {
-      user.googleId = p.sub;
-      await user.save();
+      return res.status(409).json({
+        error: "An account with this email already exists. Sign in with your password or reset it via Forgot password.",
+      });
     }
     res.json({ token: sign(user), user: publicUser(user) });
   } catch {
@@ -251,13 +276,15 @@ router.post("/me/password", requireAuth, async (req, res) => {
 router.post("/me/resume", requireAuth, upload.single("resume"), async (req, res) => {
   try {
     if (!req.file) return res.status(400).json({ error: "Attach a PDF or Word (.docx) file" });
+    const detectedMime = detectResumeMime(req.file.buffer);
+    if (!detectedMime) return res.status(400).json({ error: "Please upload a PDF or Word (.docx) file" });
     await fileToText(req.file.buffer);
     const user = await User.findById(req.user.id);
     if (!user) return res.status(404).json({ error: "User not found" });
     if (!user.profile) user.profile = {};
     user.profile.savedResume = {
       data: req.file.buffer,
-      mime: req.file.mimetype,
+      mime: detectedMime,
       name: req.file.originalname,
       updatedAt: new Date(),
     };
@@ -273,8 +300,13 @@ router.get("/me/resume", requireAuth, async (req, res) => {
   const file = user?.profile?.savedResume;
   if (!file?.data?.length) return res.status(404).json({ error: "No saved resume" });
   const safeName = String(file.name || "resume.pdf").replace(/["\r\n]/g, "_");
-  res.setHeader("Content-Type", file.mime || "application/octet-stream");
-  res.setHeader("Content-Disposition", `inline; filename="${safeName}"`);
+  const safeMime = detectResumeMime(file.data) || "application/octet-stream";
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("Content-Type", safeMime);
+  res.setHeader(
+    "Content-Disposition",
+    `${safeMime === "application/pdf" ? "inline" : "attachment"}; filename="${safeName}"`
+  );
   res.send(file.data);
 });
 
@@ -296,7 +328,11 @@ router.delete("/me", requireAuth, async (req, res) => {
         ? { $or: [{ candidate: req.user.id }, { job: { $in: jobIds } }] }
         : { candidate: req.user.id }
     );
-    await Interview.deleteMany({ candidate: req.user.id });
+    await Interview.deleteMany(
+      jobIds.length
+        ? { $or: [{ candidate: req.user.id }, { job: { $in: jobIds } }] }
+        : { candidate: req.user.id }
+    );
     await Job.deleteMany({ recruiter: req.user.id });
     await User.findByIdAndDelete(req.user.id);
     res.json({ deleted: true });
