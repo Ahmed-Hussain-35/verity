@@ -104,8 +104,7 @@ export default function ProctorLab() {
           <div>
             <h2 style={{ margin: "0 0 4px" }}>Proctor Gaze Model Lab</h2>
             <p className="muted small" style={{ margin: 0 }}>
-              Test eye & phone detection live, collect labeled samples from your webcam, or export CSV for{" "}
-              <code>train_gaze.py</code>.
+              Test eye &amp; phone detection live or calibrate gaze sensitivity for your camera setup.
             </p>
           </div>
           <span className={`chip ${customActive ? "ok" : ""}`}>

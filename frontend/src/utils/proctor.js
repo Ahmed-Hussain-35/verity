@@ -248,7 +248,7 @@ export async function startProctoring({
   window.addEventListener("blur", onBlur);
 
   try {
-    onStatus?.({ state: "loading", text: "Starting camera & ML gaze tracker...", calibrated: false });
+    onStatus?.({ state: "loading", text: "Starting camera...", calibrated: false });
     stream = await navigator.mediaDevices.getUserMedia({
       video: { width: { ideal: 480 }, height: { ideal: 360 }, facingMode: "user" },
       audio: false,
@@ -269,10 +269,8 @@ export async function startProctoring({
     onStatus?.({
       state: calibrated ? "active" : "calibrating",
       text: calibrated
-        ? objectDetector
-          ? "ML gaze & phone proctoring active"
-          : "ML gaze proctoring active"
-        : "Calibrating eyes: look naturally at the screen...",
+        ? "Integrity monitor active"
+        : "Calibrating gaze...",
       calibrated,
     });
     const ctx = canvasEl.getContext("2d");
@@ -367,9 +365,7 @@ export async function startProctoring({
           onBaseline?.(baseline);
           onStatus?.({
             state: "active",
-            text: objectDetector
-              ? "ML gaze & phone proctoring active"
-              : "ML gaze proctoring active",
+            text: "Integrity monitor active",
             calibrated: true,
           });
         }
@@ -471,7 +467,7 @@ export async function startProctoring({
   } catch {
     onStatus?.({
       state: "unavailable",
-      text: "Camera/tracker unavailable — tab-switch monitoring active",
+      text: "Camera unavailable — tab monitoring active",
       calibrated: false,
     });
   }

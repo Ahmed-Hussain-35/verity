@@ -3,6 +3,7 @@ import { Link, useParams } from "react-router-dom";
 import { api } from "../api";
 import { useAuth } from "../AuthContext";
 import Topbar from "../components/Topbar";
+import PublicNav from "../components/PublicNav";
 import ApplyModal from "../components/ApplyModal";
 
 const ROUND_LABEL = { hr: "HR", technical: "Technical", behavioral: "Behavioral" };
@@ -44,20 +45,12 @@ export default function JobPublic() {
   if (!job) return <p className="muted center">Loading job...</p>;
 
   return (
-    <div className="page">
-      {user ? (
-        <Topbar />
-      ) : (
-        <header className="topbar">
-          <Link className="brand" to="/" style={{ textDecoration: "none" }}>Verity</Link>
-          <div className="topbar-right">
-            <Link className="btn ghost small-btn" to={`/login?next=/jobs/${job._id}`}>Sign in</Link>
-            <Link className="btn small-btn" to={`/login?mode=register&next=/jobs/${job._id}`}>Create account</Link>
-          </div>
-        </header>
-      )}
+    <div className={user ? "page" : "landing-shell"}>
+      {!user && <PublicNav />}
+      <div className={user ? "" : "page"}>
+        {user && <Topbar />}
 
-      <div className="card stack">
+        <div className="card stack">
         <Link className="muted small" to="/">← Back to {user ? "dashboard" : "home"}</Link>
         <div className="row" style={{ justifyContent: "space-between", alignItems: "flex-start" }}>
           <div>
@@ -138,6 +131,7 @@ export default function JobPublic() {
           }}
         />
       )}
+      </div>
     </div>
   );
 }

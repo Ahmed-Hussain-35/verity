@@ -445,7 +445,7 @@ export default function ApplicantDetail() {
           <div className="round-title" style={{ marginTop: 0 }}>Integrity &amp; proctoring</div>
           {!iv?.proctoring?.enabled ? (
             <p className="muted small" style={{ margin: 0 }}>
-              No browser proctoring session was recorded for this interview.
+              No integrity session recorded for this interview.
             </p>
           ) : (
             <>
@@ -484,6 +484,10 @@ export default function ApplicantDetail() {
                 <div className="stat-box">
                   <div className="muted small" style={{ margin: 0 }}>Phone alerts</div>
                   <div className="stat-val">{iv.proctoring.summary?.phoneCount ?? 0}</div>
+                </div>
+                <div className="stat-box">
+                  <div className="muted small" style={{ margin: 0 }}>Escape attempts</div>
+                  <div className="stat-val">{iv.proctoring.summary?.lockdownAttemptCount ?? 0}</div>
                 </div>
               </div>
               {(iv.proctoring.events || []).length > 0 ? (

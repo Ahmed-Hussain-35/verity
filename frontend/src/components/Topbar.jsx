@@ -8,8 +8,8 @@ export default function Topbar() {
 
   return (
     <header className="topbar sticky-nav no-print">
-      <Link className="row" to="/" style={{ alignItems: "center", gap: 10, textDecoration: "none" }}>
-        <VerityLogo size={30} />
+      <Link className="brand-link" to="/">
+        <VerityLogo size={26} />
         <span className="brand">Verity</span>
       </Link>
       <div className="topbar-right">

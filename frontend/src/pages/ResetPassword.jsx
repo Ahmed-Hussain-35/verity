@@ -33,34 +33,36 @@ export default function ResetPassword() {
 
   return (
     <div className="auth-wrap">
-      <form className="card glass-card auth-card stack fade-in" onSubmit={submit}>
-        <div className="row" style={{ alignItems: "center", gap: 10 }}>
-          <VerityLogo size={36} />
-          <h1 className="brand">Verity</h1>
-        </div>
-        <h3 style={{ margin: 0 }}>Choose a new password</h3>
-        {!token ? (
-          <div className="error">Missing reset token. Request a new link from Forgot password.</div>
-        ) : (
-          <>
-            <input
-              type="password"
-              placeholder="New password (min 6 characters)"
-              value={newPassword}
-              onChange={(e) => setNewPassword(e.target.value)}
-              required
-            />
-            {error && <div className="error">{error}</div>}
-            {done && <div className="ok-box">Password updated! Redirecting to login...</div>}
-            <button className="btn" disabled={busy || done}>
-              {busy ? "Updating..." : "Update password"}
-            </button>
-          </>
-        )}
-        <p className="muted switch" style={{ margin: 0 }}>
-          <Link to="/login">← Back to log in</Link>
-        </p>
-      </form>
+      <div className="stack" style={{ width: "100%", maxWidth: 420, alignItems: "center", gap: 18 }}>
+        <Link to="/" className="brand-link">
+          <VerityLogo size={32} />
+          <span className="brand" style={{ fontSize: "1.55rem" }}>Verity</span>
+        </Link>
+        <form className="account-panel stack fade-in" onSubmit={submit}>
+          <h2 className="panel-heading" style={{ fontSize: "1.45rem" }}>Choose a new password</h2>
+          {!token ? (
+            <div className="error">Missing reset token. Request a new link from Forgot password.</div>
+          ) : (
+            <>
+              <input
+                type="password"
+                placeholder="New password (min 6 characters)"
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                required
+              />
+              {error && <div className="error">{error}</div>}
+              {done && <div className="ok-box">Password updated! Redirecting to login...</div>}
+              <button className="btn panel-submit" disabled={busy || done}>
+                {busy ? "Updating..." : "Update password →"}
+              </button>
+            </>
+          )}
+          <p className="muted switch" style={{ margin: 0 }}>
+            <Link to="/login">← Back to sign in</Link>
+          </p>
+        </form>
+      </div>
     </div>
   );
 }

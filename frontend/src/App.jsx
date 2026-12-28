@@ -1,6 +1,10 @@
 import { Routes, Route, Navigate } from "react-router-dom";
 import { useAuth } from "./AuthContext";
 import Landing from "./pages/Landing";
+import Platform from "./pages/Platform";
+import OpenRoles from "./pages/OpenRoles";
+import FaqPage from "./pages/FaqPage";
+import Privacy from "./Privacy";
 import Auth from "./pages/Auth";
 import ForgotPassword from "./pages/ForgotPassword";
 import ResetPassword from "./pages/ResetPassword";
@@ -33,6 +37,10 @@ export default function App() {
       <Route path="/forgot-password" element={<ForgotPassword />} />
       <Route path="/reset-password" element={<ResetPassword />} />
       <Route path="/" element={user ? <Home /> : <Landing />} />
+      <Route path="/platform" element={<Platform />} />
+      <Route path="/roles" element={<OpenRoles />} />
+      <Route path="/faq" element={<FaqPage />} />
+      <Route path="/privacy" element={<Privacy />} />
       <Route path="/jobs/:idOrCode" element={<JobPublic />} />
       <Route path="/profile" element={guard(<Profile />)} />
       <Route path="/proctor-lab" element={guard(<ProctorLab />)} />

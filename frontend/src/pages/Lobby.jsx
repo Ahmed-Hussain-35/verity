@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api } from "../api";
+import VerityLogo from "../components/Logo";
 
 const ROUND_LABEL = { hr: "HR", technical: "Technical", behavioral: "Behavioral" };
 
@@ -61,6 +62,7 @@ export default function Lobby() {
     setError("");
     setBusy(true);
     try {
+      await document.documentElement.requestFullscreen?.().catch(() => {});
       const interview = await api(`/api/interviews/from-application/${applicationId}`, {
         method: "POST",
       });
@@ -86,9 +88,12 @@ export default function Lobby() {
 
   return (
     <div className="page">
-      <header className="topbar">
-        <span className="brand">Verity</span>
-        <Link className="btn ghost" to="/">Back to home</Link>
+      <header className="topbar sticky-nav">
+        <span className="brand-link">
+          <VerityLogo size={26} />
+          <span className="brand">Verity</span>
+        </span>
+        <Link className="btn ghost small-btn" to="/">Back to home</Link>
       </header>
 
       <div className="card">
@@ -115,11 +120,11 @@ export default function Lobby() {
             <div className="card">
               <h3 style={{ marginTop: 0 }}>Before you start</h3>
               <ul className="rules">
-                <li>An AI interviewer asks questions based on the job and your resume.</li>
-                <li>Your browser runs live face, eye, and tab-switch integrity checks during the interview (no raw video is uploaded; only timestamped events and a risk score go to the recruiter).</li>
-                <li>You get no feedback during the interview. Your results appear afterwards if enabled by the company.</li>
-                <li>You have one attempt. Use a quiet, well-lit place with only your face in view.</li>
-                <li>You can use End interview at any time. Unanswered questions are skipped.</li>
+                <li>An AI interviewer asks questions based on the role and your resume.</li>
+                <li>Camera, gaze, fullscreen, and tab activity stay monitored throughout the interview.</li>
+                <li>You get no feedback during the interview. Results are reviewed by the hiring team.</li>
+                <li>You have one attempt. Choose a quiet, well-lit space with only you on camera.</li>
+                <li>You can select End interview at any time. Unanswered questions are skipped.</li>
               </ul>
             </div>
 
@@ -138,11 +143,6 @@ export default function Lobby() {
               <button className="btn ghost small-btn" style={{ marginTop: 10 }} onClick={checkDevices}>
                 {devices === "idle" ? "Check camera and microphone" : "Check again"}
               </button>
-              {devices !== "ok" && (
-                <p className="muted small">
-                  For now you can continue without them. They will be required once voice answers and proctoring are added.
-                </p>
-              )}
             </div>
           </div>
 
@@ -150,7 +150,7 @@ export default function Lobby() {
             <label className="check-row">
               <input type="checkbox" checked={agree} onChange={(e) => setAgree(e.target.checked)} />
               <span className="muted">
-                I understand this interview is run by an AI, and that my camera (face and eye tracking), microphone, and tab activity may be monitored for integrity with events shared with the recruiter.
+                I understand this interview runs in locked fullscreen mode and that my camera, microphone, and tab activity are monitored for integrity.
               </span>
             </label>
             {error && <div className="error">{error}</div>}

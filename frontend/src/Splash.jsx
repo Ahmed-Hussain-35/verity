@@ -3,10 +3,10 @@ import VerityLogo from "./components/Logo";
 
 const BASE = (import.meta.env.VITE_API_URL || "").replace(/\/+$/, "");
 const MESSAGES = [
-  "Starting Verity...",
-  "Waking up the server (free hosting sleeps when idle)...",
+  "Connecting to your workspace...",
+  "Preparing workspace services...",
   "Connecting to the database...",
-  "Still warming up, this can take up to a minute...",
+  "Almost ready...",
 ];
 
 export default function Splash({ children }) {
@@ -46,7 +46,7 @@ export default function Splash({ children }) {
       if (cancelled) return;
       clearInterval(timer);
       setFading(true);
-      setTimeout(() => setReady(true), 450);
+      setTimeout(() => setReady(true), 420);
     }
 
     waitForServer();
@@ -59,14 +59,13 @@ export default function Splash({ children }) {
   if (ready) return children;
 
   return (
-    <div className={`splash ${fading ? "splash-out" : ""}`}>
-      <div className="splash-orbital">
-        <div className="splash-ring" />
-        <VerityLogo size={68} animated />
+    <main className={`splash ${fading ? "splash-out" : ""}`}>
+      <div className="splash-mark">
+        <VerityLogo size={46} animated />
+        <span className="brand splash-brand">Verity</span>
       </div>
-      <h1 className="brand" style={{ fontSize: "2rem" }}>Verity</h1>
-      <div className="splash-bar"><span /></div>
-      <p className="muted">{MESSAGES[msg]}</p>
-    </div>
+      <div className="splash-beam" aria-hidden="true" />
+      <p className="muted splash-copy">{MESSAGES[msg]}</p>
+    </main>
   );
 }

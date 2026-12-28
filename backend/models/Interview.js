@@ -54,12 +54,23 @@ const interviewSchema = new mongoose.Schema(
         multiFaceCount: { type: Number, default: 0 },
         tabSwitchCount: { type: Number, default: 0 },
         phoneCount: { type: Number, default: 0 },
+        lockdownAttemptCount: { type: Number, default: 0 },
       },
       events: [
         {
           type: {
             type: String,
-            enum: ["looking_away", "no_face", "multi_face", "tab_switch", "phone_detected", "camera_lost"],
+            enum: [
+              "looking_away",
+              "no_face",
+              "multi_face",
+              "tab_switch",
+              "phone_detected",
+              "camera_lost",
+              "fullscreen_exit",
+              "close_attempt",
+              "shortcut_attempt",
+            ],
             required: true,
           },
           at: { type: Date, default: Date.now },

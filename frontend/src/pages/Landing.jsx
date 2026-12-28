@@ -1,22 +1,20 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { api } from "../api";
-import VerityLogo from "../components/Logo";
+import PublicNav from "../components/PublicNav";
+import PublicFooter from "../components/PublicFooter";
+import VoiceMesh from "../components/VoiceMesh";
 import ScoreRing from "../components/ScoreRing";
+
+const PREVIEW_TABS = [
+  { id: "voice", label: "Voice Room" },
+  { id: "match", label: "Résumé Match" },
+  { id: "scorecard", label: "Scorecards" },
+];
 
 export default function Landing() {
   const navigate = useNavigate();
-  const [jobs, setJobs] = useState([]);
   const [code, setCode] = useState("");
-  const [loading, setLoading] = useState(true);
-  const [tab, setTab] = useState("companies");
-
-  useEffect(() => {
-    api("/api/jobs/public")
-      .then(setJobs)
-      .catch(() => {})
-      .finally(() => setLoading(false));
-  }, []);
+  const [preview, setPreview] = useState("voice");
 
   function openCode(e) {
     e.preventDefault();
@@ -26,167 +24,147 @@ export default function Landing() {
   }
 
   return (
-    <div className="page page-wide">
-      <header className="topbar sticky-nav">
-        <Link className="row" to="/" style={{ alignItems: "center", gap: 10, textDecoration: "none" }}>
-          <VerityLogo size={32} />
-          <span className="brand">Verity</span>
-        </Link>
-        <div className="topbar-right">
-          <a className="btn ghost small-btn" href="#how-it-works">How it works</a>
-          <a className="btn ghost small-btn" href="#open-roles">Open roles</a>
-          <Link className="btn ghost small-btn" to="/login">Sign in</Link>
-          <Link className="btn small-btn" to="/login?mode=register">Get started</Link>
-        </div>
-      </header>
+    <div className="landing-shell">
+      <PublicNav />
 
-      <section className="card glass-card hero-grid fade-in">
-        <div className="stack" style={{ gap: 16 }}>
-          <div className="round-title" style={{ margin: 0 }}>AI Hiring &amp; Interview Platform</div>
-          <h1 className="hero-title">
-            Screen resumes, run voice AI interviews, and review ranked scorecards in one workspace.
-          </h1>
-          <p className="muted hero-sub">
-            Built for real initial and middle hiring rounds — verified skill matching, voice Q&amp;A with silence auto-advance, browser-side iris &amp; phone proctoring, and evidence-backed scorecards.
-          </p>
-          <div className="actions">
-            <Link className="btn" to="/login?mode=register">Create free account</Link>
-            <Link className="btn ghost" to="/login">Sign in</Link>
-          </div>
-          <form className="row" onSubmit={openCode}>
-            <input
-              placeholder="Have a job join code? (e.g. VRT-A1B2)"
-              value={code}
-              onChange={(e) => setCode(e.target.value)}
-            />
-            <button className="btn ghost small-btn" type="submit">Open job</button>
-          </form>
-        </div>
-
-        <div className="preview-stage">
-          <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
-            <span className="chip ok">Proctoring Active</span>
-            <span className="chip accent">Strong Hire</span>
-          </div>
-          <div className="row" style={{ justifyContent: "space-around", alignItems: "center", padding: "10px 0" }}>
-            <ScoreRing value={92} max={100} label="Resume Match" />
-            <ScoreRing value={4.4} max={5} suffix="/5" label="Interview Score" />
-          </div>
-          <div className="answer-box" style={{ margin: 0, fontSize: "0.82rem" }}>
-            <span className="muted">AI Fit Remark:</span> Strong MERN stack projects verified in technical round; zero integrity flags recorded.
-          </div>
-        </div>
-      </section>
-
-      <section id="how-it-works" className="card glass-card stack fade-in">
-        <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
-          <h2 style={{ margin: 0 }}>How Verity works</h2>
-          <div className="tab-strip">
-            <button
-              type="button"
-              className={`tab-btn ${tab === "companies" ? "active" : ""}`}
-              onClick={() => setTab("companies")}
-            >
-              For Hiring Teams
-            </button>
-            <button
-              type="button"
-              className={`tab-btn ${tab === "candidates" ? "active" : ""}`}
-              onClick={() => setTab("candidates")}
-            >
-              For Candidates
-            </button>
-          </div>
-        </div>
-
-        {tab === "companies" ? (
-          <div className="stat-grid">
-            <div className="stat-box stack">
-              <div className="round-title" style={{ margin: 0 }}>1. Post or Upload JD</div>
-              <p className="muted small" style={{ margin: 0 }}>
-                Upload a PDF/Word JD to prefill skills, CGPA cutoff, rounds, and generate a shareable join code.
-              </p>
+      <main className="hero-stage">
+        <div className="landing-inner">
+          <div className="hero-centered fade-in">
+            <div className="kicker-row" style={{ justifyContent: "center" }}>
+              <span className="kicker-line" aria-hidden="true" />
+              <span className="kicker">Verity Hiring Platform</span>
+              <span className="kicker-line" aria-hidden="true" />
             </div>
-            <div className="stat-box stack">
-              <div className="round-title" style={{ margin: 0 }}>2. Automated AI Rounds</div>
-              <p className="muted small" style={{ margin: 0 }}>
-                Only eligible resumes enter the voice AI interview with adaptive follow-ups and browser proctoring.
-              </p>
-            </div>
-            <div className="stat-box stack">
-              <div className="round-title" style={{ margin: 0 }}>3. Ranked Scorecards</div>
-              <p className="muted small" style={{ margin: 0 }}>
-                Review answers vs ideal responses, skill cross-checks, risk score, email candidates, and export CSV/PDF.
-              </p>
+
+            <h1 className="hero-display" style={{ textAlign: "center" }}>
+              Every résumé
+              <br />
+              has a <em>voice.</em>
+            </h1>
+
+            <p className="hero-lead" style={{ textAlign: "center", marginInline: "auto" }}>
+              Structured voice AI interviews for engineering and product hiring—combining instant
+              résumé screening, adaptive rounds, and ranked scorecards.
+            </p>
+
+            <div className="hero-cta-row">
+              <Link className="btn" to="/login?mode=register">Get started free →</Link>
+              <Link className="btn ghost" to="/roles">Browse open roles</Link>
+              <form className="hero-code-pill" onSubmit={openCode}>
+                <input
+                  placeholder="Join code (VRT-XXXX)"
+                  value={code}
+                  onChange={(e) => setCode(e.target.value)}
+                  aria-label="Job join code"
+                />
+                <button type="submit">Go →</button>
+              </form>
             </div>
           </div>
-        ) : (
-          <div className="stat-grid">
-            <div className="stat-box stack">
-              <div className="round-title" style={{ margin: 0 }}>1. Instant Resume Match</div>
-              <p className="muted small" style={{ margin: 0 }}>
-                Upload once or use your saved profile resume to see exact matched and missing skills before interviewing.
-              </p>
-            </div>
-            <div className="stat-box stack">
-              <div className="round-title" style={{ margin: 0 }}>2. Natural Voice Room</div>
-              <p className="muted small" style={{ margin: 0 }}>
-                Questions are tailored to your real projects with zero duplicates across attempts and hands-free auto-advance.
-              </p>
-            </div>
-            <div className="stat-box stack">
-              <div className="round-title" style={{ margin: 0 }}>3. Practice Studio</div>
-              <p className="muted small" style={{ margin: 0 }}>
-                Run solo practice interviews by choosing HR, Technical, or Behavioral rounds and inspect detailed feedback.
-              </p>
-            </div>
-          </div>
-        )}
-      </section>
 
-      <section id="open-roles" className="card glass-card fade-in">
-        <div className="row" style={{ justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}>
-          <h2 style={{ margin: 0 }}>Open roles</h2>
-          <Link className="muted small" to="/login?mode=register">Sign up to apply →</Link>
-        </div>
-
-        {loading && (
-          <div className="job-grid">
-            <div className="skeleton-card" />
-            <div className="skeleton-card" />
-            <div className="skeleton-card" />
-          </div>
-        )}
-        {!loading && jobs.length === 0 && (
-          <p className="muted" style={{ margin: 0 }}>
-            No open roles right now. Recruiters can post one in under a minute.
-          </p>
-        )}
-        <div className="job-grid">
-          {jobs.slice(0, 6).map((job) => (
-            <div className="job-card" key={job._id}>
-              <h3>{job.title}</h3>
-              <div className="muted small" style={{ margin: 0 }}>
-                {job.company} · {job.location} · {job.jobType}
+          <section className="studio-frame fade-in" aria-label="Interactive product preview">
+            <div className="studio-toolbar">
+              <div className="studio-dots" aria-hidden="true">
+                <span /><span /><span />
               </div>
-              <p className="job-desc">{job.description}</p>
-              <div className="chips" style={{ margin: 0 }}>
-                {job.salary && <span className="tag">{job.salary}</span>}
-                {(job.skills || []).slice(0, 3).map((s) => (
-                  <span className="tag" key={s}>{s}</span>
+              <div className="tab-strip" style={{ marginBottom: 0 }}>
+                {PREVIEW_TABS.map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    className={`tab-btn ${preview === t.id ? "active" : ""}`}
+                    onClick={() => setPreview(t.id)}
+                  >
+                    {t.label}
+                  </button>
                 ))}
               </div>
-              <div>
-                <Link className="btn ghost small-btn" to={`/jobs/${job._id}`}>View role</Link>
-              </div>
+              <span className="kicker" style={{ opacity: 0.75 }}>Live Preview</span>
             </div>
-          ))}
-        </div>
-      </section>
 
-      <footer className="muted small" style={{ textAlign: "center", paddingTop: 12 }}>
-        Privacy first: browser proctoring sends timestamped integrity events only — never raw video.
-      </footer>
+            <div className="studio-body">
+              {preview === "voice" && (
+                <div className="stack" style={{ gap: 16 }}>
+                  <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
+                    <span className="chip accent">Technical Round · Question 2 of 9</span>
+                    <span className="chip ok">Integrity Verified</span>
+                  </div>
+                  <p className="q-text" style={{ margin: 0 }}>
+                    “Walk through how you reduced API p95 latency on your recent distributed cache project.”
+                  </p>
+                  <VoiceMesh />
+                </div>
+              )}
+
+              {preview === "match" && (
+                <div className="studio-match-grid">
+                  <div className="studio-rings">
+                    <ScoreRing value={92} max={100} label="Skill Match" size={82} />
+                    <ScoreRing value={4.6} max={5} suffix="/5" label="Depth Rating" size={82} />
+                  </div>
+                  <div className="stack" style={{ gap: 10 }}>
+                    <div className="kicker">Automated Fit Summary</div>
+                    <p style={{ margin: 0 }}>
+                      Strong alignment with React, Node.js, and Redis requirements. Verified production latency ownership during technical questioning.
+                    </p>
+                    <div className="chips" style={{ margin: 0 }}>
+                      <span className="chip ok">React · Verified</span>
+                      <span className="chip ok">Node.js · Verified</span>
+                      <span className="chip accent">System Design · 4.7/5</span>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {preview === "scorecard" && (
+                <div className="showcase-grid">
+                  <div className="telemetry-preview">
+                    <div><span>Rank #1 · Candidate Fit</span><strong>94%</strong></div>
+                    <div><span>Correctness</span><strong>4.8 / 5</strong></div>
+                    <div><span>Integrity Risk</span><strong>Low (0 flags)</strong></div>
+                  </div>
+                  <div className="telemetry-preview">
+                    <div><span>Rank #2 · Candidate Fit</span><strong>86%</strong></div>
+                    <div><span>Correctness</span><strong>4.3 / 5</strong></div>
+                    <div><span>Integrity Risk</span><strong>Low (0 flags)</strong></div>
+                  </div>
+                  <div className="telemetry-preview">
+                    <div><span>Practice Studio</span><strong>Unlocked</strong></div>
+                    <div><span>Rounds Configurable</span><strong>HR · Tech · Behavioral</strong></div>
+                    <div><span>Export Formats</span><strong>CSV · PDF Print</strong></div>
+                  </div>
+                </div>
+              )}
+            </div>
+          </section>
+
+          <div className="dest-grid">
+            <Link className="dest-card" to="/platform">
+              <span className="kicker">01 / Workflow</span>
+              <h3>How it works →</h3>
+              <p className="muted small">
+                Explore candidate Practice Studio and end-to-end recruiter hiring pipelines.
+              </p>
+            </Link>
+            <Link className="dest-card" to="/roles">
+              <span className="kicker">02 / Directory</span>
+              <h3>Open roles →</h3>
+              <p className="muted small">
+                Filter live openings or join a private company assessment using your VRT code.
+              </p>
+            </Link>
+            <Link className="dest-card" to="/faq">
+              <span className="kicker">03 / Clarity</span>
+              <h3>Common questions →</h3>
+              <p className="muted small">
+                Review interview setup requirements, report visibility, and privacy standards.
+              </p>
+            </Link>
+          </div>
+        </div>
+      </main>
+
+      <PublicFooter />
     </div>
   );
 }

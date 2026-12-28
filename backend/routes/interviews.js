@@ -32,6 +32,9 @@ const PROCTOR_TYPES = new Set([
   "tab_switch",
   "phone_detected",
   "camera_lost",
+  "fullscreen_exit",
+  "close_attempt",
+  "shortcut_attempt",
 ]);
 
 function computeProctorMetrics(events) {
@@ -42,6 +45,7 @@ function computeProctorMetrics(events) {
     multiFaceCount: 0,
     tabSwitchCount: 0,
     phoneCount: 0,
+    lockdownAttemptCount: 0,
   };
   for (const ev of events) {
     if (ev.type === "looking_away") {
@@ -55,6 +59,12 @@ function computeProctorMetrics(events) {
       summary.tabSwitchCount += 1;
     } else if (ev.type === "phone_detected") {
       summary.phoneCount += 1;
+    } else if (
+      ev.type === "fullscreen_exit" ||
+      ev.type === "close_attempt" ||
+      ev.type === "shortcut_attempt"
+    ) {
+      summary.lockdownAttemptCount += 1;
     }
   }
   const patternBonus = summary.lookingAwayCount >= 3 ? 18 : 0;
@@ -65,6 +75,7 @@ function computeProctorMetrics(events) {
     summary.noFaceCount * 14 +
     summary.multiFaceCount * 30 +
     summary.tabSwitchCount * 20 +
+    summary.lockdownAttemptCount * 15 +
     summary.phoneCount * 35;
   const riskScore = Math.min(100, Math.round(rawRisk));
   return { summary, riskScore };

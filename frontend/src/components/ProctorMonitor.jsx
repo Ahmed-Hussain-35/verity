@@ -77,9 +77,6 @@ const ProctorMonitor = memo(function ProctorMonitor({ onStatusChange, onEvent })
             </span>
           )}
         </div>
-        <p className="muted small" style={{ margin: 0 }}>
-          Face, iris, and tab-switch integrity monitoring runs locally in your browser. No video is uploaded.
-        </p>
         {warning && <div className="proctor-warning">{warning}</div>}
       </div>
     </div>

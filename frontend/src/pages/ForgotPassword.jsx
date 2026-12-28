@@ -26,31 +26,33 @@ export default function ForgotPassword() {
 
   return (
     <div className="auth-wrap">
-      <form className="card glass-card auth-card stack fade-in" onSubmit={submit}>
-        <div className="row" style={{ alignItems: "center", gap: 10 }}>
-          <VerityLogo size={36} />
-          <h1 className="brand">Verity</h1>
-        </div>
-        <h3 style={{ margin: 0 }}>Reset password</h3>
-        <p className="muted small" style={{ margin: 0 }}>
-          Enter your email and we will send a 15-minute password reset link.
-        </p>
-        <input
-          type="email"
-          placeholder="Account email"
-          value={email}
-          onChange={(e) => setEmail(e.target.value)}
-          required
-        />
-        {error && <div className="error">{error}</div>}
-        {msg && <div className="ok-box">{msg}</div>}
-        <button className="btn" disabled={busy}>
-          {busy ? "Sending..." : "Send reset link"}
-        </button>
-        <p className="muted switch" style={{ margin: 0 }}>
-          <Link to="/login">← Back to log in</Link>
-        </p>
-      </form>
+      <div className="stack" style={{ width: "100%", maxWidth: 420, alignItems: "center", gap: 18 }}>
+        <Link to="/" className="brand-link">
+          <VerityLogo size={32} />
+          <span className="brand" style={{ fontSize: "1.55rem" }}>Verity</span>
+        </Link>
+        <form className="account-panel stack fade-in" onSubmit={submit}>
+          <h2 className="panel-heading" style={{ fontSize: "1.45rem" }}>Reset password</h2>
+          <p className="muted small" style={{ margin: 0 }}>
+            Enter your email and we will send a 15-minute password reset link.
+          </p>
+          <input
+            type="email"
+            placeholder="Account email"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            required
+          />
+          {error && <div className="error">{error}</div>}
+          {msg && <div className="ok-box">{msg}</div>}
+          <button className="btn panel-submit" disabled={busy}>
+            {busy ? "Sending..." : "Send reset link →"}
+          </button>
+          <p className="muted switch" style={{ margin: 0 }}>
+            <Link to="/login">← Back to sign in</Link>
+          </p>
+        </form>
+      </div>
     </div>
   );
 }

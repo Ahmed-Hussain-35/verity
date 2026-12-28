@@ -4,6 +4,7 @@ import { api } from "../api";
 import { useUI } from "../UIContext";
 import AiOrb from "../components/AiOrb";
 import ProctorMonitor from "../components/ProctorMonitor";
+import VerityLogo from "../components/Logo";
 
 const ROUND_LABEL = {
   hr: "HR round",
@@ -24,6 +25,9 @@ export default function InterviewRoom() {
   const [error, setError] = useState("");
   const [tabConflict, setTabConflict] = useState(false);
   const [testEvents, setTestEvents] = useState([]);
+  const [lockedOut, setLockedOut] = useState(false);
+  const [lockReason, setLockReason] = useState("");
+  const [escapeCount, setEscapeCount] = useState(0);
 
   const [voiceMode, setVoiceMode] = useState(
     () => typeof window !== "undefined" && Boolean(window.MediaRecorder && navigator.mediaDevices)
@@ -35,6 +39,8 @@ export default function InterviewRoom() {
   const ringRef = useRef(null);
   const eventQueueRef = useRef([]);
   const calibratedRef = useRef(false);
+  const completedRef = useRef(false);
+  const lastLockLogRef = useRef(0);
 
   const voiceCleanupRef = useRef(null);
   const recorderRef = useRef(null);
@@ -120,15 +126,43 @@ export default function InterviewRoom() {
     [flushProctor]
   );
 
+  const flushProctorKeepalive = useCallback(
+    (extraEvents = []) => {
+      if (!proctorEnabled) return;
+      const batch = [...eventQueueRef.current.splice(0, 50), ...extraEvents];
+      if (!batch.length) return;
+      const base = (import.meta.env.VITE_API_URL || "").replace(/\/+$/, "");
+      const token = localStorage.getItem("verity_token");
+      if (!base || !token) return;
+      try {
+        fetch(`${base}/api/interviews/${id}/proctor`, {
+          method: "POST",
+          keepalive: true,
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ enabled: true, calibrated: calibratedRef.current, events: batch }),
+        }).catch(() => {});
+      } catch {}
+    },
+    [id, proctorEnabled]
+  );
+
   const onProctorEvent = useCallback(
     (ev) => {
       eventQueueRef.current.push(ev);
       if (testMode) {
         setTestEvents((prev) => [ev, ...prev].slice(0, 12));
       }
+      if (ev.type === "tab_switch" && proctorEnabled && !completedRef.current) {
+        setEscapeCount((c) => c + 1);
+        setLockReason("Window switch or tab change detected. Switching tabs is blocked during the interview.");
+        setLockedOut(true);
+      }
       flushProctor();
     },
-    [flushProctor, testMode]
+    [flushProctor, proctorEnabled, testMode]
   );
 
   const releaseMic = useCallback(() => {
@@ -137,6 +171,144 @@ export default function InterviewRoom() {
     audioCtxRef.current?.close().catch(() => {});
     audioCtxRef.current = null;
   }, []);
+
+  const exitFullscreenSafe = useCallback(() => {
+    try {
+      if (document.fullscreenElement) {
+        document.exitFullscreen?.().catch(() => {});
+      }
+    } catch {}
+  }, []);
+
+  const enterFullscreen = useCallback(async () => {
+    try {
+      if (!document.fullscreenElement) {
+        await document.documentElement.requestFullscreen?.();
+      }
+      setLockedOut(false);
+      setLockReason("");
+    } catch {
+      toast("Please allow fullscreen mode in your browser to continue.", "error");
+    }
+  }, [toast]);
+
+  // Browser exam lockdown: require fullscreen, block shortcuts/back, warn on close & record every attempt
+  useEffect(() => {
+    if (!interview || interview.status === "completed") return;
+
+    const recordAttempt = (type, detail, lockScreen = false, useKeepalive = false) => {
+      if (completedRef.current || !proctorEnabled) return;
+      const now = Date.now();
+      if (type !== "close_attempt" && now - lastLockLogRef.current < 1500) {
+        if (lockScreen) setLockedOut(true);
+        return;
+      }
+      lastLockLogRef.current = now;
+      const ev = {
+        type,
+        at: new Date().toISOString(),
+        durationSec: 0,
+        confidence: 1,
+        detail,
+      };
+      setEscapeCount((c) => c + 1);
+      if (testMode) setTestEvents((prev) => [ev, ...prev].slice(0, 12));
+      if (useKeepalive) {
+        flushProctorKeepalive([ev]);
+      } else {
+        eventQueueRef.current.push(ev);
+        flushProctor();
+      }
+      if (lockScreen) {
+        setLockReason(detail);
+        setLockedOut(true);
+      }
+    };
+
+    if (proctorEnabled && !document.fullscreenElement) {
+      setLockReason("Fullscreen mode is required to view and answer questions.");
+      setLockedOut(true);
+    }
+
+    const onFullscreenChange = () => {
+      if (!proctorEnabled || completedRef.current) return;
+      if (!document.fullscreenElement) {
+        recordAttempt(
+          "fullscreen_exit",
+          "Exited fullscreen mode — attempt recorded.",
+          true
+        );
+      } else {
+        setLockedOut(false);
+        setLockReason("");
+      }
+    };
+
+    const onBeforeUnload = (e) => {
+      if (completedRef.current) return;
+      if (proctorEnabled) {
+        recordAttempt("close_attempt", "Attempted to close or reload the browser", false, true);
+      }
+      e.preventDefault();
+      e.returnValue = "";
+      return "";
+    };
+
+    try {
+      window.history.pushState({ verityLock: true }, "", window.location.href);
+    } catch {}
+
+    const onPopState = () => {
+      if (completedRef.current) return;
+      try {
+        window.history.pushState({ verityLock: true }, "", window.location.href);
+      } catch {}
+      if (proctorEnabled) {
+        recordAttempt("close_attempt", "Browser back navigation blocked", true);
+      }
+      toast("Leaving the interview via browser navigation is locked.", "error");
+    };
+
+    const onKeyDown = (e) => {
+      if (!proctorEnabled || completedRef.current) return;
+      const k = (e.key || "").toLowerCase();
+      const mod = e.ctrlKey || e.metaKey;
+      const isDevTools =
+        e.key === "F12" ||
+        (mod && e.shiftKey && ["i", "j", "c", "k"].includes(k));
+      const isBlockedNav =
+        e.key === "F5" ||
+        e.key === "F11" ||
+        (mod && ["r", "t", "n", "w", "u", "p", "s", "c", "v", "x"].includes(k));
+
+      if (isDevTools || isBlockedNav) {
+        e.preventDefault();
+        e.stopPropagation();
+        const label = isDevTools ? "DevTools shortcut blocked" : `Blocked key/shortcut (${e.key})`;
+        recordAttempt("shortcut_attempt", label, false);
+        toast(`${label} — attempt recorded.`, "error");
+      }
+    };
+
+    const onContextMenu = (e) => {
+      if (!proctorEnabled || completedRef.current) return;
+      e.preventDefault();
+    };
+
+    document.addEventListener("fullscreenchange", onFullscreenChange);
+    window.addEventListener("beforeunload", onBeforeUnload);
+    window.addEventListener("popstate", onPopState);
+    window.addEventListener("keydown", onKeyDown, true);
+    window.addEventListener("contextmenu", onContextMenu);
+
+    return () => {
+      document.removeEventListener("fullscreenchange", onFullscreenChange);
+      window.removeEventListener("beforeunload", onBeforeUnload);
+      window.removeEventListener("popstate", onPopState);
+      window.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener("contextmenu", onContextMenu);
+    };
+  }, [interview, proctorEnabled, testMode, flushProctor, flushProctorKeepalive, toast]);
 
   useEffect(() => {
     if (!voiceMode) releaseMic();
@@ -173,6 +345,8 @@ export default function InterviewRoom() {
           toast(`Transcribed: "${r.transcript.slice(0, 80)}${r.transcript.length > 80 ? "..." : ""}"`, "info");
         }
         if (r.status === "completed") {
+          completedRef.current = true;
+          exitFullscreenSafe();
           releaseMic();
           await flushProctor().catch(() => {});
           navigate(`/interview/${id}/report`, { replace: true });
@@ -188,12 +362,19 @@ export default function InterviewRoom() {
         setBusy(false);
       }
     },
-    [id, flushProctor, load, navigate, releaseMic, toast]
+    [id, exitFullscreenSafe, flushProctor, load, navigate, releaseMic, toast]
   );
+
+  useEffect(() => {
+    if (lockedOut) {
+      stopVoiceSession();
+      setAiState("idle");
+    }
+  }, [lockedOut, stopVoiceSession]);
 
   // Voice Q&A lifecycle: zero 60fps React re-renders (ringRef updated directly via DOM)
   useEffect(() => {
-    if (!voiceMode || !current || busy) return;
+    if (!voiceMode || !current || busy || lockedOut) return;
 
     let cancelled = false;
     let rafId = null;
@@ -439,6 +620,8 @@ export default function InterviewRoom() {
       } catch {}
       setAnswer("");
       if (r.status === "completed") {
+        completedRef.current = true;
+        exitFullscreenSafe();
         await flushProctor().catch(() => {});
         navigate(`/interview/${id}/report`, { replace: true });
         return;
@@ -461,6 +644,8 @@ export default function InterviewRoom() {
       danger: true,
     });
     if (!ok) return;
+    completedRef.current = true;
+    exitFullscreenSafe();
     stopVoiceSession();
     releaseMic();
     setBusy(true);
@@ -469,6 +654,7 @@ export default function InterviewRoom() {
       await api(`/api/interviews/${id}/finish`, { method: "POST" });
       navigate(`/interview/${id}/report`, { replace: true });
     } catch (err) {
+      completedRef.current = false;
       setError(err.message);
       setBusy(false);
     }
@@ -476,19 +662,22 @@ export default function InterviewRoom() {
 
   const orbLabel =
     aiState === "speaking"
-      ? "AI is reading the question..."
+      ? "Reading question..."
       : aiState === "listening"
       ? silenceCountdown != null
-        ? `Finishing answer in ${silenceCountdown}s...`
-        : "Listening — speak naturally; pauses auto-advance"
+        ? `Finishing in ${silenceCountdown}s...`
+        : "Listening..."
       : aiState === "processing"
-      ? "Transcribing & evaluating your answer..."
+      ? "Processing answer..."
       : "Ready";
 
   return (
     <div className="page">
-      <header className="topbar">
-        <span className="brand">Verity</span>
+      <header className="topbar sticky-nav">
+        <span className="brand-link">
+          <VerityLogo size={26} />
+          <span className="brand">Verity</span>
+        </span>
         <div className="topbar-right">
           {testMode && <span className="chip warn">Temporary Test Mode</span>}
           {interview.isPractice && !testMode && <span className="chip accent">Practice</span>}
@@ -540,6 +729,33 @@ export default function InterviewRoom() {
           </button>
         </div>
       </div>
+
+      {proctorEnabled && lockedOut && (
+        <div className="modal-back" style={{ zIndex: 90 }} role="dialog" aria-modal="true">
+          <div className="modal stack">
+            <div className="round-title" style={{ marginTop: 0, color: "var(--danger)" }}>
+              Interview Lockdown
+            </div>
+            <h3 style={{ margin: 0 }}>Fullscreen mode required</h3>
+            <p className="muted" style={{ margin: 0 }}>
+              {lockReason || "Stay inside fullscreen mode without switching tabs or windows during the interview."}
+            </p>
+            {escapeCount > 0 && (
+              <div className="error" style={{ marginBottom: 0 }}>
+                Blocked escape / focus-loss attempts recorded: <strong>{escapeCount}</strong>
+              </div>
+            )}
+            <div className="actions" style={{ justifyContent: "flex-end", marginTop: 6 }}>
+              <button type="button" className="btn ghost danger small-btn" onClick={endInterview} disabled={busy}>
+                End interview
+              </button>
+              <button type="button" className="btn" onClick={enterFullscreen}>
+                Return to fullscreen &amp; resume
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {current ? (
         <div className={`card glass-card room-card stack cinema-stage ${aiState === "listening" ? "cinema-listening" : ""}`}>
@@ -600,7 +816,7 @@ export default function InterviewRoom() {
             <form onSubmit={submit} className="stack">
               <textarea
                 rows={8}
-                placeholder="Type your answer the way you would say it in the interview. Drafts auto-save locally."
+                placeholder="Type your answer..."
                 value={answer}
                 onChange={(e) => onAnswerChange(e.target.value)}
                 required

@@ -1,38 +1,54 @@
+import PublicNav from "./components/PublicNav";
+import PublicFooter from "./components/PublicFooter";
+
 export default function Privacy() {
-  const contact = "ahmedhussain.mohd05@gmail.com"; // put your real email here
+  const contact = "ahmedhussain.mohd05@gmail.com";
   return (
-    <div style={{ maxWidth: 760, margin: "40px auto", padding: "0 20px", lineHeight: 1.7, fontFamily: "system-ui, sans-serif" }}>
-      <h1>Verity Privacy Policy</h1>
-      <p><em>Last updated: December 2026</em></p>
+    <div className="landing-shell">
+      <PublicNav />
 
-      <p>Verity is an AI interview practice and proctoring platform built as a student project. This page explains what data we collect and how it is used.</p>
+      <main className="page-section">
+        <div className="landing-inner" style={{ maxWidth: 820 }}>
+          <div className="page-hero fade-in" style={{ marginBottom: 32 }}>
+            <span className="kicker">Legal &amp; Trust</span>
+            <h1 className="page-title" style={{ marginTop: 10 }}>Privacy Policy</h1>
+            <p className="muted small">Last updated: December 2026</p>
+          </div>
 
-      <h2>Information we collect</h2>
-      <ul>
-        <li><b>Account details:</b> your name and email address. If you sign in with Google, we also receive your Google profile picture. We never receive your Google password.</li>
-        <li><b>Password:</b> if you register with email, your password is stored only as a secure hash.</li>
-        <li><b>Interview data:</b> the questions you are asked, your typed or spoken answers, scores, and feedback.</li>
-        <li><b>Proctoring data:</b> if you start a proctored session, camera, microphone, and browser activity (such as tab switches) are analyzed to produce an integrity report. This only happens with your permission in the browser.</li>
-      </ul>
+          <div className="card stack" style={{ lineHeight: 1.75 }}>
+            <p style={{ marginTop: 0 }}>
+              Verity is an AI hiring and interview platform. This page explains what data is collected and how it is used.
+            </p>
 
-      <h2>How we use it</h2>
-      <ul>
-        <li>To sign you in and keep your account secure.</li>
-        <li>To generate interview questions, score your answers, and produce your performance and integrity reports.</li>
-        <li>We do not sell your data and do not use it for advertising.</li>
-      </ul>
+            <h2 style={{ fontSize: "1.2rem", margin: "8px 0 0" }}>Information we collect</h2>
+            <ul className="rules">
+              <li><b>Account details:</b> your name and email address. If you sign in with Google, we also receive your Google profile picture. We never receive your Google password.</li>
+              <li><b>Password:</b> if you register with email, your password is stored only as a secure hash.</li>
+              <li><b>Interview data:</b> the questions you are asked, your typed or spoken answers, scores, and feedback.</li>
+              <li><b>Integrity data:</b> during proctored sessions, camera, microphone, and tab activity signals are evaluated with your permission to produce an integrity report.</li>
+            </ul>
 
-      <h2>Services that process your data</h2>
-      <p>Verity uses Google Sign-In, Vercel (hosting), Render (servers), MongoDB Atlas (database), and Groq (AI model that generates questions and scores answers). Your interview answers may be sent to the AI provider only to produce scores and feedback.</p>
+            <h2 style={{ fontSize: "1.2rem", margin: "8px 0 0" }}>How we use it</h2>
+            <ul className="rules">
+              <li>To authenticate your account and keep your workspace secure.</li>
+              <li>To match resumes against roles, conduct voice interviews, and generate structured reports.</li>
+              <li>We do not sell your data or use it for advertising.</li>
+            </ul>
 
-      <h2>Sharing</h2>
-      <p>Your reports are visible to you. If a recruiter or examiner invites you to a session, they can see that session's reports. We do not share your data with anyone else except as required by law.</p>
+            <h2 style={{ fontSize: "1.2rem", margin: "8px 0 0" }}>Services that process your data</h2>
+            <p className="muted" style={{ margin: 0 }}>
+              Verity uses encrypted cloud hosting, database storage, and AI evaluation services to authenticate users, generate interview prompts, and score responses.
+            </p>
 
-      <h2>Retention and deletion</h2>
-      <p>We keep your data until you ask us to delete it. To delete your account and all related data, email <a href={`mailto:${contact}`}>{contact}</a> and we will remove it.</p>
+            <h2 style={{ fontSize: "1.2rem", margin: "8px 0 0" }}>Sharing &amp; deletion</h2>
+            <p className="muted" style={{ margin: 0 }}>
+              Practice reports belong to your account. When you apply to a company role, your application and scorecard are shared with that hiring team. You can permanently delete your history or account anytime in Profile, or contact <a href={`mailto:${contact}`}>{contact}</a>.
+            </p>
+          </div>
+        </div>
+      </main>
 
-      <h2>Contact</h2>
-      <p>Questions about this policy: <a href={`mailto:${contact}`}>{contact}</a></p>
+      <PublicFooter />
     </div>
   );
 }
