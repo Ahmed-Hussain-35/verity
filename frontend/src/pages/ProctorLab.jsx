@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import Topbar from "../components/Topbar";
+import ScreenCalibrator from "../components/ScreenCalibrator";
 import { useUI } from "../UIContext";
-import { startProctoring } from "../utils/proctor";
+import { getSavedBaseline, startProctoring } from "../utils/proctor";
 import {
   GAZE_FEATURES,
   hasCustomGazeModel,
@@ -23,6 +24,8 @@ export default function ProctorLab() {
   const [samples, setSamples] = useState([]);
   const [customActive, setCustomActive] = useState(() => hasCustomGazeModel());
   const [forceCalib, setForceCalib] = useState(false);
+  const [calibOpen, setCalibOpen] = useState(false);
+  const [savedBaseline, setSavedBaseline] = useState(() => getSavedBaseline());
   const [runKey, setRunKey] = useState(0);
 
   useEffect(() => {
@@ -122,7 +125,14 @@ export default function ProctorLab() {
               <span className="chip">{status}</span>
               <span className={`chip ${gaze === "Centered" ? "ok" : "warn"}`}>Gaze: {gaze}</span>
             </div>
-            <div>
+            <div className="row" style={{ gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+              <button
+                type="button"
+                className="btn small-btn"
+                onClick={() => setCalibOpen(true)}
+              >
+                {savedBaseline?.bounds?.userCalibrated ? "Re-calibrate Eyeball & Screen" : "Calibrate Eyeball & Screen (4 edges)"}
+              </button>
               <button
                 type="button"
                 className="btn ghost small-btn"
@@ -131,8 +141,14 @@ export default function ProctorLab() {
                   setRunKey((k) => k + 1);
                 }}
               >
-                Re-calibrate eye center
+                Reset center only
               </button>
+              {savedBaseline?.bounds?.userCalibrated && (
+                <span className="chip ok">
+                  {savedBaseline?.bounds?.eyeballCalibrated ? "Eyeball + Screen calibrated" : "Screen calibrated"}
+                  {savedBaseline?.screenMeta?.width ? ` (${savedBaseline.screenMeta.width}×${savedBaseline.screenMeta.height})` : ""}
+                </span>
+              )}
             </div>
             <div className="stat-grid">
               <div className="stat-box">
@@ -197,6 +213,17 @@ export default function ProctorLab() {
           )}
         </div>
       </div>
+      <ScreenCalibrator
+        open={calibOpen}
+        videoEl={videoRef.current}
+        onClose={() => setCalibOpen(false)}
+        onSaved={(next) => {
+          setSavedBaseline(next);
+          setForceCalib(false);
+          setRunKey((k) => k + 1);
+          toast("Laptop screen boundaries saved!", "ok");
+        }}
+      />
     </div>
   );
 }

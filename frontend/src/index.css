@@ -1291,6 +1291,74 @@ a:not(.btn):hover { color: var(--accent-hover); }
   border-color: rgba(16, 185, 129, 0.35);
 }
 
+/* ==================== FULLSCREEN LAPTOP SCREEN CALIBRATOR ==================== */
+.screen-calib-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  background: rgba(8, 10, 15, 0.94);
+  backdrop-filter: blur(12px);
+  display: grid;
+  place-items: center;
+  color: #f8fafc;
+}
+.screen-calib-hud {
+  max-width: 420px;
+  width: calc(100vw - 48px);
+  padding: 20px;
+  border-radius: 18px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(20, 23, 31, 0.92);
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.6);
+}
+.screen-calib-video {
+  width: 200px;
+  aspect-ratio: 4 / 3;
+  border-radius: 12px;
+  object-fit: cover;
+  transform: scaleX(-1);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: #000;
+}
+.screen-calib-dot {
+  position: fixed;
+  z-index: 10000;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 15px;
+  border-radius: 999px;
+  border: 1.5px solid rgba(129, 140, 248, 0.85);
+  background: rgba(79, 70, 229, 0.92);
+  color: #ffffff;
+  font-size: 0.84rem;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: 0 0 24px rgba(99, 102, 241, 0.65);
+}
+.screen-calib-dot.done {
+  background: rgba(16, 185, 129, 0.88);
+  border-color: rgba(110, 231, 183, 0.85);
+  box-shadow: none;
+  cursor: default;
+}
+.screen-calib-dot .dot-pulse {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 0 0 4px rgba(255, 255, 255, 0.25);
+}
+.screen-calib-dot.pos-top-center { top: 18px; left: 50%; transform: translateX(-50%); }
+.screen-calib-dot.pos-bottom-center { bottom: 16px; left: 50%; transform: translateX(-50%); }
+.screen-calib-dot.pos-mid-left { left: 16px; top: 50%; transform: translateY(-50%); }
+.screen-calib-dot.pos-mid-right { right: 16px; top: 50%; transform: translateY(-50%); }
+
 /* ==================== HOME BANDS & CTA BANNER ==================== */
 .home-band { padding-top: 52px; }
 .home-band-head {

@@ -14,24 +14,27 @@ const VIRTUAL_CAM_RE =
   /\b(obs|snap\s?camera|manycam|camtwist|youcam|xsplit|iriun|droidcam|virtual\s?cam|epoccam)\b/i;
 
 export const MAX_CALIBRATION_BOUNDS = {
-  maxPitchDown: 0.10,
-  maxIrisDown: 0.15,
-  maxLookDown: 0.44,
-  maxYawSide: 0.14,
-  maxIrisSide: 0.16,
-  maxLookSide: 0.40,
+  maxPitchDown: 0.15,
+  maxIrisDown: 0.22,
+  maxIrisCornerDown: 0.085,
+  maxLookDown: 0.62,
+  maxYawSide: 0.17,
+  maxIrisSide: 0.20,
+  maxLookSide: 0.56,
 };
 
 export function sanitizeBounds(b) {
   if (!b || typeof b !== "object") return undefined;
   return {
     userCalibrated: Boolean(b.userCalibrated),
-    maxPitchDown: Math.min(MAX_CALIBRATION_BOUNDS.maxPitchDown, Math.max(0.05, Number(b.maxPitchDown) || 0.06)),
-    maxIrisDown: Math.min(MAX_CALIBRATION_BOUNDS.maxIrisDown, Math.max(0.1, Number(b.maxIrisDown) || 0.12)),
-    maxLookDown: Math.min(MAX_CALIBRATION_BOUNDS.maxLookDown, Math.max(0.32, Number(b.maxLookDown) || 0.36)),
-    maxYawSide: Math.min(MAX_CALIBRATION_BOUNDS.maxYawSide, Math.max(0.08, Number(b.maxYawSide) || 0.1)),
-    maxIrisSide: Math.min(MAX_CALIBRATION_BOUNDS.maxIrisSide, Math.max(0.1, Number(b.maxIrisSide) || 0.12)),
-    maxLookSide: Math.min(MAX_CALIBRATION_BOUNDS.maxLookSide, Math.max(0.34, Number(b.maxLookSide) || 0.36)),
+    eyeballCalibrated: Boolean(b.eyeballCalibrated),
+    maxPitchDown: Math.min(MAX_CALIBRATION_BOUNDS.maxPitchDown, Math.max(0.06, Number(b.maxPitchDown) || 0.08)),
+    maxIrisDown: Math.min(MAX_CALIBRATION_BOUNDS.maxIrisDown, Math.max(0.11, Number(b.maxIrisDown) || 0.13)),
+    maxIrisCornerDown: Math.min(MAX_CALIBRATION_BOUNDS.maxIrisCornerDown, Math.max(0.025, Number(b.maxIrisCornerDown) || 0.045)),
+    maxLookDown: Math.min(MAX_CALIBRATION_BOUNDS.maxLookDown, Math.max(0.36, Number(b.maxLookDown) || 0.42)),
+    maxYawSide: Math.min(MAX_CALIBRATION_BOUNDS.maxYawSide, Math.max(0.09, Number(b.maxYawSide) || 0.11)),
+    maxIrisSide: Math.min(MAX_CALIBRATION_BOUNDS.maxIrisSide, Math.max(0.11, Number(b.maxIrisSide) || 0.13)),
+    maxLookSide: Math.min(MAX_CALIBRATION_BOUNDS.maxLookSide, Math.max(0.36, Number(b.maxLookSide) || 0.42)),
   };
 }
 
@@ -61,12 +64,15 @@ export function getSavedBaseline() {
       localStorage.removeItem(BASELINE_KEY);
       return null;
     }
+    const irisCornerY = Number.isFinite(Number(parsed?.irisCornerY)) ? Number(parsed.irisCornerY) : 0;
     return {
       yaw,
       pitch,
       irisX,
       irisY,
+      irisCornerY,
       bounds: sanitizeBounds(parsed.bounds),
+      screenMeta: parsed.screenMeta || null,
     };
   } catch {
     return null;
@@ -80,10 +86,40 @@ export function saveBaseline(baseline) {
       pitch: Number(baseline.pitch) || 0.16,
       irisX: Number(baseline.irisX) || 0.5,
       irisY: Number(baseline.irisY) || 0.5,
+      irisCornerY: Number(baseline.irisCornerY) || 0,
       bounds: sanitizeBounds(baseline.bounds),
+      screenMeta: baseline.screenMeta || {
+        width: window.screen?.width || window.innerWidth,
+        height: window.screen?.height || window.innerHeight,
+        dpr: window.devicePixelRatio || 1,
+      },
     };
     localStorage.setItem(BASELINE_KEY, JSON.stringify(clean));
   } catch {}
+}
+
+export async function sampleStableGazeMetrics(videoEl, frames = 7) {
+  const samples = [];
+  for (let i = 0; i < frames + 3 && samples.length < frames; i++) {
+    const pt = await sampleVideoGazeMetrics(videoEl).catch(() => null);
+    // Reject blink frames so eyelid closure never skews eyeball calibration
+    if (pt && (pt.blink ?? 0) < 0.25) samples.push(pt);
+    if (samples.length < frames) await new Promise((r) => setTimeout(r, 45));
+  }
+  if (!samples.length) return null;
+  const med = (key) => {
+    const arr = samples.map((s) => s[key]).sort((a, b) => a - b);
+    return arr[Math.floor(arr.length / 2)];
+  };
+  return {
+    yaw: med("yaw"),
+    pitch: med("pitch"),
+    irisX: med("irisX"),
+    irisY: med("irisY"),
+    irisCornerY: med("irisCornerY"),
+    lookDown: med("lookDown"),
+    lookSide: med("lookSide"),
+  };
 }
 
 export async function sampleVideoGazeMetrics(videoEl) {
@@ -100,8 +136,10 @@ export async function sampleVideoGazeMetrics(videoEl) {
     pitch: m.pitch,
     irisX: m.irisX,
     irisY: m.irisY,
+    irisCornerY: m.irisCornerY,
     lookDown: bg ? bg.lookDown : 0,
     lookSide: bg ? Math.max(bg.lookLeft, bg.lookRight) : 0,
+    blink: bg ? bg.blink : 0,
   };
 }
 
@@ -222,6 +260,7 @@ function eyeIrisMetrics(landmarks) {
 
   let irisX = 0.5;
   let irisY = 0.5;
+  let irisCornerY = 0;
   if (rIris && lIris && rTop && rBot && lTop && lBot) {
     const rW = Math.max(0.005, rInner.x - rOuter.x);
     const lW = Math.max(0.005, lOuter.x - lInner.x);
@@ -233,11 +272,16 @@ function eyeIrisMetrics(landmarks) {
     const rY = (rIris.y - rTop.y) / rH;
     const lY = (lIris.y - lTop.y) / lH;
 
+    // Stationary orbital-corner vertical ratio avoids drooping-eyelid distortion on downward looks
+    const rCornerY = (rOuter.y + rInner.y) / 2;
+    const lCornerY = (lInner.y + lOuter.y) / 2;
+    irisCornerY = (((rIris.y - rCornerY) / rW) + ((lIris.y - lCornerY) / lW)) / 2;
+
     irisX = (rX + lX) / 2;
     irisY = (rY + lY) / 2;
   }
 
-  return { yaw, pitch, irisX, irisY, rIris, lIris };
+  return { yaw, pitch, irisX, irisY, irisCornerY, rIris, lIris };
 }
 
 function blendshapeGaze(blendshapes) {
@@ -656,11 +700,15 @@ export async function startProctoring({
       if (m && !calibrated) {
         calibSamples.push(m);
         if (calibSamples.length >= 10) {
+          const prior = getSavedBaseline();
           baseline = {
             yaw: calibSamples.reduce((s, x) => s + x.yaw, 0) / calibSamples.length,
             pitch: calibSamples.reduce((s, x) => s + x.pitch, 0) / calibSamples.length,
             irisX: calibSamples.reduce((s, x) => s + x.irisX, 0) / calibSamples.length,
             irisY: calibSamples.reduce((s, x) => s + x.irisY, 0) / calibSamples.length,
+            irisCornerY: calibSamples.reduce((s, x) => s + (x.irisCornerY || 0), 0) / calibSamples.length,
+            bounds: prior?.bounds,
+            screenMeta: prior?.screenMeta,
           };
           calibrated = true;
           saveBaseline(baseline);
@@ -685,19 +733,22 @@ export async function startProctoring({
         const lookSide = feats[6];
         const lookDown = feats[7];
         const lookUp = feats[8];
+        const baseCornerY = Number.isFinite(baseline?.irisCornerY) ? baseline.irisCornerY : (m.irisCornerY || 0);
+        const irisCornerDown = Math.max(0, (m.irisCornerY || 0) - baseCornerY);
         const b = sanitizeBounds(baseline?.bounds);
 
         // Only expand screen allowance when the candidate explicitly calibrated their monitor edges (hard-capped against gaming)
         const insideUserScreen = Boolean(
           b?.userCalibrated &&
-            pitchDown <= b.maxPitchDown + 0.02 &&
-            irisDown <= b.maxIrisDown + 0.035 &&
-            lookDown <= b.maxLookDown + 0.08 &&
-            yawAbs <= b.maxYawSide + 0.02 &&
-            irisSide <= b.maxIrisSide + 0.035 &&
-            lookSide <= b.maxLookSide + 0.08 &&
-            pitchUp <= 0.06 &&
-            irisUp <= 0.12
+            pitchDown <= b.maxPitchDown + 0.025 &&
+            irisDown <= b.maxIrisDown + 0.04 &&
+            irisCornerDown <= b.maxIrisCornerDown + 0.018 &&
+            lookDown <= b.maxLookDown + 0.07 &&
+            yawAbs <= b.maxYawSide + 0.025 &&
+            irisSide <= b.maxIrisSide + 0.04 &&
+            lookSide <= b.maxLookSide + 0.07 &&
+            pitchUp <= 0.065 &&
+            irisUp <= 0.13
         );
 
         const targetProbs = insideUserScreen
@@ -711,9 +762,12 @@ export async function startProctoring({
           looking_down_lap: ema.looking_down_lap * (1 - alpha) + targetProbs.looking_down_lap * alpha,
         };
 
-        const rawSide = yawAbs > 0.075 || irisSide > 0.09 || lookSide > 0.32;
-        const rawDown = pitchDown > 0.055 || irisDown > 0.11 || lookDown > 0.36;
-        const rawUp = pitchUp > 0.055 || irisUp > 0.11 || lookUp > 0.36;
+        const sideIrisGate = b?.eyeballCalibrated ? Math.min(0.11, Math.max(0.06, b.maxIrisSide * 0.72)) : 0.10;
+        const cornerDownGate = b?.eyeballCalibrated ? Math.min(0.065, Math.max(0.032, b.maxIrisCornerDown * 0.85)) : 0.048;
+
+        const rawSide = yawAbs > 0.085 || irisSide > sideIrisGate || lookSide > 0.34;
+        const rawDown = pitchDown > 0.075 || irisDown > 0.13 || irisCornerDown > cornerDownGate || lookDown > 0.44;
+        const rawUp = pitchUp > 0.06 || irisUp > 0.12 || lookUp > 0.38;
 
         const isDown = !insideUserScreen && (rawDown || ema.looking_down_lap >= 0.62);
         const isSide = !insideUserScreen && (rawSide || rawUp || ema.off_screen_side >= 0.62);

@@ -4,7 +4,8 @@ import { api } from "../api";
 import VerityLogo from "../components/Logo";
 import DesktopRequired from "../components/DesktopRequired";
 import { useIsMobile } from "../utils/device";
-import { captureCompressedSnapshot, getSavedBaseline, MAX_CALIBRATION_BOUNDS, sampleVideoGazeMetrics, saveBaseline } from "../utils/proctor";
+import { captureCompressedSnapshot, getSavedBaseline, sampleVideoGazeMetrics, saveBaseline } from "../utils/proctor";
+import ScreenCalibrator from "../components/ScreenCalibrator";
 
 const ROUND_LABEL = { hr: "HR", technical: "Technical", behavioral: "Behavioral" };
 
@@ -28,8 +29,7 @@ export default function Lobby() {
   const [level, setLevel] = useState(0);
   const [baselinePhoto, setBaselinePhoto] = useState("");
   const [calibCenter, setCalibCenter] = useState(() => getSavedBaseline());
-  const [calibBusy, setCalibBusy] = useState(false);
-  const [calibMsg, setCalibMsg] = useState("");
+  const [calibOpen, setCalibOpen] = useState(false);
   const [agree, setAgree] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -160,82 +160,8 @@ export default function Lobby() {
     return stopDevices;
   }, [isMobile, meta, checkDevices, stopDevices]);
 
-  async function calibrateScreenBound(kind) {
-    if (!videoRef.current || devices !== "ok") return;
-    setCalibBusy(true);
-    setCalibMsg("");
-    try {
-      const pt = await sampleVideoGazeMetrics(videoRef.current);
-      if (!pt) {
-        setCalibMsg("Keep your face centered and retry.");
-        return;
-      }
-      const curr = calibCenter || getSavedBaseline() || {
-        yaw: pt.yaw,
-        pitch: pt.pitch,
-        irisX: pt.irisX,
-        irisY: pt.irisY,
-      };
-      const prevBounds = curr.bounds || {
-        maxPitchDown: 0.06,
-        maxIrisDown: 0.13,
-        maxLookDown: 0.38,
-        maxYawSide: 0.12,
-        maxIrisSide: 0.15,
-        maxLookSide: 0.42,
-      };
-      let next = curr;
-      if (kind === "center") {
-        next = { yaw: pt.yaw, pitch: pt.pitch, irisX: pt.irisX, irisY: pt.irisY, bounds: prevBounds };
-        setCalibMsg("Center gaze saved.");
-      } else if (kind === "bottom") {
-        next = {
-          ...curr,
-          bounds: {
-            ...prevBounds,
-            userCalibrated: true,
-            maxPitchDown: Math.min(
-              MAX_CALIBRATION_BOUNDS.maxPitchDown,
-              Math.max(0.05, Number((pt.pitch - curr.pitch).toFixed(4)))
-            ),
-            maxIrisDown: Math.min(
-              MAX_CALIBRATION_BOUNDS.maxIrisDown,
-              Math.max(0.1, Number((pt.irisY - curr.irisY).toFixed(4)))
-            ),
-            maxLookDown: Math.min(
-              MAX_CALIBRATION_BOUNDS.maxLookDown,
-              Math.max(0.32, Number(pt.lookDown.toFixed(4)))
-            ),
-          },
-        };
-        setCalibMsg("Bottom screen edge calibrated — reading the bottom UI won't false-flag.");
-      } else if (kind === "side") {
-        next = {
-          ...curr,
-          bounds: {
-            ...prevBounds,
-            userCalibrated: true,
-            maxYawSide: Math.min(
-              MAX_CALIBRATION_BOUNDS.maxYawSide,
-              Math.max(0.08, Number(Math.abs(pt.yaw - curr.yaw).toFixed(4)))
-            ),
-            maxIrisSide: Math.min(
-              MAX_CALIBRATION_BOUNDS.maxIrisSide,
-              Math.max(0.1, Number(Math.abs(pt.irisX - curr.irisX).toFixed(4)))
-            ),
-            maxLookSide: Math.min(
-              MAX_CALIBRATION_BOUNDS.maxLookSide,
-              Math.max(0.34, Number(pt.lookSide.toFixed(4)))
-            ),
-          },
-        };
-        setCalibMsg("Side screen edge calibrated (clamped to valid display bounds).");
-      }
-      saveBaseline(next);
-      setCalibCenter(next);
-    } finally {
-      setCalibBusy(false);
-    }
+  function isLaptopCalibrated() {
+    return Boolean(calibCenter?.bounds?.userCalibrated);
   }
 
   async function start() {
@@ -362,38 +288,25 @@ export default function Lobby() {
                     Camera and microphone access are mandatory. Allow both in your browser bar and retry.
                   </div>
                 )}
-                <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+                <div className="row" style={{ gap: 8, flexWrap: "wrap", alignItems: "center" }}>
                   <button type="button" className="btn ghost small-btn" onClick={checkDevices}>
                     Re-check camera &amp; mic
                   </button>
                   <button
                     type="button"
-                    className="btn ghost small-btn"
-                    disabled={devices !== "ok" || calibBusy}
-                    onClick={() => calibrateScreenBound("center")}
+                    className={`btn small-btn ${isLaptopCalibrated() ? "ghost" : ""}`}
+                    disabled={devices !== "ok"}
+                    onClick={() => setCalibOpen(true)}
                   >
-                    Set Center
+                    {isLaptopCalibrated() ? "Re-calibrate Eyeball & Screen" : "Calibrate Eyeball & Screen (4 edges)"}
                   </button>
-                  <button
-                    type="button"
-                    className="btn ghost small-btn"
-                    disabled={devices !== "ok" || calibBusy}
-                    onClick={() => calibrateScreenBound("bottom")}
-                    title="Look directly at this button near the bottom of your screen and click"
-                  >
-                    Calibrate Bottom Edge
-                  </button>
-                  <button
-                    type="button"
-                    className="btn ghost small-btn"
-                    disabled={devices !== "ok" || calibBusy}
-                    onClick={() => calibrateScreenBound("side")}
-                    title="Look toward the left/right edge of your screen and click"
-                  >
-                    Calibrate Side Edge
-                  </button>
+                  {isLaptopCalibrated() && (
+                    <span className="chip ok">
+                      {calibCenter?.bounds?.eyeballCalibrated ? "Eyeball + Screen calibrated" : "Screen calibrated"}
+                      {calibCenter?.screenMeta?.width ? ` (${calibCenter.screenMeta.width}×${calibCenter.screenMeta.height})` : ""}
+                    </span>
+                  )}
                 </div>
-                {calibMsg && <p className="muted small" style={{ margin: 0, color: "var(--ok)" }}>{calibMsg}</p>}
               </div>
 
               <div className="stack" style={{ gap: 12 }}>
@@ -464,6 +377,13 @@ export default function Lobby() {
           </>
         )}
       </div>
+
+      <ScreenCalibrator
+        open={calibOpen}
+        videoEl={videoRef.current}
+        onClose={() => setCalibOpen(false)}
+        onSaved={(next) => setCalibCenter(next)}
+      />
     </div>
   );
 }
