@@ -28,7 +28,7 @@ export default function TestMode() {
         body: {
           role: "Fullstack QA Test",
           experience: "fresher",
-          rounds: ["hr"],
+          rounds: ["hr", "technical"],
           mode: "fixed",
           isTestMode: true,
         },
@@ -72,7 +72,7 @@ export default function TestMode() {
         <div className="card stack">
           <div className="round-title" style={{ marginTop: 0 }}>1. Voice + Proctoring Room</div>
           <p className="muted small" style={{ margin: 0 }}>
-            Launches a 3-question HR test room with live camera, eye/phone proctoring, live flagged events feed, and Whisper voice answers enabled together.
+            Launches an HR + Technical test room with live camera, eye/phone proctoring, live flagged events feed, and Whisper voice answers enabled together.
           </p>
           {user?.role === "candidate" ? (
             <button className="btn" onClick={launchVoiceProctorTest} disabled={busy}>

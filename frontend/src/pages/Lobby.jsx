@@ -4,7 +4,7 @@ import { api } from "../api";
 import VerityLogo from "../components/Logo";
 import DesktopRequired from "../components/DesktopRequired";
 import { useIsMobile } from "../utils/device";
-import { captureCompressedSnapshot } from "../utils/proctor";
+import { captureCompressedSnapshot, getSavedBaseline, sampleVideoGazeMetrics, saveBaseline } from "../utils/proctor";
 
 const ROUND_LABEL = { hr: "HR", technical: "Technical", behavioral: "Behavioral" };
 
@@ -27,6 +27,9 @@ export default function Lobby() {
   const [videoOk, setVideoOk] = useState(false);
   const [level, setLevel] = useState(0);
   const [baselinePhoto, setBaselinePhoto] = useState("");
+  const [calibCenter, setCalibCenter] = useState(() => getSavedBaseline());
+  const [calibBusy, setCalibBusy] = useState(false);
+  const [calibMsg, setCalibMsg] = useState("");
   const [agree, setAgree] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -88,8 +91,28 @@ export default function Lobby() {
       tick();
 
       setDevices("ok");
-      snapTimerRef.current = setTimeout(() => {
+      snapTimerRef.current = setTimeout(async () => {
         capturePhoto();
+        const centerPt = await sampleVideoGazeMetrics(videoRef.current).catch(() => null);
+        if (centerPt) {
+          const prev = getSavedBaseline();
+          const next = {
+            yaw: centerPt.yaw,
+            pitch: centerPt.pitch,
+            irisX: centerPt.irisX,
+            irisY: centerPt.irisY,
+            bounds: prev?.bounds || {
+              maxPitchDown: 0.06,
+              maxIrisDown: 0.13,
+              maxLookDown: 0.38,
+              maxYawSide: 0.12,
+              maxIrisSide: 0.15,
+              maxLookSide: 0.42,
+            },
+          };
+          saveBaseline(next);
+          setCalibCenter(next);
+        }
       }, 900);
     } catch {
       setVideoOk(false);
@@ -134,6 +157,64 @@ export default function Lobby() {
     checkDevices();
     return stopDevices;
   }, [isMobile, meta, checkDevices, stopDevices]);
+
+  async function calibrateScreenBound(kind) {
+    if (!videoRef.current || devices !== "ok") return;
+    setCalibBusy(true);
+    setCalibMsg("");
+    try {
+      const pt = await sampleVideoGazeMetrics(videoRef.current);
+      if (!pt) {
+        setCalibMsg("Keep your face centered and retry.");
+        return;
+      }
+      const curr = calibCenter || getSavedBaseline() || {
+        yaw: pt.yaw,
+        pitch: pt.pitch,
+        irisX: pt.irisX,
+        irisY: pt.irisY,
+      };
+      const prevBounds = curr.bounds || {
+        maxPitchDown: 0.06,
+        maxIrisDown: 0.13,
+        maxLookDown: 0.38,
+        maxYawSide: 0.12,
+        maxIrisSide: 0.15,
+        maxLookSide: 0.42,
+      };
+      let next = curr;
+      if (kind === "center") {
+        next = { yaw: pt.yaw, pitch: pt.pitch, irisX: pt.irisX, irisY: pt.irisY, bounds: prevBounds };
+        setCalibMsg("Center gaze saved.");
+      } else if (kind === "bottom") {
+        next = {
+          ...curr,
+          bounds: {
+            ...prevBounds,
+            maxPitchDown: Math.max(0.05, Number((pt.pitch - curr.pitch).toFixed(4))),
+            maxIrisDown: Math.max(0.1, Number((pt.irisY - curr.irisY).toFixed(4))),
+            maxLookDown: Math.max(0.32, Number(pt.lookDown.toFixed(4))),
+          },
+        };
+        setCalibMsg("Bottom screen edge calibrated — reading the bottom UI won't false-flag.");
+      } else if (kind === "side") {
+        next = {
+          ...curr,
+          bounds: {
+            ...prevBounds,
+            maxYawSide: Math.max(0.1, Number(Math.abs(pt.yaw - curr.yaw).toFixed(4))),
+            maxIrisSide: Math.max(0.12, Number(Math.abs(pt.irisX - curr.irisX).toFixed(4))),
+            maxLookSide: Math.max(0.36, Number(pt.lookSide.toFixed(4))),
+          },
+        };
+        setCalibMsg("Side screen edge calibrated.");
+      }
+      saveBaseline(next);
+      setCalibCenter(next);
+    } finally {
+      setCalibBusy(false);
+    }
+  }
 
   async function start() {
     if (devices !== "ok") {
@@ -258,11 +339,38 @@ export default function Lobby() {
                     Camera and microphone access are mandatory. Allow both in your browser bar and retry.
                   </div>
                 )}
-                <div>
+                <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
                   <button type="button" className="btn ghost small-btn" onClick={checkDevices}>
                     Re-check camera &amp; mic
                   </button>
+                  <button
+                    type="button"
+                    className="btn ghost small-btn"
+                    disabled={devices !== "ok" || calibBusy}
+                    onClick={() => calibrateScreenBound("center")}
+                  >
+                    Set Center
+                  </button>
+                  <button
+                    type="button"
+                    className="btn ghost small-btn"
+                    disabled={devices !== "ok" || calibBusy}
+                    onClick={() => calibrateScreenBound("bottom")}
+                    title="Look directly at this button near the bottom of your screen and click"
+                  >
+                    Calibrate Bottom Edge
+                  </button>
+                  <button
+                    type="button"
+                    className="btn ghost small-btn"
+                    disabled={devices !== "ok" || calibBusy}
+                    onClick={() => calibrateScreenBound("side")}
+                    title="Look toward the left/right edge of your screen and click"
+                  >
+                    Calibrate Side Edge
+                  </button>
                 </div>
+                {calibMsg && <p className="muted small" style={{ margin: 0, color: "var(--ok)" }}>{calibMsg}</p>}
               </div>
 
               <div className="stack" style={{ gap: 12 }}>

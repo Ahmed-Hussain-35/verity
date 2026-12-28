@@ -103,6 +103,7 @@ const roomView = (interview) => ({
   experience: interview.experience,
   mode: interview.mode,
   isPractice: Boolean(interview.isPractice),
+  isTestMode: Boolean(interview.isTestMode),
   status: interview.status,
   questions: interview.questions.map((q) => ({
     _id: q._id,

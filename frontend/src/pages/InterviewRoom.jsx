@@ -18,12 +18,12 @@ const ROUND_LABEL = {
 export default function InterviewRoom() {
   const { id } = useParams();
   const [searchParams] = useSearchParams();
-  const testMode = searchParams.get("test") === "1";
   const navigate = useNavigate();
   const { confirm, toast } = useUI();
   const isMobile = useIsMobile();
 
   const [interview, setInterview] = useState(null);
+  const testMode = searchParams.get("test") === "1" || Boolean(interview?.isTestMode);
   const [answer, setAnswer] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -776,7 +776,7 @@ export default function InterviewRoom() {
         completedRef.current = true;
         exitFullscreenSafe();
         await flushProctor().catch(() => {});
-        navigate(`/interview/${id}/report`, { replace: true });
+        navigate(`/interview/${id}/report${testMode ? "?test=1" : ""}`, { replace: true });
         return;
       }
       await load();

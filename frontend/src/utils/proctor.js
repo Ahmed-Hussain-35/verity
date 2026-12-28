@@ -24,6 +24,25 @@ export function saveBaseline(baseline) {
   } catch {}
 }
 
+export async function sampleVideoGazeMetrics(videoEl) {
+  if (!videoEl || videoEl.readyState < 2) return null;
+  const { faceLandmarker } = await loadModels();
+  const res = faceLandmarker.detectForVideo(videoEl, performance.now());
+  const face = res?.faceLandmarks?.[0];
+  if (!face) return null;
+  const m = eyeIrisMetrics(face);
+  if (!m) return null;
+  const bg = blendshapeGaze(res?.faceBlendshapes);
+  return {
+    yaw: m.yaw,
+    pitch: m.pitch,
+    irisX: m.irisX,
+    irisY: m.irisY,
+    lookDown: bg ? bg.lookDown : 0,
+    lookSide: bg ? Math.max(bg.lookLeft, bg.lookRight) : 0,
+  };
+}
+
 let visionPromise = null;
 async function loadModels() {
   if (!visionPromise) {
@@ -443,15 +462,40 @@ export async function startProctoring({
         const pred = predictGaze(feats, model);
         onFeatures?.(feats, pred);
 
+        const yawAbs = feats[0];
+        const pitchDown = feats[1];
+        const irisSide = feats[3];
+        const irisDown = feats[4];
+        const lookSide = feats[6];
+        const lookDown = feats[7];
+        const b = baseline?.bounds;
+
+        // Check personalized screen-bounds first so looking at the bottom or edges of your own display stays Centered
+        const insideCalibratedBounds = b
+          ? pitchDown <= (b.maxPitchDown ?? 0.08) + 0.035 &&
+            irisDown <= (b.maxIrisDown ?? 0.14) + 0.08 &&
+            lookDown <= (b.maxLookDown ?? 0.35) + 0.15 &&
+            yawAbs <= (b.maxYawSide ?? 0.12) + 0.045 &&
+            irisSide <= (b.maxIrisSide ?? 0.16) + 0.08 &&
+            lookSide <= (b.maxLookSide ?? 0.38) + 0.15
+          : pitchDown <= 0.055 && irisDown <= 0.12 && lookDown <= 0.36 && yawAbs <= 0.11 && irisSide <= 0.14 && lookSide <= 0.42;
+
+        const targetProbs = insideCalibratedBounds
+          ? { on_screen: 1, off_screen_side: 0, looking_down_lap: 0 }
+          : pred.probs;
+
         const alpha = 0.35;
         ema = {
-          on_screen: ema.on_screen * (1 - alpha) + pred.probs.on_screen * alpha,
-          off_screen_side: ema.off_screen_side * (1 - alpha) + pred.probs.off_screen_side * alpha,
-          looking_down_lap: ema.looking_down_lap * (1 - alpha) + pred.probs.looking_down_lap * alpha,
+          on_screen: ema.on_screen * (1 - alpha) + targetProbs.on_screen * alpha,
+          off_screen_side: ema.off_screen_side * (1 - alpha) + targetProbs.off_screen_side * alpha,
+          looking_down_lap: ema.looking_down_lap * (1 - alpha) + targetProbs.looking_down_lap * alpha,
         };
 
-        const isDown = ema.looking_down_lap >= 0.7;
-        const isSide = ema.off_screen_side >= 0.7;
+        const downGate = b ? (pitchDown > (b.maxPitchDown ?? 0.08) + 0.04 || irisDown > (b.maxIrisDown ?? 0.14) + 0.09) : true;
+        const sideGate = b ? (yawAbs > (b.maxYawSide ?? 0.12) + 0.05 || irisSide > (b.maxIrisSide ?? 0.16) + 0.09) : true;
+
+        const isDown = !insideCalibratedBounds && downGate && ema.looking_down_lap >= 0.78;
+        const isSide = !insideCalibratedBounds && sideGate && ema.off_screen_side >= 0.76;
         emitGaze(
           isDown
             ? `Looking down (${Math.round(ema.looking_down_lap * 100)}%)`
