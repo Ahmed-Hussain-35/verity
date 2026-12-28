@@ -42,6 +42,7 @@ const interviewSchema = new mongoose.Schema(
     },
     status: { type: String, enum: ["created", "in_progress", "completed"], default: "created" },
     isPractice: { type: Boolean, default: false },
+    isTestMode: { type: Boolean, default: false },
     hiddenForCandidate: { type: Boolean, default: false },
     terminationReason: { type: String, default: "" },
     liveState: {

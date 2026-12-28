@@ -231,14 +231,14 @@ export default function InterviewRoom() {
           method: "POST",
           body: reason ? { reason } : undefined,
         });
-        navigate(`/interview/${id}/report`, { replace: true });
+        navigate(`/interview/${id}/report${testMode ? "?test=1" : ""}`, { replace: true });
       } catch (err) {
         completedRef.current = false;
         setError(err.message);
         setBusy(false);
       }
     },
-    [exitFullscreenSafe, flushProctor, id, navigate, releaseMic]
+    [exitFullscreenSafe, flushProctor, id, navigate, releaseMic, testMode]
   );
 
   const registerEscapeViolation = useCallback(
@@ -449,7 +449,7 @@ export default function InterviewRoom() {
           exitFullscreenSafe();
           releaseMic();
           await flushProctor().catch(() => {});
-          navigate(`/interview/${id}/report`, { replace: true });
+          navigate(`/interview/${id}/report${testMode ? "?test=1" : ""}`, { replace: true });
           return;
         }
         await load();
@@ -462,7 +462,7 @@ export default function InterviewRoom() {
         setBusy(false);
       }
     },
-    [id, exitFullscreenSafe, flushProctor, load, navigate, releaseMic, toast]
+    [id, exitFullscreenSafe, flushProctor, load, navigate, releaseMic, testMode, toast]
   );
 
   useEffect(() => {

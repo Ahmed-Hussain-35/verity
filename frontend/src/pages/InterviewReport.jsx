@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { api } from "../api";
 import VerityLogo from "../components/Logo";
+import { buildZipBlob, dataUrlToBytes } from "../utils/zip";
 
 const ROUND_LABEL = {
   hr: "HR round",
@@ -16,6 +17,7 @@ const scoreOf = (q) =>
 export default function InterviewReport() {
   const { id } = useParams();
   const [interview, setInterview] = useState(null);
+  const [zoomPhoto, setZoomPhoto] = useState(null);
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -259,6 +261,156 @@ export default function InterviewReport() {
             })}
           </div>
         </>
+      )}
+
+      {interview.proctoring?.enabled && (
+        <div className="card glass-card stack">
+          <div className="round-title" style={{ marginTop: 0 }}>
+            Integrity &amp; Proctoring Report {interview.isTestMode ? "(Test Mode)" : ""}
+          </div>
+          <div className="chips" style={{ margin: 0 }}>
+            <span
+              className={`chip ${
+                interview.proctoring.riskScore >= 50
+                  ? "warn"
+                  : interview.proctoring.riskScore >= 20
+                  ? "accent"
+                  : "ok"
+              }`}
+            >
+              Risk score: {interview.proctoring.riskScore ?? 0} / 100
+            </span>
+            <span className="chip">
+              {interview.proctoring.calibrated ? "Calibrated" : "Uncalibrated"}
+            </span>
+          </div>
+
+          <div className="stat-grid">
+            <div className="stat-box">
+              <div className="muted small" style={{ margin: 0 }}>Looking away</div>
+              <div className="stat-val">{interview.proctoring.summary?.lookingAwayCount ?? 0}</div>
+            </div>
+            <div className="stat-box">
+              <div className="muted small" style={{ margin: 0 }}>Tab switches</div>
+              <div className="stat-val">{interview.proctoring.summary?.tabSwitchCount ?? 0}</div>
+            </div>
+            <div className="stat-box">
+              <div className="muted small" style={{ margin: 0 }}>No / multi face</div>
+              <div className="stat-val">
+                {(interview.proctoring.summary?.noFaceCount ?? 0) +
+                  (interview.proctoring.summary?.multiFaceCount ?? 0)}
+              </div>
+            </div>
+            <div className="stat-box">
+              <div className="muted small" style={{ margin: 0 }}>Phone alerts</div>
+              <div className="stat-val">{interview.proctoring.summary?.phoneCount ?? 0}</div>
+            </div>
+            <div className="stat-box">
+              <div className="muted small" style={{ margin: 0 }}>Escape attempts</div>
+              <div className="stat-val">{interview.proctoring.summary?.lockdownAttemptCount ?? 0}</div>
+            </div>
+          </div>
+
+          {interview.terminationReason === "violation_limit" && (
+            <div className="error" style={{ marginBottom: 0 }}>
+              Session auto-terminated after reaching 3 lockdown / focus-loss violations.
+            </div>
+          )}
+
+          {(interview.proctoring.snapshots || []).length > 0 && (
+            <div className="stack" style={{ gap: 10 }}>
+              <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
+                <div className="round-title" style={{ margin: 0 }}>
+                  Integrity Photos ({interview.proctoring.snapshots.length})
+                </div>
+                <button
+                  type="button"
+                  className="btn ghost small-btn"
+                  onClick={() => {
+                    const files = interview.proctoring.snapshots.map((s, idx) => ({
+                      name: `${String(idx).padStart(2, "0")}-${s.kind}.jpg`,
+                      data: dataUrlToBytes(s.image),
+                    }));
+                    files.push({
+                      name: "integrity-summary.txt",
+                      data: `Session: ${interview.role}\nRisk Score: ${interview.proctoring.riskScore ?? 0}/100\nSnapshots: ${interview.proctoring.snapshots.length}\n`,
+                    });
+                    const blob = buildZipBlob(files);
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement("a");
+                    a.href = url;
+                    a.download = `test-integrity-${interview._id}.zip`;
+                    document.body.appendChild(a);
+                    a.click();
+                    a.remove();
+                    setTimeout(() => URL.revokeObjectURL(url), 5000);
+                  }}
+                >
+                  Download Snapshots (.zip)
+                </button>
+              </div>
+              <div className="snapshot-grid">
+                {interview.proctoring.snapshots.map((s, idx) => (
+                  <button
+                    type="button"
+                    key={idx}
+                    className="snapshot-card"
+                    onClick={() => setZoomPhoto(s)}
+                  >
+                    <img src={s.image} alt={s.kind} />
+                    <div className="snapshot-meta">
+                      <span>{s.kind === "baseline" ? "Reference" : "Random check"}</span>
+                      <span>{s.at ? new Date(s.at).toLocaleTimeString() : ""}</span>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {(interview.proctoring.events || []).length > 0 ? (
+            <div className="stack">
+              {interview.proctoring.events.map((ev, idx) => (
+                <div className="list-item" key={idx}>
+                  <span>
+                    <strong>{ev.type.replace(/_/g, " ")}</strong>
+                    {ev.detail ? ` — ${ev.detail}` : ""}
+                    {ev.durationSec > 0 ? ` (${ev.durationSec}s)` : ""}
+                  </span>
+                  <span className="muted small" style={{ margin: 0 }}>
+                    {ev.at ? new Date(ev.at).toLocaleTimeString() : ""}
+                  </span>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="ok-box" style={{ margin: 0 }}>No integrity flags recorded.</p>
+          )}
+        </div>
+      )}
+
+      {zoomPhoto && (
+        <div className="modal-back" onClick={() => setZoomPhoto(null)}>
+          <div className="modal stack" onClick={(e) => e.stopPropagation()}>
+            <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
+              <h3 style={{ margin: 0 }}>
+                {zoomPhoto.kind === "baseline" ? "Reference Photo" : "Integrity Snapshot"}
+              </h3>
+              <button type="button" className="btn ghost small-btn" onClick={() => setZoomPhoto(null)}>
+                Close
+              </button>
+            </div>
+            <img
+              src={zoomPhoto.image}
+              alt={zoomPhoto.kind}
+              style={{ width: "100%", borderRadius: 12, transform: "scaleX(-1)" }}
+            />
+            <div className="muted small">
+              {zoomPhoto.detail || ""}
+              {zoomPhoto.at ? ` · ${new Date(zoomPhoto.at).toLocaleString()}` : ""}
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

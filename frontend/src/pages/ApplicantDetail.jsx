@@ -66,7 +66,7 @@ export default function ApplicantDetail() {
         })
         .catch((e) => active && setError(e.message));
     loadReview();
-    const timer = setInterval(loadReview, 10000);
+    const timer = setInterval(loadReview, 6000);
     return () => {
       active = false;
       clearInterval(timer);
@@ -210,12 +210,18 @@ export default function ApplicantDetail() {
             <div className="chips" style={{ margin: "10px 0 0" }}>
               <span className={`chip ${st.cls}`}>{st.label}</span>
               {iv?.status === "in_progress" && iv?.liveState?.active && (
-                <span className="chip ok">
+                <button
+                  type="button"
+                  className="chip ok"
+                  style={{ cursor: "pointer" }}
+                  onClick={() => setTab("integrity")}
+                  title="Jump to live integrity snapshots"
+                >
                   <span className="status-dot dot-ok" />
                   LIVE NOW · Q{iv.liveState.currentQuestionIndex || 1}/{iv.liveState.totalQuestions || iv.questions?.length || 0}
                   {iv.liveState.currentRound ? ` (${iv.liveState.currentRound})` : ""}
                   {iv.liveState.cameraOk ? " · Cam ON" : " · Cam OFF"}
-                </span>
+                </button>
               )}
               {ivSum?.verdict && (
                 <span className={`chip ${VERDICT_CLS[ivSum.verdict] || ""}`}>{ivSum.verdict}</span>
@@ -522,8 +528,16 @@ export default function ApplicantDetail() {
               {(iv.proctoring.snapshots || []).length > 0 && (
                 <div className="stack" style={{ gap: 10 }}>
                   <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
-                    <div className="round-title" style={{ margin: 0 }}>
-                      Integrity Photos ({iv.proctoring.snapshots.length})
+                    <div className="row" style={{ alignItems: "center", gap: 10 }}>
+                      <div className="round-title" style={{ margin: 0 }}>
+                        Integrity Photos ({iv.proctoring.snapshots.length})
+                      </div>
+                      {iv.status === "in_progress" && iv.liveState?.active && (
+                        <span className="chip ok">
+                          <span className="status-dot dot-ok" />
+                          Streaming live until interview ends
+                        </span>
+                      )}
                     </div>
                     <button
                       type="button"

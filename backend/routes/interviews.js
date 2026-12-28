@@ -205,7 +205,7 @@ function extraHint(round, d) {
 
 router.get("/", async (req, res) => {
   const list = await Interview.find(visibleToCandidate(req.user.id))
-    .select("role experience mode status config isPractice job createdAt")
+    .select("role experience mode status config isPractice isTestMode job createdAt")
     .populate("job", "showCandidateReport")
     .sort({ createdAt: -1 })
     .lean();
@@ -260,6 +260,7 @@ router.post("/practice", requireRole("candidate"), practiceLimit, async (req, re
       topics,
       mode,
       isPractice: true,
+      isTestMode: Boolean(b.isTestMode),
       config: rounds,
       questions,
     });
@@ -349,7 +350,10 @@ router.get("/:id", async (req, res) => {
         });
       }
       const out = interview.toObject();
-      delete out.proctoring;
+      // Only explicit Test Mode sessions expose proctoring integrity & snapshots to the tester
+      if (!(interview.isPractice && interview.isTestMode)) {
+        delete out.proctoring;
+      }
       // Ideal answers & missed points are strictly for recruiters
       out.questions = (out.questions || []).map(({ idealAnswer, missedPoints, ...q }) => q);
       return res.json(out);
@@ -399,19 +403,24 @@ router.post("/:id/proctor", requireRole("candidate"), async (req, res) => {
     if (snapshot && typeof snapshot.image === "string") {
       const img = snapshot.image;
       const validImg = img.startsWith("data:image/jpeg;base64,") && img.length <= 65000;
-      const snaps = interview.proctoring.snapshots || [];
-      if (validImg && snaps.length < 10) {
+      if (validImg) {
         const kind = ["baseline", "random", "flag"].includes(snapshot.kind) ? snapshot.kind : "random";
+        let snaps = interview.proctoring.snapshots || [];
         if (kind === "baseline") {
-          // Replace any earlier baseline photo if candidate retook it in Lobby
-          interview.proctoring.snapshots = snaps.filter((s) => s.kind !== "baseline");
+          snaps = snaps.filter((s) => s.kind !== "baseline");
+        } else if (snaps.length >= 24) {
+          // Keep baseline intact and evict the oldest non-baseline capture so live stream stays fresh
+          const dropIdx = snaps.findIndex((s) => s.kind !== "baseline");
+          if (dropIdx >= 0) snaps.splice(dropIdx, 1);
+          else snaps.shift();
         }
-        interview.proctoring.snapshots.push({
+        snaps.push({
           kind,
           at: new Date(),
           detail: String(snapshot.detail || "").slice(0, 120),
           image: img,
         });
+        interview.proctoring.snapshots = snaps;
       }
     }
 

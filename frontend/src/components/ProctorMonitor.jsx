@@ -52,12 +52,14 @@ const ProctorMonitor = memo(function ProctorMonitor({
       else fn?.();
     });
 
-    // Random interval compressed photo checks (25-45s, up to 7 photos per session)
-    const scheduleNextSnap = () => {
-      const delayMs = 25000 + Math.round(Math.random() * 20000);
+    // Continuous random compressed photo checks until interview ends (first in 8-12s, then every 18-32s, max 24)
+    const scheduleNextSnap = (first = false) => {
+      const delayMs = first
+        ? 8000 + Math.round(Math.random() * 4000)
+        : 18000 + Math.round(Math.random() * 14000);
       snapTimerRef.current = setTimeout(() => {
         if (!active) return;
-        if (snapCountRef.current < 7) {
+        if (snapCountRef.current < 24) {
           const img = captureCompressedSnapshot(videoRef.current, 320, 0.48);
           if (img) {
             snapCountRef.current += 1;
@@ -67,11 +69,11 @@ const ProctorMonitor = memo(function ProctorMonitor({
               image: img,
             });
           }
-          scheduleNextSnap();
+          scheduleNextSnap(false);
         }
       }, delayMs);
     };
-    if (onSnapshot) scheduleNextSnap();
+    if (onSnapshot) scheduleNextSnap(true);
 
     return () => {
       active = false;

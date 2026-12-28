@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { api } from "../api";
 import { useAuth } from "../AuthContext";
@@ -12,6 +12,13 @@ export default function TestMode() {
 
   const [busy, setBusy] = useState(false);
   const [health, setHealth] = useState(null);
+  const [recentTests, setRecentTests] = useState([]);
+
+  useEffect(() => {
+    api("/api/interviews")
+      .then((list) => setRecentTests((list || []).filter((i) => i.isTestMode).slice(0, 6)))
+      .catch(() => {});
+  }, []);
 
   async function launchVoiceProctorTest() {
     setBusy(true);
@@ -23,6 +30,7 @@ export default function TestMode() {
           experience: "fresher",
           rounds: ["hr"],
           mode: "fixed",
+          isTestMode: true,
         },
       });
       navigate(`/lobby/interview/${iv._id}?test=1`);
@@ -108,6 +116,28 @@ export default function TestMode() {
           </div>
         )}
       </div>
+
+      {recentTests.length > 0 && (
+        <div className="card stack">
+          <div className="round-title" style={{ marginTop: 0 }}>4. Recent Test Mode Integrity Reports</div>
+          {recentTests.map((t) => (
+            <div className="history-row" key={t._id}>
+              <div>
+                <strong>{t.role}</strong>
+                <div className="muted small">
+                  {new Date(t.createdAt).toLocaleString()} · {t.status}
+                </div>
+              </div>
+              <Link
+                className="btn ghost small-btn"
+                to={t.status === "completed" ? `/interview/${t._id}/report?test=1` : `/lobby/interview/${t._id}?test=1`}
+              >
+                {t.status === "completed" ? "Open Integrity & Report →" : "Resume Test →"}
+              </Link>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
