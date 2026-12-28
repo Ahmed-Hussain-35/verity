@@ -57,7 +57,7 @@ export default function JobPublic() {
     }
     if (user.role !== "candidate") {
       return (
-        <Link className="btn ghost" style={{ width: "100%" }} to="/">
+        <Link className="btn ghost" style={{ width: "100%" }} to="/dashboard">
           Manage in recruiter dashboard
         </Link>
       );

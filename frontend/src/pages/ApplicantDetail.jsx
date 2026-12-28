@@ -176,7 +176,7 @@ export default function ApplicantDetail() {
       <div className="page">
         <Topbar />
         <div className="error">{error}</div>
-        <Link className="btn ghost" to="/">Back to home</Link>
+        <Link className="btn ghost" to="/dashboard">Back to dashboard</Link>
       </div>
     );
   }

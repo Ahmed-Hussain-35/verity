@@ -70,7 +70,7 @@ export default function Applicants() {
       <div className="page">
         <Topbar />
         <div className="error">{error}</div>
-        <Link className="btn ghost" to="/">Back to jobs</Link>
+        <Link className="btn ghost" to="/dashboard">Back to jobs</Link>
       </div>
     );
   }
@@ -95,7 +95,7 @@ export default function Applicants() {
       <div className="card">
         <div className="row" style={{ justifyContent: "space-between", alignItems: "flex-start" }}>
           <div>
-            <Link className="muted small" to="/">← Back to job postings</Link>
+            <Link className="muted small" to="/dashboard">← Back to job postings</Link>
             <h2 style={{ margin: "6px 0 4px" }}>{job.title}</h2>
             <div className="muted">
               {job.company} · {job.location} · cutoff {job.atsCutoff}%

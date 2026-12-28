@@ -365,7 +365,7 @@ export default function Profile() {
                   <div className="round-title" style={{ margin: 0 }}>Interview History</div>
                   <div className="muted small">{history.length} interviews completed</div>
                 </div>
-                <Link className="btn small-btn" to="/">Practice New Interview</Link>
+                <Link className="btn small-btn" to="/dashboard">Practice New Interview</Link>
               </div>
               {history.length === 0 ? (
                 <p className="muted small" style={{ margin: 0 }}>No interviews recorded yet.</p>

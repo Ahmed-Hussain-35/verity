@@ -31,7 +31,7 @@ export default function App() {
 
   const guard = (el, role, title) => {
     if (!user) return <Navigate to="/login" />;
-    if (role && user.role !== role) return <Navigate to="/" />;
+    if (role && user.role !== role) return <Navigate to="/dashboard" />;
     return isolate(el, title);
   };
 
@@ -39,10 +39,11 @@ export default function App() {
 
   return (
     <Routes>
-      <Route path="/login" element={user ? <Navigate to="/" /> : isolate(<Auth />, "Sign in")} />
+      <Route path="/login" element={user ? <Navigate to="/dashboard" /> : isolate(<Auth />, "Sign in")} />
       <Route path="/forgot-password" element={isolate(<ForgotPassword />, "Reset password")} />
       <Route path="/reset-password" element={isolate(<ResetPassword />, "Reset password")} />
-      <Route path="/" element={isolate(user ? <Home /> : <Landing />, "Home")} />
+      <Route path="/" element={isolate(<Landing />, "Home")} />
+      <Route path="/dashboard" element={guard(<Home />, null, "Dashboard")} />
       <Route path="/platform" element={isolate(<Platform />, "Platform")} />
       <Route path="/roles" element={isolate(<OpenRoles />, "Open Roles")} />
       <Route path="/faq" element={isolate(<FaqPage />, "FAQ")} />

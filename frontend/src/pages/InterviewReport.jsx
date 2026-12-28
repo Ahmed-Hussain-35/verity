@@ -52,7 +52,7 @@ export default function InterviewReport() {
             <VerityLogo size={26} />
             <span className="brand">Verity</span>
           </Link>
-          <Link className="btn ghost small-btn" to="/">← Back to dashboard</Link>
+          <Link className="btn ghost small-btn" to="/dashboard">← Back to dashboard</Link>
         </header>
         <div className="card glass-card stack">
           <div className="round-title" style={{ marginTop: 0 }}>Interview submitted</div>
@@ -146,7 +146,7 @@ export default function InterviewReport() {
           <button type="button" className="btn small-btn" onClick={exportCsv} disabled={!answered.length}>
             Export as CSV
           </button>
-          <Link className="btn ghost small-btn" to="/">← Dashboard</Link>
+          <Link className="btn ghost small-btn" to="/dashboard">← Dashboard</Link>
         </div>
       </header>
 

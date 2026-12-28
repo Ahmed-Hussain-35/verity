@@ -269,7 +269,7 @@ export default function Lobby() {
     return (
       <div className="page">
         <div className="error">{error}</div>
-        <Link className="btn ghost" to="/">Back to home</Link>
+        <Link className="btn ghost" to="/dashboard">Back to dashboard</Link>
       </div>
     );
   if (!meta) return <p className="muted center">Loading setup...</p>;
@@ -281,7 +281,7 @@ export default function Lobby() {
           <VerityLogo size={26} />
           <span className="brand">Verity</span>
         </span>
-        <Link className="btn ghost small-btn" to="/">← Back to dashboard</Link>
+        <Link className="btn ghost small-btn" to="/dashboard">← Back to dashboard</Link>
       </header>
 
       <div className="card glass-card instructions-modal stack">

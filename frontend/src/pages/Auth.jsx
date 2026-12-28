@@ -4,7 +4,7 @@ import AuthPanel from "../components/AuthPanel";
 
 export default function Auth() {
   const [params] = useSearchParams();
-  const nextPath = params.get("next") || "/";
+  const nextPath = params.get("next") || "/dashboard";
   const mode = params.get("mode") === "register" ? "register" : "login";
 
   return (

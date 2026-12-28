@@ -52,7 +52,7 @@ export default function Topbar() {
           )}
         </form>
 
-        <Link className={`btn ghost small-btn ${pathname === "/" ? "nav-active" : ""}`} to="/">
+        <Link className={`btn ghost small-btn ${pathname === "/dashboard" ? "nav-active" : ""}`} to="/dashboard">
           Dashboard
         </Link>
         <Link className={`btn ghost small-btn ${pathname === "/roles" ? "nav-active" : ""}`} to="/roles">
@@ -109,7 +109,7 @@ export default function Topbar() {
             />
             <button type="submit" className="nav-code-go">Go</button>
           </form>
-          <Link to="/" onClick={() => setMenuOpen(false)}>Dashboard</Link>
+          <Link to="/dashboard" onClick={() => setMenuOpen(false)}>Dashboard</Link>
           <Link to="/roles" onClick={() => setMenuOpen(false)}>Open Roles</Link>
           <Link to="/proctor-lab" onClick={() => setMenuOpen(false)}>Calibrate</Link>
           <Link to="/test-mode" onClick={() => setMenuOpen(false)}>Test Mode</Link>

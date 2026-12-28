@@ -64,7 +64,7 @@ export default function TestMode() {
               Temporary shortcuts to test voice, proctoring, calibration, and backend health without posting jobs.
             </p>
           </div>
-          <Link className="btn ghost small-btn" to="/">Back to dashboard</Link>
+          <Link className="btn ghost small-btn" to="/dashboard">Back to dashboard</Link>
         </div>
       </div>
 

@@ -4,7 +4,7 @@ import { useAuth } from "../AuthContext";
 
 const GOOGLE_CLIENT_ID = import.meta.env.VITE_GOOGLE_CLIENT_ID;
 
-export default function AuthPanel({ initialMode = "login", nextPath = "/", showBrand = false }) {
+export default function AuthPanel({ initialMode = "login", nextPath = "/dashboard", showBrand = false }) {
   const { authenticate, googleLogin } = useAuth();
   const navigate = useNavigate();
   const [mode, setMode] = useState(initialMode === "register" ? "register" : "login");

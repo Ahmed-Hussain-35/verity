@@ -82,7 +82,7 @@ export default function PublicNav() {
 
           {user ? (
             <>
-              <Link className="btn ghost small-btn" to="/">Dashboard</Link>
+              <Link className="btn ghost small-btn" to="/dashboard">Dashboard</Link>
               <Link className="btn ghost small-btn" to="/profile">Profile</Link>
               <button type="button" className="btn small-btn" onClick={logout}>Log out</button>
             </>
@@ -139,7 +139,7 @@ export default function PublicNav() {
           <div className="mobile-drawer-actions" onClick={() => setMenuOpen(false)}>
             {user ? (
               <>
-                <Link className="btn small-btn" to="/">Dashboard</Link>
+                <Link className="btn small-btn" to="/dashboard">Dashboard</Link>
                 <Link className="btn ghost small-btn" to="/profile">Profile</Link>
                 <button type="button" className="btn ghost small-btn" onClick={logout}>Log out</button>
               </>

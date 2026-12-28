@@ -12,7 +12,7 @@ export default function DesktopRequired({ title = "Desktop or laptop required fo
           You can browse open roles, update your profile, and submit applications directly from your phone. Live AI interviews require fullscreen mode and webcam calibration on a desktop or laptop computer.
         </p>
         <div className="actions" style={{ justifyContent: "center", marginTop: 8 }}>
-          <Link className="btn" to="/">Back to dashboard</Link>
+          <Link className="btn" to="/dashboard">Back to dashboard</Link>
           <Link className="btn ghost" to="/roles">Browse open roles</Link>
         </div>
       </div>
