@@ -63,6 +63,10 @@ LR = float(os.environ.get("PROCTOR_LR", "4e-4"))
 
 COLUMBIA_DIR = os.environ.get("COLUMBIA_DIR", "")
 COLUMBIA_ZIP = os.environ.get("COLUMBIA_ZIP", "")
+_DEFAULT_DRIVE_DIR = "/content/drive/MyDrive/verity_proctor" if os.path.isdir("/content/drive/MyDrive") else "."
+SAVE_DIR = os.environ.get("SAVE_DIR", _DEFAULT_DRIVE_DIR)
+CACHE_PATH = os.environ.get("CACHE_PATH", os.path.join(SAVE_DIR, "columbia_crops_cache.npz"))
+CKPT_PATH = os.environ.get("CKPT_PATH", os.path.join(SAVE_DIR, "verity_proctor_ckpt.pt"))
 OUT_ONNX = os.environ.get("OUT_ONNX", "./verity_proctor_cnn.onnx")
 OUT_META = os.environ.get("OUT_META", "./verity_proctor_meta.json")
 
@@ -387,20 +391,22 @@ def export_onnx_and_verify(net, onnx_path):
 
 def main():
     seed_everything(42)
+    os.makedirs(SAVE_DIR, exist_ok=True)
     columbia_dir = COLUMBIA_DIR
     zip_path = COLUMBIA_ZIP or (columbia_dir if columbia_dir and os.path.isfile(columbia_dir) and columbia_dir.lower().endswith(".zip") else "")
-    if zip_path and os.path.isfile(zip_path):
-        import zipfile
-        extract_dir = "/content/columbia_gaze_extracted" if os.path.isdir("/content") else "./columbia_gaze_extracted"
-        if not os.path.isdir(extract_dir) or not os.listdir(extract_dir):
-            print(f"[zip] Extracting {zip_path} -> {extract_dir} ...")
-            with zipfile.ZipFile(zip_path, "r") as zf:
-                zf.extractall(extract_dir)
-        columbia_dir = extract_dir
-    if not columbia_dir or not os.path.isdir(columbia_dir):
-        raise SystemExit("Set COLUMBIA_DIR (folder) or COLUMBIA_ZIP (.zip path) before running.")
+    if not os.path.exists(CACHE_PATH):
+        if zip_path and os.path.isfile(zip_path):
+            import zipfile
+            extract_dir = "/content/columbia_gaze_extracted" if os.path.isdir("/content") else "./columbia_gaze_extracted"
+            if not os.path.isdir(extract_dir) or not os.listdir(extract_dir):
+                print(f"[zip] Extracting {zip_path} -> {extract_dir} ...", flush=True)
+                with zipfile.ZipFile(zip_path, "r") as zf:
+                    zf.extractall(extract_dir)
+            columbia_dir = extract_dir
+        if not columbia_dir or not os.path.isdir(columbia_dir):
+            raise SystemExit("Set COLUMBIA_DIR (folder) or COLUMBIA_ZIP (.zip path) before running.")
 
-    curr, base, labels, subjects = load_columbia_pairs(columbia_dir)
+    curr, base, labels, subjects = load_columbia_pairs(columbia_dir, cache_path=CACHE_PATH)
     if len(labels) < 100:
         raise SystemExit(f"Insufficient aligned samples ({len(labels)}). Check COLUMBIA_DIR path.")
 
@@ -417,11 +423,14 @@ def main():
 
     tr_ds = PairedGazeDataset(X_tr_c, X_tr_b, y_tr, train=True)
     va_ds = PairedGazeDataset(X_va_c, X_va_b, y_va, train=False)
-    tr_loader = DataLoader(tr_ds, batch_size=BATCH_SIZE, shuffle=True, num_workers=2, pin_memory=True)
-    va_loader = DataLoader(va_ds, batch_size=BATCH_SIZE, shuffle=False, num_workers=2, pin_memory=True)
+    use_cuda = torch.cuda.is_available()
+    tr_loader = DataLoader(tr_ds, batch_size=BATCH_SIZE, shuffle=True, num_workers=2, pin_memory=use_cuda)
+    va_loader = DataLoader(va_ds, batch_size=BATCH_SIZE, shuffle=False, num_workers=2, pin_memory=use_cuda)
 
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    print(f"Training Paired MobileNetV3-Small on {device}...")
+    device = torch.device("cuda" if use_cuda else "cpu")
+    print(f"Training Paired MobileNetV3-Small on {device} (saving cache/checkpoints to {SAVE_DIR})...")
+    if not use_cuda:
+        print("WARNING: Running on CPU! In Colab go to Runtime -> Change runtime type -> T4 GPU to train ~20x faster.", flush=True)
     net = build_paired_mobilenet_v3(num_classes=len(CLASSES)).to(device)
 
     counts = np.bincount(y_tr, minlength=len(CLASSES)).astype(np.float32)
@@ -430,11 +439,26 @@ def main():
     optimizer = torch.optim.AdamW(net.parameters(), lr=LR, weight_decay=2e-4)
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=EPOCHS)
 
+    start_ep = 1
     best_f1 = -1.0
     best_state = None
     best_stats = None
 
-    for ep in range(1, EPOCHS + 1):
+    if os.path.exists(CKPT_PATH):
+        try:
+            ckpt = torch.load(CKPT_PATH, map_location="cpu", weights_only=False)
+            net.load_state_dict(ckpt["model"])
+            optimizer.load_state_dict(ckpt["optimizer"])
+            scheduler.load_state_dict(ckpt["scheduler"])
+            start_ep = int(ckpt["epoch"]) + 1
+            best_f1 = float(ckpt["best_f1"])
+            best_state = ckpt["best_state"]
+            best_stats = ckpt["best_stats"]
+            print(f"[resume] Loaded checkpoint at epoch {ckpt['epoch']}/{EPOCHS} (best Macro-F1={best_f1:.3f})", flush=True)
+        except Exception as exc:
+            print(f"[resume] Ignored incompatible checkpoint ({exc}); starting fresh.", flush=True)
+
+    for ep in range(start_ep, EPOCHS + 1):
         net.train()
         total_loss = 0.0
         for x, y in tr_loader:
@@ -447,11 +471,24 @@ def main():
         scheduler.step()
 
         acc, macro_f1, cm = evaluate(net, va_loader, device)
-        print(f"Epoch {ep:02d}/{EPOCHS} | loss={total_loss / len(y_tr):.4f} | unseen_val_acc={acc:.3f} | macro_f1={macro_f1:.3f}")
+        print(f"Epoch {ep:02d}/{EPOCHS} | loss={total_loss / len(y_tr):.4f} | unseen_val_acc={acc:.3f} | macro_f1={macro_f1:.3f}", flush=True)
         if macro_f1 >= best_f1:
             best_f1 = macro_f1
             best_state = {k: v.cpu().clone() for k, v in net.state_dict().items()}
             best_stats = (acc, macro_f1, cm)
+
+        torch.save(
+            {
+                "epoch": ep,
+                "model": {k: v.cpu() for k, v in net.state_dict().items()},
+                "optimizer": optimizer.state_dict(),
+                "scheduler": scheduler.state_dict(),
+                "best_f1": best_f1,
+                "best_state": best_state,
+                "best_stats": best_stats,
+            },
+            CKPT_PATH,
+        )
 
     net.load_state_dict(best_state)
     acc, macro_f1, cm = best_stats
@@ -480,6 +517,12 @@ def main():
     with open(OUT_META, "w", encoding="utf-8") as f:
         json.dump(meta, f, indent=2)
     print(f"Saved model metadata -> {OUT_META}")
+
+    if os.path.abspath(SAVE_DIR) != os.path.abspath("."):
+        import shutil
+        shutil.copy2(OUT_ONNX, os.path.join(SAVE_DIR, os.path.basename(OUT_ONNX)))
+        shutil.copy2(OUT_META, os.path.join(SAVE_DIR, os.path.basename(OUT_META)))
+        print(f"Backed up ONNX & meta to Drive -> {SAVE_DIR}")
 
 
 if __name__ == "__main__":
