@@ -62,11 +62,20 @@ export default function ScreenCalibrator({ open, videoEl, onClose, onSaved }) {
   }, [open]);
 
   useEffect(() => {
-    if (!open || !previewRef.current || !videoEl?.srcObject) return;
-    if (previewRef.current.srcObject !== videoEl.srcObject) {
-      previewRef.current.srcObject = videoEl.srcObject;
-      previewRef.current.play().catch(() => {});
-    }
+    if (!open || !previewRef.current) return;
+    const attach = () => {
+      if (previewRef.current && videoEl?.srcObject && previewRef.current.srcObject !== videoEl.srcObject) {
+        previewRef.current.srcObject = videoEl.srcObject;
+        previewRef.current.play().catch(() => {});
+        return true;
+      }
+      return Boolean(previewRef.current?.srcObject);
+    };
+    if (attach()) return;
+    const poll = setInterval(() => {
+      if (attach()) clearInterval(poll);
+    }, 100);
+    return () => clearInterval(poll);
   }, [open, videoEl]);
 
   if (!open) return null;

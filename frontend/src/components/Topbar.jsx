@@ -17,6 +17,8 @@ export default function Topbar() {
   const [updatesLoading, setUpdatesLoading] = useState(false);
   const [updateApps, setUpdateApps] = useState([]);
   const bellWrapRef = useRef(null);
+  const updatesOpenRef = useRef(false);
+  updatesOpenRef.current = updatesOpen;
 
   useEffect(() => {
     if (user?.role !== "candidate") return;
@@ -29,7 +31,7 @@ export default function Topbar() {
         .catch(() => {});
     const onUpdatesChanged = () => {
       loadUnread();
-      if (updatesOpen) loadUpdatesList();
+      if (updatesOpenRef.current) loadUpdatesList();
     };
     loadUnread();
     const timer = setInterval(loadUnread, 15000);
@@ -39,7 +41,7 @@ export default function Topbar() {
       clearInterval(timer);
       window.removeEventListener("verity-updates-changed", onUpdatesChanged);
     };
-  }, [user?.role, pathname, updatesOpen]);
+  }, [user?.role, pathname]);
 
   useEffect(() => {
     if (!updatesOpen) return;

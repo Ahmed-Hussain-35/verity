@@ -525,7 +525,8 @@ router.post("/:id/proctor", requireRole("candidate"), async (req, res) => {
         if (kind === "baseline") {
           replaceBaseline = snapDoc;
         } else {
-          pushOps["proctoring.snapshots"] = { $each: [snapDoc], $slice: -24 };
+          // Reserve capacity up to 26 so 24 monitor captures never evict the pre-interview baseline photo
+          pushOps["proctoring.snapshots"] = { $each: [snapDoc], $slice: -26 };
         }
       }
     }

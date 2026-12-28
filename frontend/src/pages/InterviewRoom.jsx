@@ -94,10 +94,10 @@ export default function InterviewRoom() {
   }, [load, isMobile]);
 
   useEffect(() => {
-    if (isMobile || !interview || interview.status === "completed") return;
+    if (isMobile || !interview?._id || interview.status === "completed") return;
     const t = setInterval(() => setElapsedSec((s) => s + 1), 1000);
     return () => clearInterval(t);
-  }, [isMobile, interview]);
+  }, [isMobile, interview?._id, interview?.status]);
 
   const current = interview?.questions?.find((q) => !q.answered);
   const answeredCount = interview?.questions?.filter((q) => q.answered).length || 0;
@@ -370,6 +370,8 @@ export default function InterviewRoom() {
           method: "POST",
           body: reason ? { reason } : undefined,
         });
+        clearTimeout(t2);
+        clearTimeout(t3);
         setGradingStage(3);
         await new Promise((r) => setTimeout(r, 320));
         navigate(`/interview/${id}/report${testMode ? "?test=1" : ""}`, { replace: true });
@@ -440,7 +442,7 @@ export default function InterviewRoom() {
 
   // Browser exam lockdown: require fullscreen, block shortcuts/back, warn on close & record every attempt
   useEffect(() => {
-    if (isMobile || !interview || interview.status === "completed") return;
+    if (isMobile || !interview?._id || interview.status === "completed") return;
 
     const recordAttempt = (type, detail, lockScreen = false, useKeepalive = false) => {
       if (completedRef.current || !proctorEnabled) return;
@@ -575,7 +577,7 @@ export default function InterviewRoom() {
       window.removeEventListener("keydown", onKeyDown, true);
       window.removeEventListener("contextmenu", onContextMenu);
     };
-  }, [interview, proctorEnabled, testMode, flushProctor, flushProctorKeepalive, registerEscapeViolation, submitFinish, toast]);
+  }, [isMobile, interview?._id, interview?.status, proctorEnabled, testMode, flushProctor, flushProctorKeepalive, registerEscapeViolation, submitFinish, toast]);
 
   useEffect(() => {
     if (!voiceMode) releaseMic();
@@ -649,6 +651,7 @@ export default function InterviewRoom() {
 
   const submitVoiceRef = useRef(submitVoiceBlob);
   submitVoiceRef.current = submitVoiceBlob;
+  const skipTtsActionRef = useRef(null);
 
   useEffect(() => {
     if (lockedOut || cameraBlocked || micBlocked || sessionEnded) {
@@ -662,10 +665,27 @@ export default function InterviewRoom() {
     if (isMobile || !effectiveVoiceMode || !current || busy || lockedOut || cameraBlocked || micBlocked || sessionEnded) return;
 
     let cancelled = false;
+    let listeningStarted = false;
+    let stopIgnored = false;
     let rafId = null;
     let chunks = [];
     let speakTimer = null;
     let afterSpeakTimer = null;
+
+    const cleanupSpeech = () => {
+      clearTimeout(speakTimer);
+      clearTimeout(afterSpeakTimer);
+      speakTimer = null;
+      afterSpeakTimer = null;
+      if (utteranceRef.current) {
+        utteranceRef.current.onend = null;
+        utteranceRef.current.onerror = null;
+        utteranceRef.current = null;
+      }
+      try {
+        window.speechSynthesis?.cancel();
+      } catch {}
+    };
 
     const ensureAudio = async () => {
       if (!micStreamRef.current) {
@@ -719,7 +739,8 @@ export default function InterviewRoom() {
     };
 
     const startListening = async () => {
-      if (cancelled) return;
+      if (cancelled || listeningStarted) return;
+      listeningStarted = true;
       try {
         const { stream, audioCtx } = await ensureAudio();
         if (cancelled) return;
@@ -763,7 +784,7 @@ export default function InterviewRoom() {
             source.disconnect();
           } catch {}
           cancelAnimationFrame(rafId);
-          if (cancelled || suppressAutoVoiceRef.current) {
+          if (cancelled || stopIgnored || suppressAutoVoiceRef.current) {
             suppressAutoVoiceRef.current = false;
             return;
           }
@@ -853,15 +874,19 @@ export default function InterviewRoom() {
       }
     };
 
+    // Assign cleanup & skip hooks BEFORE async audio/TTS begins so Stop/Skip always tears down cleanly
     voiceCleanupRef.current = () => {
       cancelled = true;
-      clearTimeout(speakTimer);
-      clearTimeout(afterSpeakTimer);
+      stopIgnored = true;
+      cleanupSpeech();
       cancelAnimationFrame(rafId);
       try {
         if (recorderRef.current?.state === "recording") recorderRef.current.stop();
       } catch {}
-      utteranceRef.current = null;
+    };
+    skipTtsActionRef.current = () => {
+      cleanupSpeech();
+      startListening();
     };
 
     ensureAudio()
@@ -872,7 +897,7 @@ export default function InterviewRoom() {
           window.speechSynthesis.cancel();
           wakeAudioOutput(audioCtx);
           speakTimer = setTimeout(() => {
-            if (cancelled) return;
+            if (cancelled || listeningStarted) return;
             const u = new SpeechSynthesisUtterance(current.text);
             const voices = window.speechSynthesis.getVoices?.() || [];
             const enVoice =
@@ -880,14 +905,17 @@ export default function InterviewRoom() {
               voices.find((v) => v.lang?.startsWith("en"));
             if (enVoice) u.voice = enVoice;
             u.rate = 0.96;
-            u.onend = () => {
+            const finishSpeak = () => {
+              if (utteranceRef.current) {
+                utteranceRef.current.onend = null;
+                utteranceRef.current.onerror = null;
+              }
               afterSpeakTimer = setTimeout(() => {
                 if (!cancelled) startListening();
               }, 350);
             };
-            u.onerror = () => {
-              if (!cancelled) startListening();
-            };
+            u.onend = finishSpeak;
+            u.onerror = finishSpeak;
             utteranceRef.current = u;
             window.speechSynthesis.resume?.();
             window.speechSynthesis.speak(u);
@@ -907,7 +935,7 @@ export default function InterviewRoom() {
       });
 
     return () => {
-      cancelled = true;
+      skipTtsActionRef.current = null;
       stopVoiceSession();
     };
   }, [isMobile, effectiveVoiceMode, proctorEnabled, current?._id, busy, lockedOut, cameraBlocked, micBlocked, sessionEnded, voiceRetryKey, stopVoiceSession, toast]);
@@ -917,6 +945,10 @@ export default function InterviewRoom() {
   }
 
   function skipTtsNow() {
+    if (skipTtsActionRef.current) {
+      skipTtsActionRef.current();
+      return;
+    }
     try {
       window.speechSynthesis?.cancel();
     } catch {}

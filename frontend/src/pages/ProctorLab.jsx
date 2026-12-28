@@ -23,7 +23,7 @@ export default function ProctorLab() {
   const [recording, setRecording] = useState(null);
   const [samples, setSamples] = useState([]);
   const [customActive, setCustomActive] = useState(() => hasCustomGazeModel());
-  const [forceCalib, setForceCalib] = useState(false);
+  const forceCalibRef = useRef(false);
   const [calibOpen, setCalibOpen] = useState(false);
   const [savedBaseline, setSavedBaseline] = useState(() => getSavedBaseline());
   const [runKey, setRunKey] = useState(0);
@@ -34,13 +34,17 @@ export default function ProctorLab() {
 
   useEffect(() => {
     if (!videoRef.current || !canvasRef.current) return;
+    const ctrl = new AbortController();
     let stopFn = () => {};
     let active = true;
+    const forceNow = forceCalibRef.current;
+    forceCalibRef.current = false;
 
     startProctoring({
       videoEl: videoRef.current,
       canvasEl: canvasRef.current,
-      forceCalibrate: forceCalib,
+      forceCalibrate: forceNow,
+      signal: ctrl.signal,
       onStatus: (s) => active && setStatus(s.text),
       onBaseline: () => active && toast("Eye center calibration saved", "ok"),
       onGaze: (g) => active && setGaze(g),
@@ -58,6 +62,7 @@ export default function ProctorLab() {
 
     return () => {
       active = false;
+      ctrl.abort();
       stopFn?.();
     };
   }, [runKey]);
@@ -137,7 +142,7 @@ export default function ProctorLab() {
                 type="button"
                 className="btn ghost small-btn"
                 onClick={() => {
-                  setForceCalib(true);
+                  forceCalibRef.current = true;
                   setRunKey((k) => k + 1);
                 }}
               >
@@ -219,7 +224,7 @@ export default function ProctorLab() {
         onClose={() => setCalibOpen(false)}
         onSaved={(next) => {
           setSavedBaseline(next);
-          setForceCalib(false);
+          forceCalibRef.current = false;
           setRunKey((k) => k + 1);
           toast("Laptop screen boundaries saved!", "ok");
         }}
