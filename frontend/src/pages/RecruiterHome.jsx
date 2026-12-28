@@ -60,6 +60,9 @@ export default function RecruiterHome() {
   const [error, setError] = useState("");
   const [showMore, setShowMore] = useState(false);
   const [parsing, setParsing] = useState(false);
+  const [teamJobId, setTeamJobId] = useState(null);
+  const [teamEmail, setTeamEmail] = useState("");
+  const [teamBusy, setTeamBusy] = useState(false);
 
   const load = () =>
     api("/api/jobs/mine")
@@ -483,7 +486,10 @@ export default function RecruiterHome() {
               <div className="card glass-card" key={job._id}>
                 <div className="row" style={{ justifyContent: "space-between", alignItems: "flex-start" }}>
                   <div>
-                    <h3 style={{ margin: "0 0 4px" }}>{job.title}</h3>
+                    <div className="row" style={{ alignItems: "center", gap: 8 }}>
+                      <h3 style={{ margin: "0 0 4px" }}>{job.title}</h3>
+                      {job.isOwner === false && <span className="chip accent">Shared with you</span>}
+                    </div>
                     <div className="muted small" style={{ margin: 0 }}>
                       {job.company} · {job.location} · {job.jobType}
                     </div>
@@ -504,20 +510,111 @@ export default function RecruiterHome() {
                     <span className="tag">{job.interviewedCount} interviewed</span>
                   )}
                   {job.joinCode && <span className="tag mono">{job.joinCode}</span>}
+                  {(job.collaborators || []).length > 0 && (
+                    <span className="tag">{job.collaborators.length} teammate{job.collaborators.length > 1 ? "s" : ""}</span>
+                  )}
                 </div>
 
                 <div className="actions">
                   <Link className="btn small-btn" to={`/jobs/${job._id}/applicants`}>
                     View applicants
                   </Link>
-                  <button className="btn ghost small-btn" onClick={() => startEdit(job)}>Edit</button>
+                  {job.isOwner !== false && (
+                    <button className="btn ghost small-btn" onClick={() => startEdit(job)}>Edit</button>
+                  )}
                   <button className="btn ghost small-btn" onClick={() => duplicateJob(job)}>Duplicate</button>
                   <button className="btn ghost small-btn" onClick={() => copyShareLink(job)}>Copy link</button>
-                  <button className="btn ghost small-btn" onClick={() => toggleStatus(job)}>
-                    {job.status === "open" ? "Close job" : "Reopen job"}
-                  </button>
-                  <button className="btn danger small-btn" onClick={() => remove(job)}>Delete</button>
+                  {job.isOwner !== false && (
+                    <button
+                      type="button"
+                      className="btn ghost small-btn"
+                      onClick={() => {
+                        setTeamEmail("");
+                        setTeamJobId((prev) => (prev === job._id ? null : job._id));
+                      }}
+                    >
+                      Team ({(job.collaborators || []).length})
+                    </button>
+                  )}
+                  {job.isOwner !== false && (
+                    <button className="btn ghost small-btn" onClick={() => toggleStatus(job)}>
+                      {job.status === "open" ? "Close job" : "Reopen job"}
+                    </button>
+                  )}
+                  {job.isOwner !== false && (
+                    <button className="btn danger small-btn" onClick={() => remove(job)}>Delete</button>
+                  )}
                 </div>
+
+                {teamJobId === job._id && job.isOwner !== false && (
+                  <div className="stat-box stack" style={{ marginTop: 12, marginBottom: 0 }}>
+                    <div className="small">
+                      <strong>Hiring Team Access</strong> — Share this job with co-recruiters or engineering leads so they can review applicants, scorecards, and integrity reports without sharing your password.
+                    </div>
+                    {(job.collaborators || []).length > 0 && (
+                      <div className="chips" style={{ margin: 0 }}>
+                        {job.collaborators.map((c) => (
+                          <span className="chip accent" key={c._id}>
+                            {c.name || c.email} ({c.email}){" "}
+                            <button
+                              type="button"
+                              style={{ border: "none", background: "none", cursor: "pointer", padding: "0 0 0 6px", color: "inherit", fontWeight: 700 }}
+                              aria-label={`Remove ${c.email}`}
+                              onClick={async () => {
+                                setTeamBusy(true);
+                                try {
+                                  await api(`/api/jobs/${job._id}/collaborators/${c._id}`, { method: "DELETE" });
+                                  toast("Teammate removed", "info");
+                                  load();
+                                } catch (err) {
+                                  toast(err.message, "error");
+                                } finally {
+                                  setTeamBusy(false);
+                                }
+                              }}
+                            >
+                              ×
+                            </button>
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                    <form
+                      className="row"
+                      style={{ gap: 8, alignItems: "center" }}
+                      onSubmit={async (e) => {
+                        e.preventDefault();
+                        if (!teamEmail.trim()) return;
+                        setTeamBusy(true);
+                        try {
+                          await api(`/api/jobs/${job._id}/collaborators`, {
+                            method: "POST",
+                            body: { email: teamEmail.trim() },
+                          });
+                          setTeamEmail("");
+                          toast("Teammate added to job", "ok");
+                          load();
+                        } catch (err) {
+                          toast(err.message, "error");
+                        } finally {
+                          setTeamBusy(false);
+                        }
+                      }}
+                    >
+                      <input
+                        type="email"
+                        placeholder="Teammate's recruiter email..."
+                        value={teamEmail}
+                        onChange={(e) => setTeamEmail(e.target.value)}
+                        style={{ flex: 1, marginBottom: 0 }}
+                        required
+                      />
+                      <button type="submit" className="btn small-btn" disabled={teamBusy}>
+                        {teamBusy ? "Adding..." : "Invite teammate"}
+                      </button>
+                    </form>
+                  </div>
+                )}
               </div>
             ))
           )}

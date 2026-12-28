@@ -358,8 +358,48 @@ function rankApplicants(list) {
   });
 }
 
+const isJobManager = (job, userId) =>
+  Boolean(
+    job &&
+      (String(job.recruiter) === userId ||
+        (job.collaborators || []).some((c) => String(c) === userId))
+  );
+
+// candidate: withdraw an unstarted or resume-rejected application (to swap resume / opt out)
+router.delete("/:id", requireRole("candidate"), async (req, res) => {
+  try {
+    const app = await Application.findOne({ _id: req.params.id, candidate: req.user.id });
+    if (!app) return res.status(404).json({ error: "Application not found" });
+    if (!["eligible", "resume_rejected"].includes(app.status)) {
+      return res.status(409).json({
+        error: "You cannot withdraw after completing or receiving a decision on the interview.",
+      });
+    }
+    if (app.interview) {
+      const iv = await Interview.findById(app.interview).select("questions status");
+      const anyAnswered = (iv?.questions || []).some(
+        (q) => q.transcript && q.transcript !== "__scoring__"
+      );
+      if (anyAnswered || iv?.status === "completed") {
+        return res.status(409).json({
+          error: "Interview answers already recorded — you cannot withdraw now.",
+        });
+      }
+      await Interview.deleteOne({ _id: app.interview });
+    }
+    await Application.deleteOne({ _id: app._id });
+    res.json({ withdrawn: true });
+  } catch (e) {
+    if (e.name === "CastError") return res.status(400).json({ error: "Invalid application id" });
+    res.status(500).json({ error: e.message });
+  }
+});
+
 async function loadJobApplicants(jobId, recruiterId) {
-  const job = await Job.findOne({ _id: jobId, recruiter: recruiterId }).lean();
+  const job = await Job.findOne({
+    _id: jobId,
+    $or: [{ recruiter: recruiterId }, { collaborators: recruiterId }],
+  }).lean();
   if (!job) return null;
   const raw = await Application.find({ job: job._id })
     .select("-resumeText")
@@ -405,6 +445,73 @@ router.get("/job/:jobId", requireRole("recruiter"), async (req, res) => {
     const data = await loadJobApplicants(req.params.jobId, req.user.id);
     if (!data) return res.status(404).json({ error: "Job not found" });
     res.json(data);
+  } catch (e) {
+    if (e.name === "CastError") return res.status(400).json({ error: "Invalid job id" });
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// recruiter: bulk shortlist or reject selected applicants (off-campus / high-volume triage)
+router.post("/job/:jobId/bulk-decision", requireRole("recruiter"), async (req, res) => {
+  try {
+    const { applicationIds, status, candidateMessage, notifyCandidate } = req.body || {};
+    if (!["shortlisted", "rejected"].includes(status)) {
+      return res.status(400).json({ error: "Bulk status must be shortlisted or rejected" });
+    }
+    const ids = Array.isArray(applicationIds) ? [...new Set(applicationIds)].slice(0, 100) : [];
+    if (!ids.length) return res.status(400).json({ error: "Select at least one applicant" });
+
+    const job = await Job.findOne({
+      _id: req.params.jobId,
+      $or: [{ recruiter: req.user.id }, { collaborators: req.user.id }],
+    });
+    if (!job) return res.status(404).json({ error: "Job not found" });
+
+    const recruiterDoc = await User.findById(req.user.id).select("email").lean();
+    const recruiterEmail = recruiterDoc?.email || "";
+    const msg =
+      candidateMessage !== undefined && String(candidateMessage).trim()
+        ? String(candidateMessage).trim().slice(0, 1500)
+        : status === "shortlisted"
+        ? `Congratulations! You have passed to the next hiring round for ${job.title} at ${job.company}. Our team will follow up shortly.`
+        : `Thank you for interviewing for ${job.title} at ${job.company}. We are moving forward with other candidates for this round.`;
+
+    const apps = await Application.find({ _id: { $in: ids }, job: job._id }).populate("candidate", "name email");
+    let updatedCount = 0;
+    let emailSentCount = 0;
+
+    for (const app of apps) {
+      if (!app.decision) app.decision = {};
+      if (!Array.isArray(app.decision.history)) app.decision.history = [];
+      app.status = status;
+      app.decision.decidedAt = new Date();
+      app.decision.notifiedAt = new Date();
+      app.decision.seenByCandidate = false;
+      app.decision.candidateMessage = msg;
+      app.decision.contactEmail = status === "shortlisted" ? recruiterEmail : "";
+      app.decision.history.push({ status, note: `Bulk ${status}: ${msg.slice(0, 240)}`, at: new Date() });
+      await app.save();
+      updatedCount += 1;
+
+      const to = app.candidate?.email || app.extracted?.email;
+      if (notifyCandidate && to) {
+        try {
+          const subject =
+            status === "shortlisted"
+              ? `Next round: ${job.title} at ${job.company}`
+              : `Update on your ${job.title} application at ${job.company}`;
+          const replyLine = status === "shortlisted" && recruiterEmail ? `\n\nReply / Contact: ${recruiterEmail}` : "";
+          const r = await sendEmail({
+            to,
+            subject,
+            text: `Hi ${app.candidate?.name || "Candidate"},\n\n${msg}${replyLine}\n\nBest,\n${job.company}`,
+          });
+          if (r.sent) emailSentCount += 1;
+        } catch {}
+      }
+    }
+
+    res.json({ updatedCount, emailSentCount });
   } catch (e) {
     if (e.name === "CastError") return res.status(400).json({ error: "Invalid job id" });
     res.status(500).json({ error: e.message });
@@ -506,7 +613,7 @@ router.get("/review/:id", requireRole("recruiter"), async (req, res) => {
       .populate("candidate", "name email")
       .populate("interview")
       .lean();
-    if (!app || !app.job || String(app.job.recruiter) !== req.user.id)
+    if (!app || !isJobManager(app.job, req.user.id))
       return res.status(404).json({ error: "Application not found" });
 
     const recruiterDoc = await User.findById(req.user.id).select("email").lean();
@@ -559,7 +666,7 @@ router.get("/review/:id/resume", requireRole("recruiter"), async (req, res) => {
     const app = await Application.findById(req.params.id)
       .select("+resumeFile.data resumeFile.mime resumeFile.name job")
       .populate("job", "recruiter");
-    if (!app || !app.job || String(app.job.recruiter) !== req.user.id)
+    if (!app || !isJobManager(app.job, req.user.id))
       return res.status(404).json({ error: "Application not found" });
     if (!app.resumeFile?.data?.length)
       return res.status(404).json({ error: "Resume file not found" });
@@ -585,7 +692,7 @@ router.patch("/review/:id", requireRole("recruiter"), async (req, res) => {
     const app = await Application.findById(req.params.id)
       .populate("job")
       .populate("candidate", "name email");
-    if (!app || !app.job || String(app.job.recruiter) !== req.user.id)
+    if (!app || !isJobManager(app.job, req.user.id))
       return res.status(404).json({ error: "Application not found" });
 
     const recruiterDoc = await User.findById(req.user.id).select("email").lean();
@@ -604,7 +711,7 @@ router.patch("/review/:id", requireRole("recruiter"), async (req, res) => {
         } else {
           app.decision.candidateMessage =
             status === "shortlisted"
-              ? `Congratulations! ${app.job.company} has shortlisted you for ${app.job.title}. Our team will follow up shortly with next steps.`
+              ? `Congratulations! You have passed to the next hiring round for ${app.job.title} at ${app.job.company}. Our team will follow up shortly.`
               : `Thank you for interviewing for ${app.job.title} at ${app.job.company}. We are moving forward with other candidates at this stage.`;
         }
         if (contactEmail !== undefined) {
@@ -688,7 +795,7 @@ router.post("/review/:id/email", requireRole("recruiter"), async (req, res) => {
     const app = await Application.findById(req.params.id)
       .populate("job")
       .populate("candidate", "name email");
-    if (!app || !app.job || String(app.job.recruiter) !== req.user.id)
+    if (!app || !isJobManager(app.job, req.user.id))
       return res.status(404).json({ error: "Application not found" });
 
     const to = app.candidate?.email || app.extracted?.email;
@@ -726,7 +833,7 @@ router.post("/review/:id/email", requireRole("recruiter"), async (req, res) => {
 router.post("/review/:id/grant-retake", requireRole("recruiter"), async (req, res) => {
   try {
     const app = await Application.findById(req.params.id).populate("job").populate("candidate", "name email");
-    if (!app || !app.job || String(app.job.recruiter) !== req.user.id)
+    if (!app || !isJobManager(app.job, req.user.id))
       return res.status(404).json({ error: "Application not found" });
     if (["shortlisted", "rejected", "resume_rejected"].includes(app.status))
       return res.status(409).json({ error: "Reopen or review the application before granting a retake." });
@@ -798,7 +905,7 @@ router.post("/review/:id/grant-retake", requireRole("recruiter"), async (req, re
 router.post("/review/:id/decline-retake", requireRole("recruiter"), async (req, res) => {
   try {
     const app = await Application.findById(req.params.id).populate("job");
-    if (!app || !app.job || String(app.job.recruiter) !== req.user.id)
+    if (!app || !isJobManager(app.job, req.user.id))
       return res.status(404).json({ error: "Application not found" });
     app.retakeRequest = {
       pending: false,

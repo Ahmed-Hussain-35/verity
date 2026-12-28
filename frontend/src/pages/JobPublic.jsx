@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { api } from "../api";
 import { useAuth } from "../AuthContext";
+import { useUI } from "../UIContext";
 import Topbar from "../components/Topbar";
 import PublicNav from "../components/PublicNav";
 import PublicFooter from "../components/PublicFooter";
@@ -13,6 +14,7 @@ const ROUND_LABEL = { hr: "HR", technical: "Technical", behavioral: "Behavioral"
 export default function JobPublic() {
   const { idOrCode } = useParams();
   const { user } = useAuth();
+  const { confirm, toast } = useUI();
   const isMobile = useIsMobile();
   const [job, setJob] = useState(null);
   const [myApp, setMyApp] = useState(null);
@@ -68,15 +70,67 @@ export default function JobPublic() {
     if (myApp?.status === "eligible") {
       if (isMobile) {
         return (
-          <div className="error" style={{ marginBottom: 0 }}>
-            Eligible for interview. Switch to a desktop or laptop browser to start the proctored session.
+          <div className="stack">
+            <div className="error" style={{ marginBottom: 0 }}>
+              Eligible for interview. Switch to a desktop or laptop browser to start the proctored session.
+            </div>
+            {(!myApp.interviewProgress || myApp.interviewProgress.answeredCount === 0) && (
+              <button
+                type="button"
+                className="btn ghost small-btn"
+                onClick={async () => {
+                  const ok = await confirm({
+                    title: "Withdraw application?",
+                    message: "Withdraw this submission so you can upload an updated resume.",
+                    confirmText: "Withdraw",
+                    danger: true,
+                  });
+                  if (!ok) return;
+                  try {
+                    await api(`/api/applications/${myApp._id}`, { method: "DELETE" });
+                    toast("Application withdrawn — you can re-apply now.", "ok");
+                    setMyApp(null);
+                  } catch (err) {
+                    toast(err.message, "error");
+                  }
+                }}
+              >
+                Withdraw / change résumé
+              </button>
+            )}
           </div>
         );
       }
       return (
-        <Link className="btn" style={{ width: "100%" }} to={`/lobby/${myApp._id}`}>
-          Start interview →
-        </Link>
+        <div className="stack">
+          <Link className="btn" style={{ width: "100%" }} to={`/lobby/${myApp._id}`}>
+            Start interview →
+          </Link>
+          {(!myApp.interviewProgress || myApp.interviewProgress.answeredCount === 0) && (
+            <button
+              type="button"
+              className="btn ghost small-btn"
+              onClick={async () => {
+                const ok = await confirm({
+                  title: "Withdraw application?",
+                  message: "Withdraw this submission so you can upload an updated resume.",
+                  confirmText: "Withdraw",
+                  danger: true,
+                });
+                if (!ok) return;
+                try {
+                  await api(`/api/applications/${myApp._id}`, { method: "DELETE" });
+                  toast("Application withdrawn — you can re-apply now.", "ok");
+                  setMyApp(null);
+                } catch (err) {
+                  toast(err.message, "error");
+                }
+              }}
+            >
+              Withdraw / change résumé
+            </button>
+          )}
+        </div>
       );
     }
     if (myApp && myApp.status !== "resume_rejected") {

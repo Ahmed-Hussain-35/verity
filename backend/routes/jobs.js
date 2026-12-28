@@ -177,9 +177,14 @@ router.get("/", async (req, res) => {
   res.json(jobs);
 });
 
-// a recruiter's own jobs with applicant counts
+// a recruiter's own or shared jobs with applicant counts
 router.get("/mine", requireRole("recruiter"), async (req, res) => {
-  const jobs = await Job.find({ recruiter: req.user.id }).sort({ createdAt: -1 }).lean();
+  const jobs = await Job.find({
+    $or: [{ recruiter: req.user.id }, { collaborators: req.user.id }],
+  })
+    .populate("collaborators", "name email")
+    .sort({ createdAt: -1 })
+    .lean();
   const jobIds = jobs.map((j) => j._id);
   const stats = jobIds.length
     ? await Application.aggregate([
@@ -203,6 +208,7 @@ router.get("/mine", requireRole("recruiter"), async (req, res) => {
       const s = byJob.get(String(j._id));
       return {
         ...j,
+        isOwner: String(j.recruiter) === req.user.id,
         applicantCount: s?.applicantCount || 0,
         interviewedCount: s?.interviewedCount || 0,
       };
@@ -213,7 +219,10 @@ router.get("/mine", requireRole("recruiter"), async (req, res) => {
 router.get("/:id", async (req, res) => {
   try {
     const job = await Job.findById(req.params.id).lean();
-    const owner = job && String(job.recruiter) === req.user.id;
+    const owner =
+      job &&
+      (String(job.recruiter) === req.user.id ||
+        (job.collaborators || []).some((c) => String(c) === req.user.id));
     const expired = job?.deadline && new Date(job.deadline) < new Date();
 
     if (!job || (!owner && (job.status !== "open" || expired))) {
@@ -390,6 +399,49 @@ router.patch("/:id", requireRole("recruiter"), async (req, res) => {
 
     await job.save();
     res.json(job);
+  } catch (e) {
+    if (e.name === "CastError") return res.status(400).json({ error: "Invalid id" });
+    res.status(500).json({ error: e.message });
+  }
+});
+
+router.post("/:id/collaborators", requireRole("recruiter"), async (req, res) => {
+  try {
+    const email = String(req.body?.email || "").trim().toLowerCase();
+    if (!email) return res.status(400).json({ error: "Enter a teammate recruiter's email" });
+    const job = await Job.findOne({ _id: req.params.id, recruiter: req.user.id });
+    if (!job) return res.status(404).json({ error: "Only the job owner can manage team access" });
+
+    const mate = await User.findOne({ email }).select("name email role");
+    if (!mate || mate.role !== "recruiter") {
+      return res.status(404).json({
+        error: "No recruiter account found for that email. Ask your teammate to sign up as a Recruiter first.",
+      });
+    }
+    if (String(mate._id) === req.user.id) {
+      return res.status(400).json({ error: "You are already the job owner." });
+    }
+    if ((job.collaborators || []).some((c) => String(c) === String(mate._id))) {
+      return res.status(409).json({ error: "This teammate already has access to this job." });
+    }
+    job.collaborators = [...(job.collaborators || []), mate._id];
+    await job.save();
+    await job.populate("collaborators", "name email");
+    res.json({ collaborators: job.collaborators });
+  } catch (e) {
+    if (e.name === "CastError") return res.status(400).json({ error: "Invalid job id" });
+    res.status(500).json({ error: e.message });
+  }
+});
+
+router.delete("/:id/collaborators/:userId", requireRole("recruiter"), async (req, res) => {
+  try {
+    const job = await Job.findOne({ _id: req.params.id, recruiter: req.user.id });
+    if (!job) return res.status(404).json({ error: "Only the job owner can manage team access" });
+    job.collaborators = (job.collaborators || []).filter((c) => String(c) !== req.params.userId);
+    await job.save();
+    await job.populate("collaborators", "name email");
+    res.json({ collaborators: job.collaborators });
   } catch (e) {
     if (e.name === "CastError") return res.status(400).json({ error: "Invalid id" });
     res.status(500).json({ error: e.message });

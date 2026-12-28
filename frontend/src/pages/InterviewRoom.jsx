@@ -48,8 +48,14 @@ export default function InterviewRoom() {
   const [aiState, setAiState] = useState("idle");
   const [liveCaption, setLiveCaption] = useState("");
   const [silenceCountdown, setSilenceCountdown] = useState(null);
+  const [codeSnippet, setCodeSnippet] = useState("");
+  const [questionSecLeft, setQuestionSecLeft] = useState(null);
 
   const ringRef = useRef(null);
+  const codeSnippetRef = useRef("");
+  codeSnippetRef.current = codeSnippet;
+  const scratchTypingUntilRef = useRef(0);
+  const questionMetaRef = useRef({ questionIndex: 0, questionTopic: "" });
   const eventQueueRef = useRef([]);
   const calibratedRef = useRef(false);
   const completedRef = useRef(false);
@@ -87,10 +93,45 @@ export default function InterviewRoom() {
 
   const current = interview?.questions?.find((q) => !q.answered);
   const answeredCount = interview?.questions?.filter((q) => q.answered).length || 0;
+  questionMetaRef.current = {
+    questionIndex: current ? answeredCount + 1 : answeredCount,
+    questionTopic: current?.topic || "",
+  };
   const draftKey = current ? `verity_draft_${id}_${current._id}` : null;
   const proctorEnabled = Boolean(interview && (!interview.isPractice || testMode));
   const cameraBlocked = proctorEnabled && (cameraState === "unavailable" || cameraState === "lost");
   const effectiveVoiceMode = proctorEnabled ? true : voiceMode;
+
+  const questionBudgetSec = current?.round === "technical" ? 180 : 120;
+
+  useEffect(() => {
+    setCodeSnippet("");
+    scratchTypingUntilRef.current = 0;
+    if (current?._id) {
+      setQuestionSecLeft(current.round === "technical" ? 180 : 120);
+    } else {
+      setQuestionSecLeft(null);
+    }
+  }, [current?._id, current?.round]);
+
+  useEffect(() => {
+    if (!current?._id || busy || lockedOut || cameraBlocked || micBlocked || sessionEnded) return;
+    if (aiState !== "listening" && effectiveVoiceMode) return;
+    const t = setInterval(() => {
+      setQuestionSecLeft((s) => {
+        if (s == null || s <= 0) return 0;
+        return s - 1;
+      });
+    }, 1000);
+    return () => clearInterval(t);
+  }, [current?._id, busy, lockedOut, cameraBlocked, micBlocked, sessionEnded, aiState, effectiveVoiceMode]);
+
+  useEffect(() => {
+    if (questionSecLeft === 0 && aiState === "listening" && recorderRef.current?.state === "recording") {
+      toast("Question time budget reached — submitting your answer.", "info");
+      recorderRef.current.stop();
+    }
+  }, [questionSecLeft, aiState, toast]);
 
   useEffect(() => {
     const r = current?.round;
@@ -203,10 +244,15 @@ export default function InterviewRoom() {
   const onProctorSnapshot = useCallback(
     async (snap) => {
       if (!proctorEnabled || completedRef.current || !snap?.image) return;
+      const taggedSnap = {
+        ...snap,
+        questionIndex: questionMetaRef.current.questionIndex,
+        questionTopic: questionMetaRef.current.questionTopic,
+      };
       try {
         await api(`/api/interviews/${id}/proctor`, {
           method: "POST",
-          body: { enabled: true, snapshot: snap, liveState: buildLiveState(true) },
+          body: { enabled: true, snapshot: taggedSnap, liveState: buildLiveState(true) },
         });
       } catch {}
     },
@@ -327,9 +373,14 @@ export default function InterviewRoom() {
 
   const onProctorEvent = useCallback(
     (ev) => {
-      eventQueueRef.current.push(ev);
+      const taggedEv = {
+        ...ev,
+        questionIndex: questionMetaRef.current.questionIndex,
+        questionTopic: questionMetaRef.current.questionTopic,
+      };
+      eventQueueRef.current.push(taggedEv);
       if (testMode) {
-        setTestEvents((prev) => [ev, ...prev].slice(0, 12));
+        setTestEvents((prev) => [taggedEv, ...prev].slice(0, 12));
       }
       if (ev.type === "tab_switch" && proctorEnabled && !completedRef.current) {
         registerEscapeViolation(
@@ -372,6 +423,8 @@ export default function InterviewRoom() {
         durationSec: 0,
         confidence: 1,
         detail,
+        questionIndex: questionMetaRef.current.questionIndex,
+        questionTopic: questionMetaRef.current.questionTopic,
       };
       if (testMode) setTestEvents((prev) => [ev, ...prev].slice(0, 12));
       if (useKeepalive) {
@@ -507,6 +560,9 @@ export default function InterviewRoom() {
         form.append("questionId", questionId);
         form.append("durationSec", String(Math.round(durationSec)));
         form.append("pauses", String(pauses));
+        if (codeSnippetRef.current?.trim()) {
+          form.append("codeSnippet", codeSnippetRef.current.trim());
+        }
 
         const r = await api(`/api/interviews/${id}/answer-voice`, { method: "POST", body: form });
         if (r.transcript) {
@@ -685,7 +741,17 @@ export default function InterviewRoom() {
             }
           }
 
-          if (lvl >= threshold) {
+          const isTech = current?.round === "technical";
+          const silenceLimitMs = isTech ? 4200 : 3200;
+          const typingScratchpad = now < scratchTypingUntilRef.current;
+
+          if (typingScratchpad) {
+            lastSpeechAt = now;
+            if (lastCountdown !== null) {
+              lastCountdown = null;
+              setSilenceCountdown(null);
+            }
+          } else if (lvl >= threshold) {
             speechFrames += 1;
             if (speechFrames >= 3) hasSpoken = true;
             if (inPause && hasSpoken) pauses += 1;
@@ -697,15 +763,15 @@ export default function InterviewRoom() {
             }
           } else if (hasSpoken) {
             const silentMs = now - lastSpeechAt;
-            if (silentMs >= 1100) inPause = true;
-            if (silentMs >= 1200) {
-              const rem = Math.max(0, Math.ceil((2800 - silentMs) / 1000));
+            if (silentMs >= 1400) inPause = true;
+            if (silentMs >= 1600) {
+              const rem = Math.max(0, Math.ceil((silenceLimitMs - silentMs) / 1000));
               if (rem !== lastCountdown) {
                 lastCountdown = rem;
                 setSilenceCountdown(rem);
               }
             }
-            if (silentMs >= 2800 && recorder.state === "recording") {
+            if (silentMs >= silenceLimitMs && recorder.state === "recording") {
               recorder.stop();
             }
           }
@@ -810,7 +876,7 @@ export default function InterviewRoom() {
     try {
       const r = await api(`/api/interviews/${id}/answer`, {
         method: "POST",
-        body: { questionId: current._id, answer },
+        body: { questionId: current._id, answer, codeSnippet },
       });
       try {
         if (draftKey) localStorage.removeItem(draftKey);
@@ -884,7 +950,15 @@ export default function InterviewRoom() {
           <span className="muted small">
             Q{answeredCount + 1}/{interview.questions.length}
           </span>
-          <span className="timer-pill">
+          {questionSecLeft != null && (
+            <span
+              className={`chip ${questionSecLeft <= 20 ? "warn" : "accent"}`}
+              title="Remaining time budget for this question"
+            >
+              {Math.floor(questionSecLeft / 60)}:{String(questionSecLeft % 60).padStart(2, "0")} left
+            </span>
+          )}
+          <span className="timer-pill" title="Total elapsed interview time">
             {String(Math.floor(elapsedSec / 60)).padStart(2, "0")}:
             {String(elapsedSec % 60).padStart(2, "0")}
           </span>
@@ -1194,6 +1268,29 @@ export default function InterviewRoom() {
                 </div>
               </div>
               <h2 className="q-text" style={{ margin: "6px 0 0" }}>{current.text}</h2>
+              {current.round === "technical" && (
+                <div className="stack" style={{ marginTop: 12, gap: 6 }}>
+                  <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
+                    <label className="small muted" style={{ margin: 0 }}>
+                      Code / SQL / Architecture Scratchpad (optional — evaluated with your spoken answer)
+                    </label>
+                    <span className="muted small" style={{ margin: 0 }}>
+                      Time budget: {Math.round(questionBudgetSec / 60)} min · Silence auto-submit pauses while typing
+                    </span>
+                  </div>
+                  <textarea
+                    rows={5}
+                    className="mono"
+                    style={{ fontSize: "0.88rem", lineHeight: 1.45, marginBottom: 0 }}
+                    placeholder="// Optional: write code snippet, SQL query, schema, or complexity breakdown here while explaining aloud..."
+                    value={codeSnippet}
+                    onChange={(e) => {
+                      setCodeSnippet(e.target.value);
+                      scratchTypingUntilRef.current = Date.now() + 4500;
+                    }}
+                  />
+                </div>
+              )}
             </div>
           </div>
         ) : (

@@ -464,6 +464,8 @@ router.post("/:id/proctor", requireRole("candidate"), async (req, res) => {
           kind,
           at: new Date(),
           detail: String(snapshot.detail || "").slice(0, 120),
+          questionIndex: Math.max(0, Number(snapshot.questionIndex) || Number(liveState?.currentQuestionIndex) || 0),
+          questionTopic: String(snapshot.questionTopic || "").slice(0, 80),
           image: img,
         };
         if (kind === "baseline") {
@@ -484,6 +486,8 @@ router.post("/:id/proctor", requireRole("candidate"), async (req, res) => {
           durationSec: Math.min(3600, Math.max(0, Number(ev.durationSec) || 0)),
           confidence: Math.min(1, Math.max(0, Number(ev.confidence) || 1)),
           detail: String(ev.detail || "").slice(0, 160),
+          questionIndex: Math.max(0, Number(ev.questionIndex) || Number(liveState?.currentQuestionIndex) || 0),
+          questionTopic: String(ev.questionTopic || "").slice(0, 80),
         });
       }
       if (validEvents.length) {
@@ -521,7 +525,8 @@ router.post("/:id/proctor", requireRole("candidate"), async (req, res) => {
   }
 });
 
-async function processSubmittedAnswer({ interview, q, answer, delivery, userId }) {
+async function processSubmittedAnswer({ interview, q, answer, codeSnippet = "", delivery, userId }) {
+  const cleanCode = String(codeSnippet || "").trim().slice(0, 6000);
   const staleCutoff = new Date(Date.now() - 60 * 1000);
   const claimed = await Interview.updateOne(
     {
@@ -552,6 +557,7 @@ async function processSubmittedAnswer({ interview, q, answer, delivery, userId }
       topic: q.topic,
       round: q.round,
       answer,
+      codeSnippet: cleanCode,
       delivery,
     });
   } catch (err) {
@@ -567,6 +573,7 @@ async function processSubmittedAnswer({ interview, q, answer, delivery, userId }
     {
       $set: {
         "questions.$.transcript": answer,
+        "questions.$.codeSnippet": cleanCode,
         "questions.$.scores": result.scores,
         "questions.$.analysis": result.analysis,
         "questions.$.feedback": result.feedback,
@@ -646,7 +653,7 @@ async function processSubmittedAnswer({ interview, q, answer, delivery, userId }
 // submit a typed answer (practice interviews only). Scores are stored but NOT returned until the interview ends
 router.post("/:id/answer", requireRole("candidate"), answerLimit, async (req, res) => {
   try {
-    const { questionId, answer } = req.body;
+    const { questionId, answer, codeSnippet } = req.body;
     if (!questionId || !answer?.trim())
       return res.status(400).json({ error: "questionId and answer are required" });
 
@@ -665,6 +672,7 @@ router.post("/:id/answer", requireRole("candidate"), answerLimit, async (req, re
       interview,
       q,
       answer: answer.trim(),
+      codeSnippet,
       userId: req.user.id,
     });
     res.json({ status: out.status });
@@ -681,7 +689,7 @@ router.post(
   uploadAudio.single("audio"),
   async (req, res) => {
     try {
-      const { questionId, durationSec, pauses } = req.body || {};
+      const { questionId, durationSec, pauses, codeSnippet } = req.body || {};
       if (!questionId || !req.file)
         return res.status(400).json({ error: "questionId and audio are required" });
 
@@ -719,6 +727,7 @@ router.post(
         interview,
         q,
         answer: transcript,
+        codeSnippet,
         delivery: {
           durationSec: Number(durationSec) || 0,
           pauses: pauses !== undefined ? Number(pauses) : undefined,

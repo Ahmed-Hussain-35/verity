@@ -370,6 +370,14 @@ export default function InterviewReport() {
 
                   <div className="muted small" style={{ marginTop: 10 }}>Your Answer</div>
                   <div className="answer-box">{q.transcript}</div>
+                  {q.codeSnippet && (
+                    <div>
+                      <div className="muted small" style={{ marginTop: 6 }}>Written Code / Scratchpad Notes</div>
+                      <pre className="answer-box mono" style={{ whiteSpace: "pre-wrap", fontSize: "0.86rem" }}>
+                        {q.codeSnippet}
+                      </pre>
+                    </div>
+                  )}
 
                   <div className="chips">
                     <span className="tag">Correctness {q.scores?.correctness ?? "-"}/5</span>

@@ -3,6 +3,7 @@ import mongoose from "mongoose";
 const jobSchema = new mongoose.Schema(
   {
     recruiter: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
+    collaborators: [{ type: mongoose.Schema.Types.ObjectId, ref: "User" }],
     title: { type: String, required: true, trim: true },
     company: { type: String, required: true, trim: true },
     companyVerified: { type: Boolean, default: false },

@@ -6,6 +6,7 @@ const questionSchema = new mongoose.Schema({
   round: { type: String, enum: ["hr", "technical", "behavioral"], default: "technical" },
   difficulty: { type: Number, min: 1, max: 5, default: 3 },
   transcript: { type: String, default: "" },
+  codeSnippet: { type: String, default: "" },
   scoringAt: Date,
   scores: {
     correctness: Number,
@@ -89,6 +90,8 @@ const interviewSchema = new mongoose.Schema(
           durationSec: { type: Number, default: 0 },
           confidence: { type: Number, default: 1 },
           detail: { type: String, default: "" },
+          questionIndex: { type: Number, default: 0 },
+          questionTopic: { type: String, default: "" },
         },
       ],
       snapshots: [
@@ -96,6 +99,8 @@ const interviewSchema = new mongoose.Schema(
           kind: { type: String, enum: ["baseline", "random", "flag"], default: "random" },
           at: { type: Date, default: Date.now },
           detail: { type: String, default: "" },
+          questionIndex: { type: Number, default: 0 },
+          questionTopic: { type: String, default: "" },
           image: { type: String, required: true },
         },
       ],

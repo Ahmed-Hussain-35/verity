@@ -93,7 +93,7 @@ export default function ApplicantDetail() {
     if (status === "shortlisted") {
       setDecisionModal({
         status: "shortlisted",
-        candidateMessage: `Congratulations! ${app.job.company} has shortlisted you for ${app.job.title}. Reply with your availability so our team can schedule the next step.`,
+        candidateMessage: `Congratulations! You have passed to the next hiring round for ${app.job.title} at ${app.job.company}. Our team will follow up shortly.`,
         contactEmail: app.decision?.contactEmail || app.recruiterEmail || "",
         sendEmail: Boolean(app.emailConfigured),
       });
@@ -655,6 +655,14 @@ export default function ApplicantDetail() {
                 </div>
                 <div className="muted small">Candidate answer</div>
                 <div className="answer-box">{q.transcript}</div>
+                {q.codeSnippet && (
+                  <div>
+                    <div className="muted small" style={{ marginTop: 6 }}>Written Code / Scratchpad Notes</div>
+                    <pre className="answer-box mono" style={{ whiteSpace: "pre-wrap", fontSize: "0.86rem" }}>
+                      {q.codeSnippet}
+                    </pre>
+                  </div>
+                )}
                 {q.analysis?.note && <p className="muted small">{q.analysis.note}</p>}
                 <p>{q.feedback}</p>
                 {q.idealAnswer && (
@@ -783,7 +791,12 @@ export default function ApplicantDetail() {
                         <img src={s.image} alt={s.kind} />
                         <div className="snapshot-meta">
                           <span>
-                            {s.kind === "baseline" ? "Reference" : s.kind === "flag" ? "Flag capture" : "Random check"}
+                            {s.kind === "baseline"
+                              ? "Reference"
+                              : s.kind === "flag"
+                              ? "Flag capture"
+                              : "Random check"}
+                            {s.questionIndex > 0 ? ` · Q${s.questionIndex}` : ""}
                           </span>
                           <span>{s.at ? new Date(s.at).toLocaleTimeString() : ""}</span>
                         </div>
@@ -798,6 +811,11 @@ export default function ApplicantDetail() {
                   {iv.proctoring.events.map((ev, idx) => (
                     <div className="list-item" key={idx}>
                       <span>
+                        {ev.questionIndex > 0 && (
+                          <span className="tag" style={{ marginRight: 6 }}>
+                            Q{ev.questionIndex}{ev.questionTopic ? ` · ${ev.questionTopic}` : ""}
+                          </span>
+                        )}
                         <strong>{ev.type.replace(/_/g, " ")}</strong>
                         {ev.detail ? ` — ${ev.detail}` : ""}
                         {ev.durationSec > 0 ? ` (${ev.durationSec}s)` : ""}

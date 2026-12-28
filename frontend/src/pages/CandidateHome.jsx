@@ -439,16 +439,44 @@ export default function CandidateHome() {
                     </div>
                   )}
                 </div>
-                {a.status === "eligible" &&
-                  a.job &&
-                  a.job.status !== "closed" &&
-                  (!a.job.deadline || new Date(a.job.deadline) >= new Date()) && (
-                  isMobile ? (
-                    <span className="chip warn">Interview on desktop</span>
-                  ) : (
-                    <Link className="btn small-btn" to={`/lobby/${a._id}`}>Start interview</Link>
-                  )
-                )}
+                <div className="actions">
+                  {a.status === "eligible" &&
+                    a.job &&
+                    a.job.status !== "closed" &&
+                    (!a.job.deadline || new Date(a.job.deadline) >= new Date()) && (
+                    isMobile ? (
+                      <span className="chip warn">Interview on desktop</span>
+                    ) : (
+                      <Link className="btn small-btn" to={`/lobby/${a._id}`}>Start interview</Link>
+                    )
+                  )}
+                  {["eligible", "resume_rejected"].includes(a.status) &&
+                    (!a.interviewProgress || a.interviewProgress.answeredCount === 0) && (
+                    <button
+                      type="button"
+                      className="btn ghost small-btn"
+                      onClick={async () => {
+                        const ok = await confirm({
+                          title: "Withdraw application?",
+                          message: "This removes your current submission so you can re-apply with an updated resume or opt out.",
+                          confirmText: "Withdraw",
+                          danger: true,
+                        });
+                        if (!ok) return;
+                        try {
+                          await api(`/api/applications/${a._id}`, { method: "DELETE" });
+                          toast("Application withdrawn", "ok");
+                          loadApps();
+                          window.dispatchEvent(new Event("verity-updates-changed"));
+                        } catch (err) {
+                          toast(err.message, "error");
+                        }
+                      }}
+                    >
+                      Withdraw
+                    </button>
+                  )}
+                </div>
                 {a.status !== "eligible" && a.interview && (
                   <div className="actions">
                     <Link className="btn ghost small-btn" to={`/interview/${a.interview}/report`}>
