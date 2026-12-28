@@ -365,71 +365,62 @@ router.get("/:id", async (req, res) => {
   }
 });
 
-// store browser-side proctoring events, calibration, live heartbeat & compressed snapshots
+// store browser-side proctoring events, calibration, live heartbeat & compressed snapshots (atomic, race-free)
 router.post("/:id/proctor", requireRole("candidate"), async (req, res) => {
   try {
-    const interview = await Interview.findOne({ _id: req.params.id, candidate: req.user.id })
-      .select("proctoring liveState status questions");
-    if (!interview) return res.status(404).json({ error: "Not found" });
+    const filter = { _id: req.params.id, candidate: req.user.id };
+    const existing = await Interview.findOne(filter)
+      .select("status questions proctoring.snapshots")
+      .lean();
+    if (!existing) return res.status(404).json({ error: "Not found" });
 
     const { enabled, calibrated, events, liveState, snapshot } = req.body || {};
-    if (!interview.proctoring) {
-      interview.proctoring = {
-        enabled: false,
-        calibrated: false,
-        riskScore: 0,
-        summary: {},
-        events: [],
-        snapshots: [],
-      };
-    }
-    if (typeof enabled === "boolean") interview.proctoring.enabled = enabled;
-    if (typeof calibrated === "boolean") interview.proctoring.calibrated = calibrated;
+    const setOps = {};
+    if (typeof enabled === "boolean") setOps["proctoring.enabled"] = enabled;
+    if (typeof calibrated === "boolean") setOps["proctoring.calibrated"] = calibrated;
 
-    if (liveState && interview.status !== "completed") {
-      if (interview.status === "created" && liveState.active) {
-        interview.status = "in_progress";
+    if (liveState && existing.status !== "completed") {
+      if (existing.status === "created" && liveState.active) {
+        setOps.status = "in_progress";
       }
-      interview.liveState = {
-        active: Boolean(liveState.active),
-        lastHeartbeatAt: new Date(),
-        currentQuestionIndex: Math.max(0, Number(liveState.currentQuestionIndex) || 0),
-        totalQuestions: Math.max(0, Number(liveState.totalQuestions) || interview.questions?.length || 0),
-        currentRound: String(liveState.currentRound || "").slice(0, 32),
-        cameraOk: Boolean(liveState.cameraOk),
-        fullscreenOk: Boolean(liveState.fullscreenOk),
-      };
+      setOps["liveState.active"] = Boolean(liveState.active);
+      setOps["liveState.lastHeartbeatAt"] = new Date();
+      setOps["liveState.currentQuestionIndex"] = Math.max(0, Number(liveState.currentQuestionIndex) || 0);
+      setOps["liveState.totalQuestions"] = Math.max(
+        0,
+        Number(liveState.totalQuestions) || existing.questions?.length || 0
+      );
+      setOps["liveState.currentRound"] = String(liveState.currentRound || "").slice(0, 32);
+      setOps["liveState.cameraOk"] = Boolean(liveState.cameraOk);
+      setOps["liveState.fullscreenOk"] = Boolean(liveState.fullscreenOk);
     }
 
+    const pushOps = {};
+    let replaceBaseline = null;
     if (snapshot && typeof snapshot.image === "string") {
       const img = snapshot.image;
-      const validImg = img.startsWith("data:image/jpeg;base64,") && img.length <= 65000;
+      const validImg = img.startsWith("data:image/jpeg;base64,") && img.length <= 180000;
       if (validImg) {
         const kind = ["baseline", "random", "flag"].includes(snapshot.kind) ? snapshot.kind : "random";
-        let snaps = interview.proctoring.snapshots || [];
-        if (kind === "baseline") {
-          snaps = snaps.filter((s) => s.kind !== "baseline");
-        } else if (snaps.length >= 24) {
-          // Keep baseline intact and evict the oldest non-baseline capture so live stream stays fresh
-          const dropIdx = snaps.findIndex((s) => s.kind !== "baseline");
-          if (dropIdx >= 0) snaps.splice(dropIdx, 1);
-          else snaps.shift();
-        }
-        snaps.push({
+        const snapDoc = {
           kind,
           at: new Date(),
           detail: String(snapshot.detail || "").slice(0, 120),
           image: img,
-        });
-        interview.proctoring.snapshots = snaps;
+        };
+        if (kind === "baseline") {
+          replaceBaseline = snapDoc;
+        } else {
+          pushOps["proctoring.snapshots"] = { $each: [snapDoc], $slice: -24 };
+        }
       }
     }
 
     if (Array.isArray(events) && events.length) {
-      const space = Math.max(0, 300 - (interview.proctoring.events?.length || 0));
-      for (const ev of events.slice(0, space)) {
+      const validEvents = [];
+      for (const ev of events.slice(0, 50)) {
         if (!ev || !PROCTOR_TYPES.has(ev.type)) continue;
-        interview.proctoring.events.push({
+        validEvents.push({
           type: ev.type,
           at: ev.at ? new Date(ev.at) : new Date(),
           durationSec: Math.min(3600, Math.max(0, Number(ev.durationSec) || 0)),
@@ -437,12 +428,34 @@ router.post("/:id/proctor", requireRole("candidate"), async (req, res) => {
           detail: String(ev.detail || "").slice(0, 160),
         });
       }
+      if (validEvents.length) {
+        pushOps["proctoring.events"] = { $each: validEvents, $slice: -300 };
+      }
     }
 
-    const { summary, riskScore } = computeProctorMetrics(interview.proctoring.events || []);
-    interview.proctoring.summary = summary;
-    interview.proctoring.riskScore = riskScore;
-    await interview.save();
+    if (replaceBaseline) {
+      await Interview.updateOne(filter, { $pull: { "proctoring.snapshots": { kind: "baseline" } } });
+      pushOps["proctoring.snapshots"] = { $each: [replaceBaseline], $slice: -24 };
+    }
+
+    const updateDoc = {};
+    if (Object.keys(setOps).length) updateDoc.$set = setOps;
+    if (Object.keys(pushOps).length) updateDoc.$push = pushOps;
+
+    if (Object.keys(updateDoc).length) {
+      const updated = await Interview.findOneAndUpdate(filter, updateDoc, {
+        new: true,
+        select: "proctoring.events",
+      }).lean();
+
+      if (pushOps["proctoring.events"] && updated?.proctoring?.events) {
+        const { summary, riskScore } = computeProctorMetrics(updated.proctoring.events);
+        await Interview.updateOne(filter, {
+          $set: { "proctoring.summary": summary, "proctoring.riskScore": riskScore },
+        });
+      }
+    }
+
     res.json({ saved: true });
   } catch (e) {
     if (e.name === "CastError") return res.status(400).json({ error: "Invalid id" });

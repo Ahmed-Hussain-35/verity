@@ -191,6 +191,7 @@ export default function Lobby() {
           ...curr,
           bounds: {
             ...prevBounds,
+            userCalibrated: true,
             maxPitchDown: Math.max(0.05, Number((pt.pitch - curr.pitch).toFixed(4))),
             maxIrisDown: Math.max(0.1, Number((pt.irisY - curr.irisY).toFixed(4))),
             maxLookDown: Math.max(0.32, Number(pt.lookDown.toFixed(4))),
@@ -202,6 +203,7 @@ export default function Lobby() {
           ...curr,
           bounds: {
             ...prevBounds,
+            userCalibrated: true,
             maxYawSide: Math.max(0.1, Number(Math.abs(pt.yaw - curr.yaw).toFixed(4))),
             maxIrisSide: Math.max(0.12, Number(Math.abs(pt.irisX - curr.irisX).toFixed(4))),
             maxLookSide: Math.max(0.36, Number(pt.lookSide.toFixed(4))),

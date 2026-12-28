@@ -464,53 +464,62 @@ export async function startProctoring({
 
         const yawAbs = feats[0];
         const pitchDown = feats[1];
+        const pitchUp = feats[2];
         const irisSide = feats[3];
         const irisDown = feats[4];
+        const irisUp = feats[5];
         const lookSide = feats[6];
         const lookDown = feats[7];
+        const lookUp = feats[8];
         const b = baseline?.bounds;
 
-        // Check personalized screen-bounds first so looking at the bottom or edges of your own display stays Centered
-        const insideCalibratedBounds = b
-          ? pitchDown <= (b.maxPitchDown ?? 0.08) + 0.035 &&
-            irisDown <= (b.maxIrisDown ?? 0.14) + 0.08 &&
-            lookDown <= (b.maxLookDown ?? 0.35) + 0.15 &&
-            yawAbs <= (b.maxYawSide ?? 0.12) + 0.045 &&
-            irisSide <= (b.maxIrisSide ?? 0.16) + 0.08 &&
-            lookSide <= (b.maxLookSide ?? 0.38) + 0.15
-          : pitchDown <= 0.055 && irisDown <= 0.12 && lookDown <= 0.36 && yawAbs <= 0.11 && irisSide <= 0.14 && lookSide <= 0.42;
+        // Only expand screen allowance when the candidate explicitly calibrated their monitor edges
+        const insideUserScreen = Boolean(
+          b?.userCalibrated &&
+            pitchDown <= (b.maxPitchDown ?? 0.06) + 0.025 &&
+            irisDown <= (b.maxIrisDown ?? 0.12) + 0.045 &&
+            lookDown <= (b.maxLookDown ?? 0.36) + 0.1 &&
+            yawAbs <= (b.maxYawSide ?? 0.09) + 0.025 &&
+            irisSide <= (b.maxIrisSide ?? 0.12) + 0.045 &&
+            lookSide <= (b.maxLookSide ?? 0.34) + 0.1 &&
+            pitchUp <= 0.06 &&
+            irisUp <= 0.12
+        );
 
-        const targetProbs = insideCalibratedBounds
+        const targetProbs = insideUserScreen
           ? { on_screen: 1, off_screen_side: 0, looking_down_lap: 0 }
           : pred.probs;
 
-        const alpha = 0.35;
+        const alpha = 0.52;
         ema = {
           on_screen: ema.on_screen * (1 - alpha) + targetProbs.on_screen * alpha,
           off_screen_side: ema.off_screen_side * (1 - alpha) + targetProbs.off_screen_side * alpha,
           looking_down_lap: ema.looking_down_lap * (1 - alpha) + targetProbs.looking_down_lap * alpha,
         };
 
-        const downGate = b ? (pitchDown > (b.maxPitchDown ?? 0.08) + 0.04 || irisDown > (b.maxIrisDown ?? 0.14) + 0.09) : true;
-        const sideGate = b ? (yawAbs > (b.maxYawSide ?? 0.12) + 0.05 || irisSide > (b.maxIrisSide ?? 0.16) + 0.09) : true;
+        const rawSide = yawAbs > 0.075 || irisSide > 0.09 || lookSide > 0.32;
+        const rawDown = pitchDown > 0.055 || irisDown > 0.11 || lookDown > 0.36;
+        const rawUp = pitchUp > 0.055 || irisUp > 0.11 || lookUp > 0.36;
 
-        const isDown = !insideCalibratedBounds && downGate && ema.looking_down_lap >= 0.78;
-        const isSide = !insideCalibratedBounds && sideGate && ema.off_screen_side >= 0.76;
+        const isDown = !insideUserScreen && (rawDown || ema.looking_down_lap >= 0.62);
+        const isSide = !insideUserScreen && (rawSide || rawUp || ema.off_screen_side >= 0.62);
         emitGaze(
           isDown
-            ? `Looking down (${Math.round(ema.looking_down_lap * 100)}%)`
+            ? `Looking down (${Math.round(Math.max(ema.looking_down_lap, lookDown) * 100)}%)`
+            : rawUp
+            ? "Looking up off-screen"
             : isSide
-            ? `Off-screen (${Math.round(ema.off_screen_side * 100)}%)`
+            ? `Off-screen (${Math.round(Math.max(ema.off_screen_side, lookSide) * 100)}%)`
             : "Centered"
         );
 
         if (isDown) {
           if (!downStartTs) downStartTs = ts;
-          if (ts - downStartTs >= 550 && ts - lastDownCounted >= 4000) {
+          if (ts - downStartTs >= 450 && ts - lastDownCounted >= 3500) {
             lastDownCounted = ts;
             downGlanceTimes = downGlanceTimes.filter((t) => ts - t <= 300000);
             downGlanceTimes.push(ts);
-            if (downGlanceTimes.length >= 3 && ts - lastPatternEmit >= 12000) {
+            if (downGlanceTimes.length >= 3 && ts - lastPatternEmit >= 10000) {
               lastPatternEmit = ts;
               emitWarning(
                 `Repeated downward glances (${downGlanceTimes.length}x) — possible off-camera phone/notes.`
@@ -519,7 +528,7 @@ export async function startProctoring({
                 type: "looking_away",
                 at: new Date().toISOString(),
                 durationSec: 1,
-                confidence: Number(ema.looking_down_lap.toFixed(2)),
+                confidence: Number(Math.max(0.75, ema.looking_down_lap).toFixed(2)),
                 detail: `Repeated downward glances (${downGlanceTimes.length}x in 5m — possible lap/phone check)`,
               });
             }
@@ -531,12 +540,14 @@ export async function startProctoring({
         if (isDown || isSide) {
           if (!awayStartTs) awayStartTs = ts;
           const elapsed = ts - awayStartTs;
-          const requiredMs = isDown ? 1100 : 1200;
-          if (elapsed >= requiredMs && ts - lastAwayEmit >= 4000) {
+          const requiredMs = 700;
+          if (elapsed >= requiredMs && ts - lastAwayEmit >= 3500) {
             lastAwayEmit = ts;
-            const conf = isDown ? ema.looking_down_lap : ema.off_screen_side;
+            const conf = isDown ? Math.max(0.7, ema.looking_down_lap) : Math.max(0.7, ema.off_screen_side);
             const detail = isDown
               ? `Looking down off-screen (${Math.round(conf * 100)}% conf)`
+              : rawUp
+              ? `Looking up off-screen (${Math.round(conf * 100)}% conf)`
               : `Looking off-screen (${Math.round(conf * 100)}% conf)`;
             emitWarning(`Gaze alert: ${detail}`);
             onEvent?.({

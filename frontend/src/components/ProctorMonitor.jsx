@@ -13,6 +13,7 @@ const ProctorMonitor = memo(function ProctorMonitor({
   const warnTimerRef = useRef(null);
   const snapTimerRef = useRef(null);
   const snapCountRef = useRef(0);
+  const lastFlagSnapRef = useRef(0);
 
   // Keep latest callbacks in refs so startProctoring NEVER restarts on parent re-renders
   const statusCbRef = useRef(onStatusChange);
@@ -55,34 +56,55 @@ const ProctorMonitor = memo(function ProctorMonitor({
         warnTimerRef.current = setTimeout(() => setWarning(""), 4000);
       },
       onEvent: (ev) => {
-        if (active) eventCbRef.current?.(ev);
+        if (!active) return;
+        eventCbRef.current?.(ev);
+        // Capture evidence screenshot whenever a violation occurs (max 1 per 5s)
+        const now = Date.now();
+        if (
+          snapshotCbRef.current &&
+          snapCountRef.current < 24 &&
+          now - lastFlagSnapRef.current >= 5000
+        ) {
+          const img = captureCompressedSnapshot(videoRef.current, 320, 0.48);
+          if (img) {
+            lastFlagSnapRef.current = now;
+            snapCountRef.current += 1;
+            snapshotCbRef.current({
+              kind: "flag",
+              detail: ev.detail || ev.type.replace(/_/g, " "),
+              image: img,
+            });
+          }
+        }
       },
     }).then((fn) => {
       if (active) stopFn = fn;
       else fn?.();
     });
 
-    const scheduleNextSnap = (first = false) => {
-      const delayMs = first
-        ? 8000 + Math.round(Math.random() * 4000)
-        : 18000 + Math.round(Math.random() * 14000);
+    const scheduleNextSnap = (delayOverride) => {
+      const delayMs =
+        typeof delayOverride === "number"
+          ? delayOverride
+          : 12000 + Math.round(Math.random() * 8000);
       snapTimerRef.current = setTimeout(() => {
-        if (!active) return;
-        if (snapshotCbRef.current && snapCountRef.current < 24) {
-          const img = captureCompressedSnapshot(videoRef.current, 320, 0.48);
-          if (img) {
-            snapCountRef.current += 1;
-            snapshotCbRef.current({
-              kind: "random",
-              detail: "Periodic integrity capture",
-              image: img,
-            });
-          }
-          scheduleNextSnap(false);
+        if (!active || snapCountRef.current >= 24) return;
+        const img = captureCompressedSnapshot(videoRef.current, 320, 0.48);
+        if (img && snapshotCbRef.current) {
+          snapCountRef.current += 1;
+          snapshotCbRef.current({
+            kind: "random",
+            detail: "Periodic integrity capture",
+            image: img,
+          });
+          scheduleNextSnap();
+        } else {
+          // Camera still warming up — retry quickly instead of stopping forever
+          scheduleNextSnap(2500);
         }
       }, delayMs);
     };
-    scheduleNextSnap(true);
+    scheduleNextSnap(4500 + Math.round(Math.random() * 2000));
 
     return () => {
       active = false;

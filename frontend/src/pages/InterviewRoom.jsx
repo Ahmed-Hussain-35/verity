@@ -250,6 +250,7 @@ export default function InterviewRoom() {
 
   const submitFinish = useCallback(
     async (reason = "") => {
+      const pendingEvents = proctorEnabled ? eventQueueRef.current.splice(0, 50) : [];
       completedRef.current = true;
       setSessionEnded(true);
       setLockedOut(false);
@@ -259,12 +260,24 @@ export default function InterviewRoom() {
       } catch {}
       voiceCleanupRef.current?.();
       releaseMic();
-      flushProctorKeepalive();
       setBusy(true);
       setGradingStage(1);
       const t2 = setTimeout(() => setGradingStage(2), 380);
       const t3 = setTimeout(() => setGradingStage(3), 760);
       try {
+        if (proctorEnabled) {
+          try {
+            await api(`/api/interviews/${id}/proctor`, {
+              method: "POST",
+              body: {
+                enabled: true,
+                calibrated: calibratedRef.current,
+                events: pendingEvents,
+                liveState: buildLiveState(false),
+              },
+            });
+          } catch {}
+        }
         await api(`/api/interviews/${id}/finish`, {
           method: "POST",
           body: reason ? { reason } : undefined,
@@ -282,7 +295,7 @@ export default function InterviewRoom() {
         setBusy(false);
       }
     },
-    [exitFullscreenSafe, flushProctorKeepalive, id, navigate, releaseMic, testMode]
+    [buildLiveState, exitFullscreenSafe, id, navigate, proctorEnabled, releaseMic, testMode]
   );
 
   const registerEscapeViolation = useCallback(

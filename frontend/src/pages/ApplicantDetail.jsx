@@ -594,7 +594,9 @@ export default function ApplicantDetail() {
                       >
                         <img src={s.image} alt={s.kind} />
                         <div className="snapshot-meta">
-                          <span>{s.kind === "baseline" ? "Reference" : "Random check"}</span>
+                          <span>
+                            {s.kind === "baseline" ? "Reference" : s.kind === "flag" ? "Flag capture" : "Random check"}
+                          </span>
                           <span>{s.at ? new Date(s.at).toLocaleTimeString() : ""}</span>
                         </div>
                       </button>
