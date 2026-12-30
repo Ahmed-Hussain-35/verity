@@ -286,9 +286,9 @@ export default function Landing() {
   const [jobs, setJobs] = useState([]);
 
   usePageMeta({
-    title: "Verity — AI Hiring, ATS Screening & Proctored Voice Interviews",
+    title: "Verity — AI Hiring & Proctored Voice Interviews",
     description:
-      "Post jobs with deterministic ATS shortlisting and AI proctored interviews, or practice realistic HR, Technical, and Behavioral voice interviews for free.",
+      "Screen résumés with ATS matching, run proctored AI voice interviews, and review ranked scorecards. Start free today.",
     path: "/",
     jsonLd: {
       "@context": "https://schema.org",
