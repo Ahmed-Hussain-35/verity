@@ -722,6 +722,8 @@ export default function InterviewRoom() {
       const isBlockedNav =
         e.key === "F5" ||
         e.key === "F11" ||
+        e.key === "PrintScreen" ||
+        (e.altKey && k === "tab") ||
         (mod && ["r", "t", "n", "w", "u", "p", "s", "c", "v", "x"].includes(k));
 
       if (isDevTools || isBlockedNav) {

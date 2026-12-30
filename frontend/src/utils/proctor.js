@@ -299,9 +299,35 @@ function eyeIrisMetrics(landmarks) {
 
   const lipTop = landmarks[13];
   const lipBot = landmarks[14];
+  const lipLeft = landmarks[61];
+  const lipRight = landmarks[291];
+  const mouthW = lipLeft && lipRight ? Math.max(0.02, Math.abs(lipRight.x - lipLeft.x)) : faceW * 0.4;
   const lipGap = lipTop && lipBot ? Math.abs(lipBot.y - lipTop.y) / faceH : 0;
+  const mar = lipTop && lipBot ? Math.abs(lipBot.y - lipTop.y) / mouthW : 0;
 
-  return { yaw, pitch, irisX, irisY, irisCornerY, lipGap, rIris, lIris };
+  return { yaw, pitch, irisX, irisY, irisCornerY, lipGap, mar, rIris, lIris };
+}
+
+const OUTER_LIP_RING = [61, 146, 91, 181, 84, 17, 314, 405, 321, 375, 291, 409, 270, 269, 267, 0, 37, 39, 40, 185];
+const INNER_LIP_RING = [78, 95, 88, 178, 87, 14, 317, 402, 318, 324, 308, 415, 310, 311, 312, 13, 82, 81, 80, 191];
+
+function strokeRing(ctx, lm, indices, w, h) {
+  let started = false;
+  ctx.beginPath();
+  for (const idx of indices) {
+    const p = lm[idx];
+    if (!p) continue;
+    if (!started) {
+      ctx.moveTo(p.x * w, p.y * h);
+      started = true;
+    } else {
+      ctx.lineTo(p.x * w, p.y * h);
+    }
+  }
+  if (started) {
+    ctx.closePath();
+    ctx.stroke();
+  }
 }
 
 function blendshapeGaze(blendshapes) {
@@ -321,9 +347,11 @@ function blendshapeGaze(blendshapes) {
   };
 }
 
-// Fast lightweight overlay (~8 canvas calls instead of 100+ mesh connectors)
-function drawFastOverlay(ctx, w, h, faces) {
+// Fast lightweight overlay (face box, iris circles, and live outer/inner lip-sync contour)
+function drawFastOverlay(ctx, w, h, faces, lipSyncStatus = "Synced") {
   ctx.clearRect(0, 0, w, h);
+  const lipMismatch = lipSyncStatus === "Mismatch";
+  const lipSpeaking = lipSyncStatus === "Speaking (Synced)";
   for (const lm of faces) {
     const top = lm[10];
     const bot = lm[152];
@@ -349,6 +377,14 @@ function drawFastOverlay(ctx, w, h, faces) {
       ctx.arc(p.x * w, p.y * h, 4.5, 0, Math.PI * 2);
       ctx.stroke();
     }
+    ctx.strokeStyle = lipMismatch
+      ? "rgba(245, 158, 11, 0.92)"
+      : lipSpeaking
+      ? "rgba(56, 189, 248, 0.88)"
+      : "rgba(91, 227, 160, 0.72)";
+    ctx.lineWidth = lipMismatch ? 1.7 : 1.2;
+    strokeRing(ctx, lm, OUTER_LIP_RING, w, h);
+    strokeRing(ctx, lm, INNER_LIP_RING, w, h);
   }
 }
 
@@ -434,6 +470,7 @@ export async function startProctoring({
   getAudioTelemetry,
   onStatus,
   onGaze,
+  onLipSync,
   onBaseline,
   onFeatures,
   onWarning,
@@ -454,6 +491,7 @@ export async function startProctoring({
   let lastFrameAt = 0;
   let lastPhoneCheck = 0;
   let lastGazeText = "";
+  let lastLipText = "";
 
   const stopNow = () => {
     stopped = true;
@@ -502,6 +540,11 @@ export async function startProctoring({
   let prevAiState = "";
   let audioGraceUntil = 0;
   let lastAudioEmit = 0;
+  let prevMar = 0;
+  let prevJaw = 0;
+  let lipAlertUntil = 0;
+  let darkStartTs = null;
+  let lastDarkEmit = 0;
   const motionCanvas = document.createElement("canvas");
   motionCanvas.width = 32;
   motionCanvas.height = 24;
@@ -511,6 +554,12 @@ export async function startProctoring({
     if (txt !== lastGazeText) {
       lastGazeText = txt;
       onGaze?.(txt);
+    }
+  };
+  const emitLipSync = (txt) => {
+    if (txt !== lastLipText) {
+      lastLipText = txt;
+      onLipSync?.(txt);
     }
   };
   const emitWarning = (msg) => onWarning?.(msg);
@@ -694,10 +743,9 @@ export async function startProctoring({
         return;
       }
 
-      const faces = result?.faceLandmarks || [];
-      drawFastOverlay(ctx, canvasEl.width, canvasEl.height, faces);
-
       const ts = Date.now();
+      const lipOverlayState = ts < lipAlertUntil ? "Mismatch" : lastLipText || "Synced";
+      drawFastOverlay(ctx, canvasEl.width, canvasEl.height, faces, lipOverlayState);
 
       const runObjectDetection = () => {
         if (!objectDetector || ts - lastPhoneCheck < 800) return;
@@ -744,68 +792,120 @@ export async function startProctoring({
         } catch {}
       };
 
-      const checkAudioAnomaly = (jawOpenVal, lipGapVal) => {
-        if (typeof getAudioTelemetry !== "function") return;
-        const aud = getAudioTelemetry();
-        if (!aud || !Number.isFinite(aud.speechBand)) return;
+      const checkAudioAnomaly = (jawOpenVal, marVal) => {
+        const lipVel = Math.abs(marVal - prevMar) + Math.abs(jawOpenVal - prevJaw);
+        prevMar = marVal;
+        prevJaw = jawOpenVal;
+
+        const lipsMoving = marVal >= 0.085 || jawOpenVal >= 0.075 || lipVel >= 0.035;
+        const aud = typeof getAudioTelemetry === "function" ? getAudioTelemetry() : null;
+        if (!aud || !Number.isFinite(aud.speechBand)) {
+          if (ts >= lipAlertUntil) emitLipSync(lipsMoving ? "Speaking (Synced)" : "Synced");
+          return;
+        }
         if (aud.aiState !== prevAiState) {
           if (prevAiState === "listening" || prevAiState === "speaking") {
             audioGraceUntil = ts + 650;
           }
           prevAiState = aud.aiState;
         }
-        if (aud.aiState === "speaking" || ts < audioGraceUntil) {
+        if (ts < audioGraceUntil) {
           audioWindow = [];
           return;
         }
-        if (aud.speechBand < 22) {
+        if (aud.speechBand < 22 && aud.aiState !== "speaking") {
           audioNoiseFloor = audioNoiseFloor * 0.9 + aud.speechBand * 0.1;
         }
         const voiceActive = aud.speechBand >= Math.max(24, audioNoiseFloor + 13);
-        const lipsActive = jawOpenVal >= 0.085 || lipGapVal >= 0.022;
-        audioWindow.push({ ts, voiceActive, lipsActive });
-        audioWindow = audioWindow.filter((s) => ts - s.ts <= 1400);
-        if (ts - lastAudioEmit < 7000) return;
+        audioWindow.push({ ts, voiceActive, lipsMoving, mar: marVal, lipVel, jaw: jawOpenVal });
+        audioWindow = audioWindow.filter((s) => ts - s.ts <= 1600);
 
-        // 1. Someone else talking while candidate lips stay closed
-        const recent1s = audioWindow.filter((s) => ts - s.ts <= 1050);
-        if (
-          recent1s.length >= 4 &&
-          recent1s.every((s) => s.voiceActive) &&
-          recent1s.every((s) => !s.lipsActive)
-        ) {
+        const triggerLipAlert = (msg, confidence) => {
           lastAudioEmit = ts;
+          lipAlertUntil = ts + 3200;
           audioWindow = [];
-          const msg = "Second-person or external speech detected while your lips remained closed.";
+          emitLipSync("Mismatch");
           emitWarning(msg);
           onEvent?.({
             type: "audio_anomaly",
             at: new Date().toISOString(),
             durationSec: 1,
-            confidence: 0.88,
+            confidence,
             detail: msg,
           });
+        };
+
+        if (ts >= lipAlertUntil) {
+          if (aud.aiState === "listening" && voiceActive && lipsMoving) {
+            emitLipSync("Speaking (Synced)");
+          } else {
+            emitLipSync("Synced");
+          }
+        }
+        if (ts - lastAudioEmit < 7000) return;
+
+        // 1. Speech while AI is speaking -> check candidate visual lip oscillation (speaker-bleed safe)
+        if (aud.aiState === "speaking") {
+          const speakWin = audioWindow.filter((s) => ts - s.ts <= 1400);
+          if (
+            speakWin.length >= 6 &&
+            speakWin.filter((s) => s.lipsMoving).length >= 5 &&
+            speakWin.filter((s) => s.lipVel >= 0.035).length >= 3
+          ) {
+            triggerLipAlert("Lip movement detected while AI question was speaking — stay silent until prompt ends.", 0.85);
+          }
           return;
         }
 
-        // 2. Side conversation while interview is idle/processing between questions
+        // 2. Audio without Lip Sync: second person or external speaker talking while candidate lips are still
+        const recent1s = audioWindow.filter((s) => ts - s.ts <= 1050);
+        const maxRecentVel = recent1s.reduce((mx, s) => Math.max(mx, s.lipVel), 0);
+        if (
+          recent1s.length >= 4 &&
+          recent1s.every((s) => s.voiceActive) &&
+          recent1s.every((s) => !s.lipsMoving) &&
+          maxRecentVel < 0.03
+        ) {
+          triggerLipAlert("Audio without lip sync — possible external voice or second person speaking.", 0.9);
+          return;
+        }
+
+        // 3. Silent Lip Movement without Voice: whispering/mouthing to a helper off-mic
+        const silentWin = audioWindow.filter((s) => ts - s.ts <= 1400);
+        if (
+          silentWin.length >= 5 &&
+          silentWin.every((s) => !s.voiceActive) &&
+          silentWin.filter((s) => s.lipsMoving).length >= 4 &&
+          silentWin.filter((s) => s.lipVel >= 0.035).length >= 2
+        ) {
+          triggerLipAlert("Lip movement without voice audio — possible silent whispering or off-mic communication.", 0.86);
+          return;
+        }
+
+        // 4. Out-of-Sync Active Answer: loud speech bursts while lips remain flat/frozen
+        if (aud.aiState === "listening") {
+          const syncWin = audioWindow.filter((s) => ts - s.ts <= 1550);
+          const maxVel = syncWin.reduce((mx, s) => Math.max(mx, s.lipVel), 0);
+          const maxMar = syncWin.reduce((mx, s) => Math.max(mx, s.mar), 0);
+          if (
+            syncWin.length >= 6 &&
+            syncWin.filter((s) => s.voiceActive).length >= 6 &&
+            maxVel < 0.025 &&
+            maxMar < 0.07
+          ) {
+            triggerLipAlert("Lip-sync mismatch — speech detected without matching candidate lip motion.", 0.88);
+            return;
+          }
+        }
+
+        // 5. Off-turn conversation while interview is idle/processing between questions
         if (
           (aud.aiState === "idle" || aud.aiState === "processing") &&
           audioWindow.length >= 6 &&
           audioWindow.filter((s) => s.voiceActive).length >= 5 &&
-          audioWindow.filter((s) => s.lipsActive).length >= 3
+          audioWindow.filter((s) => s.lipsMoving).length >= 3
         ) {
-          lastAudioEmit = ts;
-          audioWindow = [];
-          const msg = "Off-turn conversation detected while interview was not listening for an answer.";
-          emitWarning(msg);
-          onEvent?.({
-            type: "audio_anomaly",
-            at: new Date().toISOString(),
-            durationSec: 1,
-            confidence: 0.85,
-            detail: msg,
-          });
+          triggerLipAlert("Off-turn conversation detected while interview was not listening for an answer.", 0.85);
         }
       };
 
@@ -819,9 +919,28 @@ export async function startProctoring({
           const d = motionCtx.getImageData(0, 0, 32, 24).data;
           const samples = [];
           let diffSum = 0;
+          let lumaSum = 0;
           for (let i = 0; i < d.length; i += 32) {
             const lum = (d[i] + d[i + 1] + d[i + 2]) / 3;
             samples.push(lum);
+            lumaSum += lum;
+          }
+          const avgLuma = samples.length ? lumaSum / samples.length : 128;
+          if (avgLuma < 14) {
+            if (!darkStartTs) darkStartTs = ts;
+            if (ts - darkStartTs >= 3000 && ts - lastDarkEmit >= 6000) {
+              lastDarkEmit = ts;
+              emitWarning("Camera view obstructed or too dark — uncover lens and ensure lighting.");
+              onEvent?.({
+                type: "no_face",
+                at: new Date().toISOString(),
+                durationSec: Math.round((ts - darkStartTs) / 1000),
+                confidence: 0.92,
+                detail: "Camera lens covered or pitch dark frame",
+              });
+            }
+          } else {
+            darkStartTs = null;
           }
           if (prevLuma?.samples?.length === samples.length) {
             for (let i = 0; i < samples.length; i++) {
@@ -890,7 +1009,7 @@ export async function startProctoring({
 
       const m = eyeIrisMetrics(faces[0]);
       const bg = blendshapeGaze(result?.faceBlendshapes);
-      checkAudioAnomaly(bg?.jawOpen || 0, m?.lipGap || 0);
+      checkAudioAnomaly(bg?.jawOpen || 0, m?.mar || 0);
 
       // Ignore true full blinks (>= 0.58) without blocking downward gaze eyelid droop (0.32..0.55)
       if (bg && bg.blink >= 0.58) {

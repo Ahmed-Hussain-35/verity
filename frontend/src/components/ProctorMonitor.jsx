@@ -32,6 +32,7 @@ const ProctorMonitor = memo(function ProctorMonitor({
     calibrated: false,
   });
   const [gazeState, setGazeState] = useState("Centered");
+  const [lipSyncState, setLipSyncState] = useState("Synced");
   const [warning, setWarning] = useState("");
 
   useEffect(() => {
@@ -52,6 +53,9 @@ const ProctorMonitor = memo(function ProctorMonitor({
       },
       onGaze: (g) => {
         if (active) setGazeState(g);
+      },
+      onLipSync: (ls) => {
+        if (active) setLipSyncState(ls);
       },
       onWarning: (msg) => {
         if (!active) return;
@@ -158,9 +162,14 @@ const ProctorMonitor = memo(function ProctorMonitor({
             {proctorStatus.text}
           </span>
           {proctorStatus.calibrated && (
-            <span className={`chip ${gazeState === "Centered" ? "ok" : "warn"}`}>
-              Gaze: {gazeState}
-            </span>
+            <>
+              <span className={`chip ${gazeState === "Centered" ? "ok" : "warn"}`}>
+                Gaze: {gazeState}
+              </span>
+              <span className={`chip ${lipSyncState === "Mismatch" ? "warn" : "ok"}`}>
+                Lip Sync: {lipSyncState}
+              </span>
+            </>
           )}
         </div>
         {warning && <div className="proctor-warning">{warning}</div>}
