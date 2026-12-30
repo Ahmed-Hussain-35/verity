@@ -7,6 +7,7 @@ import HeroPathIllustration from "../components/HeroPathIllustration";
 import WalkthroughStage from "../components/WalkthroughStage";
 import ErrorBoundary from "../components/ErrorBoundary";
 import { useScrollReveal } from "../utils/useScrollReveal";
+import { usePageMeta } from "../utils/usePageMeta";
 
 function CountUpStat({ raw }) {
   const [display, setDisplay] = useState(raw);
@@ -283,6 +284,22 @@ function StarRow({ count = 5 }) {
 
 export default function Landing() {
   const [jobs, setJobs] = useState([]);
+
+  usePageMeta({
+    title: "Verity — AI Hiring, ATS Screening & Proctored Voice Interviews",
+    description:
+      "Post jobs with deterministic ATS shortlisting and AI proctored interviews, or practice realistic HR, Technical, and Behavioral voice interviews for free.",
+    path: "/",
+    jsonLd: {
+      "@context": "https://schema.org",
+      "@type": "WebApplication",
+      name: "Verity",
+      applicationCategory: "BusinessApplication",
+      operatingSystem: "Web",
+      description:
+        "AI hiring and interview platform with ATS resume scoring, voice AI interviews, and integrity proctoring.",
+    },
+  });
 
   useEffect(() => {
     api("/api/jobs/public")

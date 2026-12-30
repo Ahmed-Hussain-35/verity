@@ -3,21 +3,29 @@ import Job from "../models/Job.js";
 import Application from "../models/Application.js";
 import crypto from "node:crypto";
 import { Router } from "express";
-import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import multer from "multer";
 import { OAuth2Client } from "google-auth-library";
 import User from "../models/User.js";
-import { requireAuth } from "../middleware/auth.js";
+import { getJwtSecret, requireAuth } from "../middleware/auth.js";
 import { rateLimit } from "../middleware/rateLimit.js";
 import { fileToText, detectResumeMime } from "../services/resume.js";
 import { isEmailConfigured, sendEmail } from "../services/email.js";
+import {
+  auditLog,
+  hashPassword,
+  needsPasswordUpgrade,
+  safeErrorMessage,
+  sanitizeFilename,
+  verifyPassword,
+} from "../utils/security.js";
 
 const router = Router();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } });
 const resetLimit = rateLimit({
   windowMs: 15 * 60 * 1000,
   max: 5,
+  keyFn: (req) => `${req.ip}:${String(req.body?.email || "").trim().toLowerCase().slice(0, 80)}`,
   message: "Too many password reset requests. Please try again in 15 minutes.",
 });
 const authLimit = rateLimit({
@@ -25,10 +33,19 @@ const authLimit = rateLimit({
   max: 25,
   message: "Too many authentication attempts. Please try again later.",
 });
+const meWriteLimit = rateLimit({
+  windowMs: 10 * 60 * 1000,
+  max: 20,
+  message: "Too many account updates. Please wait a moment and try again.",
+});
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 const sign = (u) =>
-  jwt.sign({ id: u._id, role: u.role, name: u.name }, process.env.JWT_SECRET, { expiresIn: "7d" });
+  jwt.sign(
+    { id: u._id, role: u.role, name: u.name, tv: u.tokenVersion ?? 0 },
+    getJwtSecret(),
+    { algorithm: "HS256", expiresIn: "7d" }
+  );
 
 const publicUser = (u) => ({
   id: u._id,
@@ -74,14 +91,16 @@ router.post("/register", authLimit, async (req, res) => {
     }
     if (await User.findOne({ email })) return res.status(409).json({ error: "Email already used" });
     const user = await User.create({
-      name,
+      name: name.slice(0, 80),
       email,
-      password: await bcrypt.hash(rawPassword, 10),
+      password: await hashPassword(rawPassword),
       role: role === "recruiter" ? "recruiter" : "candidate",
     });
+    auditLog("auth.register", { userId: user._id, role: user.role, ip: req.ip });
     res.json({ token: sign(user), user: publicUser(user) });
   } catch (e) {
-    res.status(500).json({ error: e.message });
+    console.error("Register error:", e.message);
+    res.status(500).json({ error: safeErrorMessage(e, "Could not create account.") });
   }
 });
 
@@ -93,15 +112,28 @@ router.post("/login", authLimit, async (req, res) => {
       return res.status(400).json({ error: "Email and password are required" });
     }
     const email = rawEmail.trim().toLowerCase();
-    const user = await User.findOne({ email });
-    if (!user) return res.status(401).json({ error: "Wrong email or password" });
-    if (!user.password)
-      return res.status(400).json({ error: "This account uses Google sign-in" });
-    if (!(await bcrypt.compare(rawPassword, user.password)))
+    const user = await User.findOne({ email }).select("+password");
+    if (!user) {
+      auditLog("auth.login_failed", { ip: req.ip, detail: "unknown_email" });
       return res.status(401).json({ error: "Wrong email or password" });
+    }
+    if (!user.password) {
+      auditLog("auth.login_failed", { userId: user._id, ip: req.ip, detail: "google_only_account" });
+      return res.status(400).json({ error: "This account uses Google sign-in" });
+    }
+    if (!(await verifyPassword(user.password, rawPassword))) {
+      auditLog("auth.login_failed", { userId: user._id, ip: req.ip, detail: "bad_password" });
+      return res.status(401).json({ error: "Wrong email or password" });
+    }
+    if (needsPasswordUpgrade(user.password)) {
+      user.password = await hashPassword(rawPassword);
+      await user.save();
+    }
+    auditLog("auth.login", { userId: user._id, role: user.role, ip: req.ip });
     res.json({ token: sign(user), user: publicUser(user) });
   } catch (e) {
-    res.status(500).json({ error: e.message });
+    console.error("Login error:", e.message);
+    res.status(500).json({ error: safeErrorMessage(e, "Could not sign in.") });
   }
 });
 
@@ -117,27 +149,38 @@ router.post("/google", authLimit, async (req, res) => {
       audience: process.env.GOOGLE_CLIENT_ID,
     });
     const p = ticket.getPayload();
-    if (!p?.email || !p.email_verified)
+    if (!p?.email || !p.email_verified) {
+      auditLog("auth.google_failed", { ip: req.ip, detail: "unverified_email" });
       return res.status(401).json({ error: "Google email not verified" });
+    }
 
     const normalizedEmail = String(p.email).trim().toLowerCase();
-    let user = await User.findOne({ email: normalizedEmail });
+    let user = await User.findOne({ email: normalizedEmail }).select("+password");
     if (!user) {
       user = await User.create({
-        name: p.name || normalizedEmail.split("@")[0],
+        name: String(p.name || normalizedEmail.split("@")[0]).slice(0, 80),
         email: normalizedEmail,
         googleId: p.sub,
         role: role === "recruiter" ? "recruiter" : "candidate",
       });
     } else if (!user.googleId) {
+      auditLog("auth.google_conflict", { userId: user._id, ip: req.ip });
       return res.status(409).json({
         error: "An account with this email already exists. Sign in with your password or reset it via Forgot password.",
       });
     }
+    auditLog("auth.google_login", { userId: user._id, role: user.role, ip: req.ip });
     res.json({ token: sign(user), user: publicUser(user) });
   } catch {
+    auditLog("auth.google_failed", { ip: req.ip, detail: "token_invalid" });
     res.status(401).json({ error: "Google sign-in failed" });
   }
+});
+
+router.post("/logout", requireAuth, async (req, res) => {
+  await User.updateOne({ _id: req.user.id }, { $inc: { tokenVersion: 1 } }).catch(() => {});
+  auditLog("auth.logout", { userId: req.user.id, role: req.user.role, ip: req.ip });
+  res.json({ loggedOut: true });
 });
 
 router.post("/forgot-password", resetLimit, async (req, res) => {
@@ -158,26 +201,31 @@ router.post("/forgot-password", resetLimit, async (req, res) => {
       user.resetExpires = new Date(Date.now() + 15 * 60 * 1000);
       await user.save();
 
-      const base = (process.env.FRONTEND_URL || "http://localhost:5173").replace(/\/+$/, "");
+      const base = (process.env.FRONTEND_URL || "http://localhost:5173").split(",")[0].trim().replace(/\/+$/, "");
       const link = `${base}/reset-password?token=${rawToken}`;
       await sendEmail({
         to: user.email,
         subject: "Reset your Verity password",
         text: `Hi ${user.name},\n\nUse this link within 15 minutes to reset your Verity password:\n${link}\n\nIf you did not request this, ignore this email.`,
       });
+      auditLog("auth.password_reset_requested", { userId: user._id, ip: req.ip });
+    } else {
+      auditLog("auth.password_reset_unknown", { ip: req.ip });
     }
 
     res.json({ message: "If an account exists for that email, a reset link has been sent." });
   } catch (e) {
-    res.status(500).json({ error: e.message });
+    console.error("Forgot password error:", e.message);
+    res.status(500).json({ error: "Could not process password reset request." });
   }
 });
 
 router.post("/reset-password", resetLimit, async (req, res) => {
   try {
     const { token, newPassword } = req.body || {};
-    if (!token || !newPassword || String(newPassword).length < 6) {
-      return res.status(400).json({ error: "Valid reset token and password (min 6 chars) required" });
+    const pwStr = String(newPassword || "");
+    if (!token || pwStr.length < 6 || pwStr.length > 128) {
+      return res.status(400).json({ error: "Valid reset token and password (6-128 chars) required" });
     }
 
     const hash = crypto.createHash("sha256").update(String(token)).digest("hex");
@@ -186,28 +234,34 @@ router.post("/reset-password", resetLimit, async (req, res) => {
       resetExpires: { $gt: new Date() },
     }).select("+resetTokenHash +resetExpires");
 
-    if (!user) return res.status(400).json({ error: "Reset link is invalid or expired" });
+    if (!user) {
+      auditLog("auth.password_reset_invalid", { ip: req.ip });
+      return res.status(400).json({ error: "Reset link is invalid or expired" });
+    }
 
-    user.password = await bcrypt.hash(String(newPassword), 10);
+    user.password = await hashPassword(pwStr);
+    user.tokenVersion = (user.tokenVersion || 0) + 1;
     user.resetTokenHash = undefined;
     user.resetExpires = undefined;
     await user.save();
+    auditLog("auth.password_reset_completed", { userId: user._id, ip: req.ip });
 
     res.json({ reset: true });
   } catch (e) {
-    res.status(500).json({ error: e.message });
+    console.error("Reset password error:", e.message);
+    res.status(500).json({ error: "Could not reset password." });
   }
 });
 
 router.get("/me", requireAuth, async (req, res) => {
-  const user = await User.findById(req.user.id);
+  const user = await User.findById(req.user.id).select("+password");
   if (!user) return res.status(404).json({ error: "User not found" });
   res.json({ user: publicUser(user) });
 });
 
-router.patch("/me", requireAuth, async (req, res) => {
+router.patch("/me", requireAuth, meWriteLimit, async (req, res) => {
   try {
-    const user = await User.findById(req.user.id);
+    const user = await User.findById(req.user.id).select("+password");
     if (!user) return res.status(404).json({ error: "User not found" });
 
     const b = req.body || {};
@@ -247,51 +301,60 @@ router.patch("/me", requireAuth, async (req, res) => {
     await user.save();
     res.json({ user: publicUser(user) });
   } catch (e) {
-    res.status(500).json({ error: e.message });
+    console.error("Update profile error:", e.message);
+    res.status(500).json({ error: "Could not update profile." });
   }
 });
 
-router.post("/me/password", requireAuth, async (req, res) => {
+router.post("/me/password", requireAuth, meWriteLimit, async (req, res) => {
   try {
     const { currentPassword, newPassword } = req.body || {};
-    if (!newPassword || String(newPassword).length < 6)
-      return res.status(400).json({ error: "New password must be at least 6 characters" });
+    const pwStr = String(newPassword || "");
+    if (!pwStr || pwStr.length < 6 || pwStr.length > 128)
+      return res.status(400).json({ error: "New password must be 6 to 128 characters" });
 
-    const user = await User.findById(req.user.id);
+    const user = await User.findById(req.user.id).select("+password");
     if (!user) return res.status(404).json({ error: "User not found" });
 
     if (user.password) {
-      if (!currentPassword || !(await bcrypt.compare(currentPassword, user.password)))
+      if (!currentPassword || !(await verifyPassword(user.password, String(currentPassword)))) {
+        auditLog("auth.password_change_failed", { userId: user._id, ip: req.ip });
         return res.status(401).json({ error: "Current password is incorrect" });
+      }
     }
 
-    user.password = await bcrypt.hash(String(newPassword), 10);
+    user.password = await hashPassword(pwStr);
+    user.tokenVersion = (user.tokenVersion || 0) + 1;
     await user.save();
-    res.json({ updated: true, hasPassword: true });
+    auditLog("auth.password_changed", { userId: user._id, ip: req.ip });
+    res.json({ updated: true, hasPassword: true, token: sign(user) });
   } catch (e) {
-    res.status(500).json({ error: e.message });
+    console.error("Password change error:", e.message);
+    res.status(500).json({ error: "Could not update password." });
   }
 });
 
-router.post("/me/resume", requireAuth, upload.single("resume"), async (req, res) => {
+router.post("/me/resume", requireAuth, meWriteLimit, upload.single("resume"), async (req, res) => {
   try {
     if (!req.file) return res.status(400).json({ error: "Attach a PDF or Word (.docx) file" });
     const detectedMime = detectResumeMime(req.file.buffer);
     if (!detectedMime) return res.status(400).json({ error: "Please upload a PDF or Word (.docx) file" });
     await fileToText(req.file.buffer);
-    const user = await User.findById(req.user.id);
+    const user = await User.findById(req.user.id).select("+password");
     if (!user) return res.status(404).json({ error: "User not found" });
     if (!user.profile) user.profile = {};
     user.profile.savedResume = {
       data: req.file.buffer,
       mime: detectedMime,
-      name: req.file.originalname,
+      name: sanitizeFilename(req.file.originalname, "resume.pdf"),
       updatedAt: new Date(),
     };
     await user.save();
     res.json({ user: publicUser(user) });
   } catch (e) {
-    res.status(e.message?.includes("PDF") || e.message?.includes("Word") ? 400 : 500).json({ error: e.message });
+    res.status(e.message?.includes("PDF") || e.message?.includes("Word") ? 400 : 500).json({
+      error: e.message?.includes("PDF") || e.message?.includes("Word") ? e.message : "Could not save resume.",
+    });
   }
 });
 
@@ -299,7 +362,7 @@ router.get("/me/resume", requireAuth, async (req, res) => {
   const user = await User.findById(req.user.id).select("+profile.savedResume.data");
   const file = user?.profile?.savedResume;
   if (!file?.data?.length) return res.status(404).json({ error: "No saved resume" });
-  const safeName = String(file.name || "resume.pdf").replace(/["\r\n]/g, "_");
+  const safeName = sanitizeFilename(file.name, "resume.pdf");
   const safeMime = detectResumeMime(file.data) || "application/octet-stream";
   res.setHeader("X-Content-Type-Options", "nosniff");
   res.setHeader("Content-Type", safeMime);
@@ -310,8 +373,8 @@ router.get("/me/resume", requireAuth, async (req, res) => {
   res.send(file.data);
 });
 
-router.delete("/me/resume", requireAuth, async (req, res) => {
-  const user = await User.findById(req.user.id);
+router.delete("/me/resume", requireAuth, meWriteLimit, async (req, res) => {
+  const user = await User.findById(req.user.id).select("+password");
   if (!user) return res.status(404).json({ error: "User not found" });
   if (user.profile) user.profile.savedResume = undefined;
   await user.save();
@@ -319,7 +382,7 @@ router.delete("/me/resume", requireAuth, async (req, res) => {
 });
 
 // delete the account and everything tied to it
-router.delete("/me", requireAuth, async (req, res) => {
+router.delete("/me", requireAuth, meWriteLimit, async (req, res) => {
   try {
     const jobs = await Job.find({ recruiter: req.user.id }).select("_id");
     const jobIds = jobs.map((j) => j._id);
@@ -335,9 +398,11 @@ router.delete("/me", requireAuth, async (req, res) => {
     );
     await Job.deleteMany({ recruiter: req.user.id });
     await User.findByIdAndDelete(req.user.id);
+    auditLog("auth.account_deleted", { userId: req.user.id, role: req.user.role, ip: req.ip });
     res.json({ deleted: true });
   } catch (e) {
-    res.status(500).json({ error: e.message });
+    console.error("Delete account error:", e.message);
+    res.status(500).json({ error: "Could not delete account." });
   }
 });
 

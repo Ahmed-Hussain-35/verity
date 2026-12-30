@@ -1,5 +1,10 @@
-// Simple in-memory fixed-window rate limiter keyed by user ID (or IP).
-export function rateLimit({ windowMs, max, message = "Too many requests. Please wait a moment and try again." }) {
+// Simple in-memory fixed-window rate limiter keyed by user ID, custom keyFn, or IP.
+export function rateLimit({
+  windowMs,
+  max,
+  keyFn,
+  message = "Too many requests. Please wait a moment and try again.",
+}) {
   const hits = new Map();
   let lastPrune = Date.now();
 
@@ -12,7 +17,7 @@ export function rateLimit({ windowMs, max, message = "Too many requests. Please 
       lastPrune = now;
     }
 
-    const key = req.user?.id || req.ip;
+    const key = String(keyFn ? keyFn(req) : req.user?.id || req.ip || "anon");
     let entry = hits.get(key);
     if (!entry || entry.resetAt <= now) {
       entry = { count: 0, resetAt: now + windowMs };

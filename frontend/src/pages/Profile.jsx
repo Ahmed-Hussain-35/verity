@@ -162,10 +162,11 @@ export default function Profile() {
     e.preventDefault();
     setPwBusy(true);
     try {
-      await api("/api/auth/me/password", { method: "POST", body: pw });
+      const res = await api("/api/auth/me/password", { method: "POST", body: pw });
+      if (res?.token) localStorage.setItem("verity_token", res.token);
       setPw({ currentPassword: "", newPassword: "" });
       await refreshUser();
-      toast("Password updated", "ok");
+      toast("Password updated — other sessions signed out", "ok");
     } catch (err) {
       toast(err.message, "error");
     } finally {

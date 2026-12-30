@@ -1,4 +1,4 @@
-import { Routes, Route, Navigate, useSearchParams } from "react-router-dom";
+import { Routes, Route, Navigate, useLocation, useSearchParams } from "react-router-dom";
 import { useAuth } from "./AuthContext";
 import ErrorBoundary from "./components/ErrorBoundary";
 import Landing from "./pages/Landing";
@@ -30,6 +30,7 @@ function LoginRoute({ user }) {
 
 export default function App() {
   const { user, loading } = useAuth();
+  const location = useLocation();
   if (loading) return <p className="muted center">Loading...</p>;
 
   const isolate = (el, title) => (
@@ -37,7 +38,10 @@ export default function App() {
   );
 
   const guard = (el, role, title) => {
-    if (!user) return <Navigate to="/login" />;
+    if (!user) {
+      const next = `${location.pathname}${location.search || ""}`;
+      return <Navigate to={`/login?next=${encodeURIComponent(next)}`} replace />;
+    }
     if (role && user.role !== role) return <Navigate to="/dashboard" />;
     return isolate(el, title);
   };

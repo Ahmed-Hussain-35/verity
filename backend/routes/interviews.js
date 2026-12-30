@@ -11,6 +11,8 @@ import {
   scoreAnswer,
   transcribeAudio,
 } from "../services/llm.js";
+import { auditLog, consumeDailyAiQuota, safeErrorMessage } from "../utils/security.js";
+import { inspectSebRequest } from "../utils/seb.js";
 
 const router = Router();
 router.use(requireAuth);
@@ -19,6 +21,11 @@ const answerLimit = rateLimit({
   windowMs: 60 * 1000,
   max: 12,
   message: "Too many answers submitted too quickly. Please wait a moment.",
+});
+const proctorLimit = rateLimit({
+  windowMs: 60 * 1000,
+  max: 45,
+  message: "Proctoring telemetry rate limit exceeded.",
 });
 const practiceLimit = rateLimit({
   windowMs: 10 * 60 * 1000,
@@ -30,6 +37,29 @@ const startLimit = rateLimit({
   max: 12,
   message: "Too many interview starts. Please wait a few minutes.",
 });
+
+const SUPPORTED_AUDIO_MIME =
+  /^(audio\/(webm|ogg|wav|x-wav|mpeg|mp3|mp4|aac|flac)|video\/webm)/i;
+
+function isSupportedAudioBuffer(buf, mime = "") {
+  if (!buf || buf.length < 16) return false;
+  if (mime && !SUPPORTED_AUDIO_MIME.test(mime.split(";")[0].trim())) return false;
+  // WebM / EBML
+  if (buf[0] === 0x1a && buf[1] === 0x45 && buf[2] === 0xdf && buf[3] === 0xa3) return true;
+  // OGG
+  if (buf.subarray(0, 4).toString("ascii") === "OggS") return true;
+  // WAV (RIFF)
+  if (buf.subarray(0, 4).toString("ascii") === "RIFF") return true;
+  // FLAC
+  if (buf.subarray(0, 4).toString("ascii") === "fLaC") return true;
+  // MP4 / M4A (ftyp box)
+  if (buf.subarray(4, 8).toString("ascii") === "ftyp") return true;
+  // MP3 (ID3 tag or MPEG frame sync)
+  if (buf.subarray(0, 3).toString("ascii") === "ID3") return true;
+  if (buf[0] === 0xff && (buf[1] & 0xe0) === 0xe0) return true;
+  return false;
+}
+
 const PROCTOR_TYPES = new Set([
   "looking_away",
   "no_face",
@@ -47,6 +77,7 @@ const PROCTOR_TYPES = new Set([
   "mic_lost",
   "multi_session",
   "audio_anomaly",
+  "screen_share_lost",
 ]);
 
 function computeProctorMetrics(events) {
@@ -65,6 +96,8 @@ function computeProctorMetrics(events) {
   let hasExtMonitor = false;
   let hasMicLost = false;
   let hasAudioAnomaly = false;
+  let screenShareLostCount = 0;
+  let lockdownStrikes = 0;
   for (const ev of events) {
     if (ev.type === "looking_away") {
       summary.lookingAwayCount += 1;
@@ -75,6 +108,7 @@ function computeProctorMetrics(events) {
       summary.multiFaceCount += 1;
     } else if (ev.type === "tab_switch") {
       summary.tabSwitchCount += 1;
+      lockdownStrikes += 1;
     } else if (ev.type === "phone_detected") {
       summary.phoneCount += 1;
     } else if (
@@ -84,18 +118,24 @@ function computeProctorMetrics(events) {
       ev.type === "window_resize"
     ) {
       summary.lockdownAttemptCount += 1;
+      lockdownStrikes += 1;
     } else if (ev.type === "virtual_camera") {
       hasVirtualCam = true;
     } else if (ev.type === "static_feed") {
       hasStaticFeed = true;
     } else if (ev.type === "multi_session") {
       hasMultiSession = true;
+      lockdownStrikes += 1;
     } else if (ev.type === "extended_monitor") {
       hasExtMonitor = true;
     } else if (ev.type === "mic_lost") {
       hasMicLost = true;
     } else if (ev.type === "audio_anomaly") {
       hasAudioAnomaly = true;
+    } else if (ev.type === "screen_share_lost") {
+      screenShareLostCount += 1;
+      summary.lockdownAttemptCount += 1;
+      lockdownStrikes += 1;
     }
   }
   const extraRisk =
@@ -104,7 +144,8 @@ function computeProctorMetrics(events) {
     (hasMultiSession ? 35 : 0) +
     (hasExtMonitor ? 15 : 0) +
     (hasMicLost ? 15 : 0) +
-    (hasAudioAnomaly ? 15 : 0);
+    (hasAudioAnomaly ? 15 : 0) +
+    (screenShareLostCount > 0 ? Math.min(40, screenShareLostCount * 20) : 0);
   const patternBonus = summary.lookingAwayCount >= 3 ? 18 : 0;
   const rawRisk =
     summary.lookingAwayCount * 12 +
@@ -117,7 +158,7 @@ function computeProctorMetrics(events) {
     summary.phoneCount * 35 +
     extraRisk;
   const riskScore = Math.min(100, Math.round(rawRisk));
-  return { summary, riskScore };
+  return { summary, riskScore, lockdownStrikes };
 }
 
 const ROUNDS = ["hr", "technical", "behavioral"];
@@ -139,13 +180,15 @@ const visibleToCandidate = (userId, extra = {}) => ({
 });
 
 // what the candidate sees while the interview is running: no scores, no feedback
-const roomView = (interview) => ({
+const roomView = (interview, extra = {}) => ({
   _id: interview._id,
   role: interview.role,
   experience: interview.experience,
   mode: interview.mode,
   isPractice: Boolean(interview.isPractice),
   isTestMode: Boolean(interview.isTestMode),
+  sebRequired: Boolean(extra.sebRequired),
+  sebVerified: Boolean(interview.sebVerified || extra.sebVerified),
   status: interview.status,
   questions: interview.questions.map((q) => ({
     _id: q._id,
@@ -285,6 +328,7 @@ router.post("/practice", requireRole("candidate"), practiceLimit, async (req, re
       : "";
 
     const avoid = await loadAvoid(req.user.id);
+    await consumeDailyAiQuota(req.user.id, "llm");
     const questions = await generateQuestions({
       role,
       experience,
@@ -309,7 +353,9 @@ router.post("/practice", requireRole("candidate"), practiceLimit, async (req, re
     });
     res.json(roomView(interview));
   } catch (e) {
-    res.status(500).json({ error: e.message });
+    if (e.status === 429) return res.status(429).json({ error: e.message });
+    console.error("Practice create error:", e.message);
+    res.status(e.status || 500).json({ error: safeErrorMessage(e, "Could not start practice interview.") });
   }
 });
 
@@ -325,12 +371,19 @@ router.post("/from-application/:applicationId", requireRole("candidate"), startL
     if (app.status === "resume_rejected" || app.status === "rejected")
       return res.status(403).json({ error: "You are not eligible to start an interview for this application" });
 
+    const sebCheck = inspectSebRequest(req, app.job);
+    if (app.job.sebRequired && !sebCheck.isSeb) {
+      return res.status(403).json({
+        error: "This interview requires Safe Exam Browser (SEB). Download the free .seb launch file in the Lobby.",
+      });
+    }
+
     if (app.interview) {
       const existing = await Interview.findById(app.interview);
       if (existing) {
         if (existing.status === "completed")
           return res.status(409).json({ error: "You have already completed this interview" });
-        return res.json(roomView(existing));
+        return res.json(roomView(existing, { sebRequired: app.job.sebRequired, sebVerified: sebCheck.isSeb }));
       }
     }
 
@@ -345,6 +398,7 @@ router.post("/from-application/:applicationId", requireRole("candidate"), startL
     const topics = (job.skills || []).slice(0, 6);
 
     const avoid = await loadAvoid(req.user.id);
+    await consumeDailyAiQuota(req.user.id, "llm");
     const questions = await generateQuestions({
       role: job.title,
       experience: job.experience,
@@ -364,15 +418,18 @@ router.post("/from-application/:applicationId", requireRole("candidate"), startL
       experience: job.experience,
       topics,
       mode,
+      sebVerified: sebCheck.isSeb,
       config: rounds,
       questions,
     });
     app.interview = interview._id;
     await app.save();
 
-    res.json(roomView(interview));
+    res.json(roomView(interview, { sebRequired: job.sebRequired, sebVerified: sebCheck.isSeb }));
   } catch (e) {
-    res.status(500).json({ error: e.message });
+    if (e.status === 429) return res.status(429).json({ error: e.message });
+    console.error("Start interview error:", e.message);
+    res.status(e.status || 500).json({ error: safeErrorMessage(e, "Could not start interview.") });
   }
 });
 
@@ -380,7 +437,7 @@ router.post("/from-application/:applicationId", requireRole("candidate"), startL
 router.get("/:id", async (req, res) => {
   try {
     const interview = await Interview.findOne({ _id: req.params.id, candidate: req.user.id })
-      .populate("job", "title company showCandidateReport");
+      .populate("job", "title company showCandidateReport sebRequired");
     if (!interview) return res.status(404).json({ error: "Not found" });
     if (interview.hiddenForCandidate && (interview.status === "completed" || interview.isPractice)) {
       return res.status(404).json({ error: "Not found" });
@@ -442,34 +499,48 @@ router.get("/:id", async (req, res) => {
       });
       return res.json(out);
     }
-    res.json(roomView(interview));
+    const sebCheck = inspectSebRequest(req, interview.job);
+    res.json(
+      roomView(interview, {
+        sebRequired: Boolean(!interview.isPractice && interview.job?.sebRequired),
+        sebVerified: sebCheck.isSeb,
+      })
+    );
   } catch {
     res.status(400).json({ error: "Invalid id" });
   }
 });
 
 // store browser-side proctoring events, calibration, live heartbeat & compressed snapshots (atomic, race-free)
-router.post("/:id/proctor", requireRole("candidate"), async (req, res) => {
+router.post("/:id/proctor", requireRole("candidate"), proctorLimit, async (req, res) => {
   try {
     const baseFilter = { _id: req.params.id, candidate: req.user.id };
     const existing = await Interview.findOne(baseFilter)
-      .select("status isPractice questions proctoring.snapshots liveState")
+      .select("status isPractice application job questions proctoring.snapshots proctoring.calibrated liveState")
+      .populate("job", "sebRequired sebConfigKeyHash")
       .lean();
     if (!existing) return res.status(404).json({ error: "Not found" });
     if (existing.status === "completed") {
       return res.status(409).json({ error: "Interview already ended" });
     }
+    const sebCheck = inspectSebRequest(req, existing.job);
+    if (!existing.isPractice && existing.job?.sebRequired && !sebCheck.isSeb) {
+      return res.status(403).json({ error: "Safe Exam Browser (SEB) is required for this session." });
+    }
     const filter = { ...baseFilter, status: { $ne: "completed" } };
 
     const { enabled, calibrated, events, liveState, snapshot } = req.body || {};
     const setOps = {};
+    if (sebCheck.isSeb) setOps.sebVerified = true;
     // Company interviews always enforce proctoring enabled; only practice sessions can toggle it off
     if (!existing.isPractice) {
       setOps["proctoring.enabled"] = true;
     } else if (typeof enabled === "boolean") {
       setOps["proctoring.enabled"] = enabled;
     }
-    if (typeof calibrated === "boolean") setOps["proctoring.calibrated"] = calibrated;
+    if (typeof calibrated === "boolean" && (calibrated || existing.isPractice || !existing.proctoring?.calibrated)) {
+      setOps["proctoring.calibrated"] = calibrated;
+    }
 
     let sessionConflict = false;
     if (liveState && existing.status !== "completed") {
@@ -504,16 +575,20 @@ router.post("/:id/proctor", requireRole("candidate"), async (req, res) => {
         setOps["liveState.currentRound"] = String(liveState.currentRound || "").slice(0, 32);
         setOps["liveState.cameraOk"] = Boolean(liveState.cameraOk);
         setOps["liveState.fullscreenOk"] = Boolean(liveState.fullscreenOk);
+        if (liveState.screenShareOk !== undefined) {
+          setOps["liveState.screenShareOk"] = Boolean(liveState.screenShareOk);
+        }
       }
     }
 
     const pushOps = {};
+    const hasBaseline = (existing.proctoring?.snapshots || []).some((s) => s.kind === "baseline");
     let replaceBaseline = null;
     if (snapshot && typeof snapshot.image === "string") {
       const img = snapshot.image;
       const validImg = img.startsWith("data:image/jpeg;base64,") && img.length <= 180000;
       if (validImg) {
-        const kind = ["baseline", "random", "flag"].includes(snapshot.kind) ? snapshot.kind : "random";
+        const kind = ["baseline", "random", "flag", "screen"].includes(snapshot.kind) ? snapshot.kind : "random";
         const snapDoc = {
           kind,
           at: new Date(),
@@ -523,10 +598,13 @@ router.post("/:id/proctor", requireRole("candidate"), async (req, res) => {
           image: img,
         };
         if (kind === "baseline") {
-          replaceBaseline = snapDoc;
+          // Baseline verification photo is immutable once recorded on real company interviews
+          if (existing.isPractice || !hasBaseline) {
+            replaceBaseline = snapDoc;
+          }
         } else {
-          // Reserve capacity up to 26 so 24 monitor captures never evict the pre-interview baseline photo
-          pushOps["proctoring.snapshots"] = { $each: [snapDoc], $slice: -26 };
+          // Reserve capacity up to 28 so captures never evict the pre-interview baseline photo
+          pushOps["proctoring.snapshots"] = { $each: [snapDoc], $slice: -28 };
         }
       }
     }
@@ -552,31 +630,50 @@ router.post("/:id/proctor", requireRole("candidate"), async (req, res) => {
 
     if (replaceBaseline) {
       await Interview.updateOne(filter, { $pull: { "proctoring.snapshots": { kind: "baseline" } } });
-      pushOps["proctoring.snapshots"] = { $each: [replaceBaseline], $slice: -24 };
+      pushOps["proctoring.snapshots"] = { $each: [replaceBaseline], $slice: -28 };
     }
 
     const updateDoc = {};
     if (Object.keys(setOps).length) updateDoc.$set = setOps;
     if (Object.keys(pushOps).length) updateDoc.$push = pushOps;
 
+    let terminated = false;
     if (Object.keys(updateDoc).length) {
       const updated = await Interview.findOneAndUpdate(filter, updateDoc, {
         new: true,
-        select: "proctoring.events",
+        select: "proctoring.events isPractice application",
       }).lean();
 
       if (pushOps["proctoring.events"] && updated?.proctoring?.events) {
-        const { summary, riskScore } = computeProctorMetrics(updated.proctoring.events);
+        const { summary, riskScore, lockdownStrikes } = computeProctorMetrics(updated.proctoring.events);
+        const autoTerminate = !updated.isPractice && lockdownStrikes >= 3;
         await Interview.updateOne(filter, {
-          $set: { "proctoring.summary": summary, "proctoring.riskScore": riskScore },
+          $set: {
+            "proctoring.summary": summary,
+            "proctoring.riskScore": riskScore,
+            ...(autoTerminate
+              ? { status: "completed", "liveState.active": false, terminationReason: "violation_limit" }
+              : {}),
+          },
         });
+        if (autoTerminate) {
+          terminated = true;
+          await onCompleted(existing);
+          auditLog("interview.server_violation_limit", {
+            userId: req.user.id,
+            role: "candidate",
+            ip: req.ip,
+            detail: existing._id,
+          });
+        }
       }
     }
 
-    res.json({ saved: true, sessionConflict });
+    res.json({ saved: true, sessionConflict, terminated });
   } catch (e) {
     if (e.name === "CastError") return res.status(400).json({ error: "Invalid id" });
-    res.status(500).json({ error: e.message });
+    console.error("Proctor telemetry error:", e.message);
+    res.status(500).json({ error: safeErrorMessage(e, "Could not save proctoring data.") });
   }
 });
 
@@ -607,6 +704,7 @@ async function processSubmittedAnswer({ interview, q, answer, codeSnippet = "", 
 
   let result;
   try {
+    await consumeDailyAiQuota(userId, "llm");
     result = await scoreAnswer({
       question: q.text,
       topic: q.topic,
@@ -705,6 +803,27 @@ async function processSubmittedAnswer({ interview, q, answer, codeSnippet = "", 
   return { status: finalDoc.status, transcript: answer };
 }
 
+function checkLiveProctorEligibility(interview, req) {
+  if (interview.isPractice) return null;
+  if (interview.job?.sebRequired && !inspectSebRequest(req, interview.job).isSeb) {
+    return "Safe Exam Browser (SEB) is required to submit answers for this interview.";
+  }
+  if (!interview.proctoring?.enabled || !(interview.proctoring?.snapshots || []).some((s) => s.kind === "baseline")) {
+    return "Pre-interview webcam verification from Lobby is required before submitting answers.";
+  }
+  if (!interview.proctoring?.calibrated) {
+    return "Eyeball & screen calibration is required before submitting answers.";
+  }
+  const { lockdownStrikes } = computeProctorMetrics(interview.proctoring?.events || []);
+  if (lockdownStrikes >= 3 || interview.terminationReason === "violation_limit") {
+    return "Interview terminated after reaching maximum integrity violations (3/3).";
+  }
+  if (!interview.liveState?.lastHeartbeatAt || interview.liveState?.fullscreenOk === false) {
+    return "Active fullscreen proctoring session is required to submit answers.";
+  }
+  return null;
+}
+
 // submit a typed or written code answer.
 // Company interviews only accept typed/code submission on Technical questions with proctoring active.
 router.post("/:id/answer", requireRole("candidate"), answerLimit, async (req, res) => {
@@ -715,7 +834,8 @@ router.post("/:id/answer", requireRole("candidate"), answerLimit, async (req, re
     if (!questionId || (!cleanAnswer && !cleanCode))
       return res.status(400).json({ error: "questionId and an answer or code snippet are required" });
 
-    const interview = await Interview.findOne(visibleToCandidate(req.user.id, { _id: req.params.id }));
+    const interview = await Interview.findOne(visibleToCandidate(req.user.id, { _id: req.params.id }))
+      .populate("job", "sebRequired sebConfigKeyHash");
     if (!interview) return res.status(404).json({ error: "Not found" });
     if (interview.status === "completed")
       return res.status(400).json({ error: "This interview has already ended" });
@@ -724,18 +844,13 @@ router.post("/:id/answer", requireRole("candidate"), answerLimit, async (req, re
     if (!q) return res.status(404).json({ error: "Question not found" });
     if (q.transcript) return res.status(400).json({ error: "Question already answered" });
 
-    if (!interview.isPractice) {
-      if (q.round !== "technical") {
-        return res.status(403).json({
-          error: "HR and behavioral questions in live company interviews require voice responses.",
-        });
-      }
-      if (!interview.proctoring?.enabled || !(interview.proctoring?.snapshots || []).some((s) => s.kind === "baseline")) {
-        return res.status(403).json({
-          error: "Pre-interview webcam verification from Lobby is required before submitting answers.",
-        });
-      }
+    if (!interview.isPractice && q.round !== "technical") {
+      return res.status(403).json({
+        error: "HR and behavioral questions in live company interviews require voice responses.",
+      });
     }
+    const proctorErr = checkLiveProctorEligibility(interview, req);
+    if (proctorErr) return res.status(403).json({ error: proctorErr });
 
     const out = await processSubmittedAnswer({
       interview,
@@ -746,7 +861,8 @@ router.post("/:id/answer", requireRole("candidate"), answerLimit, async (req, re
     });
     res.json({ status: out.status });
   } catch (e) {
-    res.status(e.status || 500).json({ error: e.message });
+    console.error("Submit answer error:", e.message);
+    res.status(e.status || 500).json({ error: safeErrorMessage(e, "Could not save answer.") });
   }
 });
 
@@ -762,19 +878,13 @@ router.post(
       if (!questionId || !req.file)
         return res.status(400).json({ error: "questionId and audio are required" });
 
-      const interview = await Interview.findOne(visibleToCandidate(req.user.id, { _id: req.params.id }));
+      const interview = await Interview.findOne(visibleToCandidate(req.user.id, { _id: req.params.id }))
+        .populate("job", "sebRequired sebConfigKeyHash");
       if (!interview) return res.status(404).json({ error: "Not found" });
       if (interview.status === "completed")
         return res.status(400).json({ error: "This interview has already ended" });
-      if (
-        !interview.isPractice &&
-        (!interview.proctoring?.enabled ||
-          !(interview.proctoring?.snapshots || []).some((s) => s.kind === "baseline"))
-      ) {
-        return res.status(403).json({
-          error: "Pre-interview webcam verification from Lobby is required before submitting answers.",
-        });
-      }
+      const proctorErr = checkLiveProctorEligibility(interview, req);
+      if (proctorErr) return res.status(403).json({ error: proctorErr });
 
       const q = interview.questions.id(questionId);
       if (!q) return res.status(404).json({ error: "Question not found" });
@@ -785,10 +895,14 @@ router.post(
           error: "Recording was too short or quiet. Please speak clearly and try again.",
         });
       }
+      if (!isSupportedAudioBuffer(req.file.buffer, req.file.mimetype)) {
+        return res.status(400).json({ error: "Unsupported audio recording format." });
+      }
 
       const hint = [interview.role, ...(interview.topics || []), "project, API, database, architecture"]
         .filter(Boolean)
         .join(", ");
+      await consumeDailyAiQuota(req.user.id, "audio");
       const transcript = await transcribeAudio({
         buffer: req.file.buffer,
         mime: req.file.mimetype || "audio/webm",
@@ -814,7 +928,8 @@ router.post(
       });
       res.json({ status: out.status, transcript: out.transcript });
     } catch (e) {
-      res.status(e.status || 500).json({ error: e.message });
+      console.error("Voice answer error:", e.message);
+      res.status(e.status || 500).json({ error: safeErrorMessage(e, "Could not process voice response.") });
     }
   }
 );
@@ -823,10 +938,17 @@ router.post(
 router.post("/:id/finish", requireRole("candidate"), async (req, res) => {
   try {
     const interview = await Interview.findOne({ _id: req.params.id, candidate: req.user.id })
-      .select("_id status application");
+      .select("_id status application isPractice terminationReason proctoring.events");
     if (!interview) return res.status(404).json({ error: "Not found" });
     if (interview.status !== "completed") {
-      const reason = String(req.body?.reason || "").slice(0, 64);
+      const requestedReason = String(req.body?.reason || "").trim();
+      const { lockdownStrikes } = computeProctorMetrics(interview.proctoring?.events || []);
+      let finalReason = "candidate_ended";
+      if (interview.terminationReason === "violation_limit") {
+        finalReason = "violation_limit";
+      } else if (requestedReason === "violation_limit" && (interview.isPractice || lockdownStrikes >= 3)) {
+        finalReason = "violation_limit";
+      }
       await Interview.updateOne(
         { _id: interview._id },
         {
@@ -834,7 +956,7 @@ router.post("/:id/finish", requireRole("candidate"), async (req, res) => {
             status: "completed",
             "liveState.active": false,
             "questions.$[q].transcript": "",
-            ...(reason ? { terminationReason: reason } : {}),
+            terminationReason: finalReason,
           },
         },
         { arrayFilters: [{ "q.transcript": "__scoring__" }] }
@@ -844,7 +966,8 @@ router.post("/:id/finish", requireRole("candidate"), async (req, res) => {
     res.json({ status: "completed" });
   } catch (e) {
     if (e.name === "CastError") return res.status(400).json({ error: "Invalid id" });
-    res.status(500).json({ error: e.message || "Could not end interview" });
+    console.error("Finish interview error:", e.message);
+    res.status(500).json({ error: safeErrorMessage(e, "Could not end interview.") });
   }
 });
 

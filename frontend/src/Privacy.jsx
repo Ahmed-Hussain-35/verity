@@ -1,8 +1,14 @@
 import PublicNav from "./components/PublicNav";
 import PublicFooter from "./components/PublicFooter";
+import { usePageMeta } from "./utils/usePageMeta";
 
 export default function Privacy() {
   const contact = "ahmedhussain.mohd05@gmail.com";
+  usePageMeta({
+    title: "Privacy Policy — Verity",
+    description: "Learn how Verity handles account details, resumes, interview recordings, and integrity snapshots.",
+    path: "/privacy",
+  });
   return (
     <div className="landing-shell">
       <PublicNav />

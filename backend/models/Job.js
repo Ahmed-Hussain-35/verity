@@ -31,6 +31,9 @@ const jobSchema = new mongoose.Schema(
     },
     atsCutoff: { type: Number, min: 0, max: 100, default: 50 },
     showCandidateReport: { type: Boolean, default: false },
+    sebRequired: { type: Boolean, default: false },
+    sebConfigSalt: { type: String, select: false },
+    sebConfigKeyHash: { type: String, select: false },
     status: { type: String, enum: ["open", "closed"], default: "open" },
   },
   { timestamps: true }

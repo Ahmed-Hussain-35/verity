@@ -9,6 +9,9 @@ import Interview from "../models/Interview.js";
 import User from "../models/User.js";
 import { requireAuth, requireRole } from "../middleware/auth.js";
 import { rateLimit } from "../middleware/rateLimit.js";
+import { consumeDailyAiQuota, safeErrorMessage } from "../utils/security.js";
+import { buildSebConfigXml, computeSebConfigKeyHash } from "../utils/seb.js";
+import { buildSitemapXml, getPrimaryFrontendUrl, pingIndexNow } from "../utils/seo.js";
 
 const FREE_EMAIL_DOMAINS = new Set([
   "gmail.com",
@@ -96,6 +99,11 @@ const parseLimit = rateLimit({
   max: 15,
   message: "Too many JD parse requests. Please wait a few minutes.",
 });
+const jobWriteLimit = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 25,
+  message: "Too many job changes. Please wait a few minutes.",
+});
 
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -106,7 +114,7 @@ const EXPERIENCES = ["fresher", "1-3", "3-5", "5+"];
 const JOB_TYPES = ["full-time", "internship", "part-time", "contract"];
 const ROUNDS = ["hr", "technical", "behavioral"];
 const PUBLIC_FIELDS =
-  "title company companyVerified companyDomain companyWebsite location jobType description requirements responsibilities salary openings deadline joinCode skills minCgpa experience interview atsCutoff showCandidateReport status createdAt";
+  "title company companyVerified companyDomain companyWebsite location jobType description requirements responsibilities salary openings deadline skills minCgpa experience interview atsCutoff sebRequired status createdAt";
 
 function makeJoinCode() {
   return `VRT-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
@@ -115,6 +123,18 @@ function makeJoinCode() {
 const openJobFilter = () => ({
   status: "open",
   $or: [{ deadline: null }, { deadline: { $gt: new Date() } }],
+});
+
+// Dynamic XML sitemap listing public routes + all open, non-expired jobs
+router.get("/sitemap.xml", async (req, res) => {
+  const base = getPrimaryFrontendUrl() || String(req.headers.origin || "").replace(/\/+$/, "");
+  if (!base) {
+    return res.status(404).type("text/plain").send("FRONTEND_URL not configured");
+  }
+  const jobs = await Job.find(openJobFilter()).select("_id updatedAt createdAt").sort({ updatedAt: -1 }).limit(500).lean();
+  res.setHeader("Content-Type", "application/xml; charset=utf-8");
+  res.setHeader("Cache-Control", "public, max-age=300");
+  res.send(buildSitemapXml(base, jobs));
 });
 
 // Public job board preview (for landing page, no login needed)
@@ -159,11 +179,12 @@ router.post(
       }
 
       const text = await fileToText(req.file.buffer);
+      await consumeDailyAiQuota(req.user.id, "llm");
       res.json(await parseJobDescription(text));
     } catch (e) {
-      res
-        .status(e.message?.includes("PDF") || e.message?.includes("Word") ? 400 : 500)
-        .json({ error: e.message });
+      res.status(e.message?.includes("PDF") || e.message?.includes("Word") ? 400 : 500).json({
+      error: e.message?.includes("PDF") || e.message?.includes("Word") ? e.message : "Could not parse job description.",
+    });
     }
   }
 );
@@ -216,6 +237,39 @@ router.get("/mine", requireRole("recruiter"), async (req, res) => {
   );
 });
 
+router.get("/:id/seb-config", async (req, res) => {
+  try {
+    const job = await Job.findById(req.params.id).select("title status deadline sebRequired sebConfigSalt").lean();
+    if (!job || job.status !== "open") return res.status(404).json({ error: "Job not found or closed" });
+    if (job.deadline && new Date(job.deadline) < new Date()) {
+      return res.status(410).json({ error: "The application deadline for this job has passed" });
+    }
+
+    const frontendBase = (process.env.FRONTEND_URL || req.headers.origin || "http://localhost:5173")
+      .split(",")[0]
+      .trim()
+      .replace(/\/+$/, "");
+    let startUrl = `${frontendBase}/jobs/${job._id}`;
+
+    const appId = String(req.query.applicationId || "").trim();
+    if (appId && mongoose.Types.ObjectId.isValid(appId)) {
+      const app = await Application.findOne({ _id: appId, candidate: req.user.id, job: job._id }).select("_id").lean();
+      if (app) {
+        startUrl = `${frontendBase}/lobby/${app._id}`;
+      }
+    }
+
+    const xml = buildSebConfigXml({ startUrl, examKey: job.sebConfigSalt || String(job._id) });
+    const slug = (job.title || "interview").toLowerCase().replace(/[^a-z0-9]+/g, "-");
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Content-Type", "application/seb; charset=utf-8");
+    res.setHeader("Content-Disposition", `attachment; filename="verity-${slug}.seb"`);
+    res.send(xml);
+  } catch {
+    res.status(400).json({ error: "Invalid job id" });
+  }
+});
+
 router.get("/:id", async (req, res) => {
   try {
     const job = await Job.findById(req.params.id).lean();
@@ -231,6 +285,11 @@ router.get("/:id", async (req, res) => {
 
     if (!owner) {
       delete job.recruiter;
+      delete job.collaborators;
+      delete job.joinCode;
+      delete job.sebConfigSalt;
+      delete job.sebConfigKeyHash;
+      delete job.showCandidateReport;
     }
     res.json(job);
   } catch {
@@ -335,11 +394,15 @@ function validateJobFields(b, existing = null) {
         b.showCandidateReport !== undefined
           ? b.showCandidateReport === true
           : existing?.showCandidateReport ?? false,
+      sebRequired:
+        b.sebRequired !== undefined
+          ? b.sebRequired === true
+          : existing?.sebRequired ?? false,
     },
   };
 }
 
-router.post("/", requireRole("recruiter"), async (req, res) => {
+router.post("/", requireRole("recruiter"), jobWriteLimit, async (req, res) => {
   try {
     const parsed = validateJobFields(req.body || {});
     if (parsed.error) return res.status(400).json({ error: parsed.error });
@@ -348,6 +411,9 @@ router.post("/", requireRole("recruiter"), async (req, res) => {
     const trust = evaluateCompanyTrust(recruiterUser, parsed.fields.company);
     if (trust.error) return res.status(400).json({ error: trust.error });
 
+    const sebSalt = crypto.randomBytes(16).toString("hex");
+    const frontendBase = (process.env.FRONTEND_URL || "http://localhost:5173").split(",")[0].trim().replace(/\/+$/, "");
+
     let job;
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
@@ -355,6 +421,8 @@ router.post("/", requireRole("recruiter"), async (req, res) => {
           recruiter: req.user.id,
           joinCode: makeJoinCode(),
           ...parsed.fields,
+          sebConfigSalt: sebSalt,
+          sebConfigKeyHash: computeSebConfigKeyHash({ startUrl: `${frontendBase}/open-roles`, examKey: sebSalt }),
           companyVerified: trust.companyVerified,
           companyDomain: trust.companyDomain,
           companyWebsite: trust.companyWebsite,
@@ -366,14 +434,16 @@ router.post("/", requireRole("recruiter"), async (req, res) => {
       }
     }
 
+    pingIndexNow([`/jobs/${job._id}`, "/roles"]).catch(() => {});
     res.json(job);
   } catch (e) {
-    res.status(500).json({ error: e.message });
+    console.error("Create job error:", e.message);
+    res.status(e.status || 500).json({ error: safeErrorMessage(e, "Could not post job.") });
   }
 });
 
 // update job status or edit job settings
-router.patch("/:id", requireRole("recruiter"), async (req, res) => {
+router.patch("/:id", requireRole("recruiter"), jobWriteLimit, async (req, res) => {
   try {
     const job = await Job.findOne({
       _id: req.params.id,
@@ -398,10 +468,14 @@ router.patch("/:id", requireRole("recruiter"), async (req, res) => {
     if (!job.joinCode) job.joinCode = makeJoinCode();
 
     await job.save();
+    if (job.status === "open") {
+      pingIndexNow([`/jobs/${job._id}`, "/roles"]).catch(() => {});
+    }
     res.json(job);
   } catch (e) {
     if (e.name === "CastError") return res.status(400).json({ error: "Invalid id" });
-    res.status(500).json({ error: e.message });
+    console.error("Update job error:", e.message);
+    res.status(e.status || 500).json({ error: safeErrorMessage(e, "Could not update job.") });
   }
 });
 
@@ -430,7 +504,8 @@ router.post("/:id/collaborators", requireRole("recruiter"), async (req, res) => 
     res.json({ collaborators: job.collaborators });
   } catch (e) {
     if (e.name === "CastError") return res.status(400).json({ error: "Invalid job id" });
-    res.status(500).json({ error: e.message });
+    console.error("Add collaborator error:", e.message);
+    res.status(e.status || 500).json({ error: safeErrorMessage(e, "Could not add collaborator.") });
   }
 });
 
@@ -444,7 +519,8 @@ router.delete("/:id/collaborators/:userId", requireRole("recruiter"), async (req
     res.json({ collaborators: job.collaborators });
   } catch (e) {
     if (e.name === "CastError") return res.status(400).json({ error: "Invalid id" });
-    res.status(500).json({ error: e.message });
+    console.error("Update job error:", e.message);
+    res.status(e.status || 500).json({ error: safeErrorMessage(e, "Could not update job.") });
   }
 });
 

@@ -1621,6 +1621,15 @@ a:not(.btn):hover { color: var(--accent-hover); }
   border-bottom: 1px solid var(--border);
   padding-bottom: 16px;
 }
+.room-prompt-locked {
+  user-select: none;
+  -webkit-user-select: none;
+}
+.interview-blur-locked {
+  filter: blur(10px);
+  pointer-events: none;
+  user-select: none;
+}
 .room-code-dock {
   border-top: 1px solid var(--border);
   padding-top: 14px;
@@ -2587,6 +2596,7 @@ a, button { touch-action: manipulation; }
 .print-only { display: none; }
 @media print {
   .no-print { display: none !important; }
+  .interview-studio-wrap { display: none !important; }
   .print-only { display: block !important; }
   body { background: #fff; color: #111; }
   .card { background: #fff; border-color: #ccc; break-inside: avoid; box-shadow: none; }

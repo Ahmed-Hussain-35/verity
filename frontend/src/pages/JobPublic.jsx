@@ -8,6 +8,7 @@ import PublicNav from "../components/PublicNav";
 import PublicFooter from "../components/PublicFooter";
 import ApplyModal from "../components/ApplyModal";
 import { useIsMobile } from "../utils/device";
+import { usePageMeta } from "../utils/usePageMeta";
 
 const ROUND_LABEL = { hr: "HR", technical: "Technical", behavioral: "Behavioral" };
 
@@ -20,6 +21,34 @@ export default function JobPublic() {
   const [myApp, setMyApp] = useState(null);
   const [showApply, setShowApply] = useState(false);
   const [error, setError] = useState("");
+
+  usePageMeta({
+    title: job ? `${job.title} at ${job.company} — Verity` : "Role Details — Verity",
+    description: job
+      ? `${job.company} is hiring ${job.title} (${job.location || "Remote"}, ${job.jobType}). ${String(job.description || "").slice(0, 140)}`
+      : "Apply and complete an AI interview for open roles on Verity.",
+    path: job ? `/jobs/${job._id}` : undefined,
+    jsonLd: job
+      ? {
+          "@context": "https://schema.org",
+          "@type": "JobPosting",
+          title: job.title,
+          description: job.description,
+          datePosted: job.createdAt ? new Date(job.createdAt).toISOString().slice(0, 10) : undefined,
+          validThrough: job.deadline ? new Date(job.deadline).toISOString() : undefined,
+          employmentType: (job.jobType || "FULL_TIME").toUpperCase().replace("-", "_"),
+          hiringOrganization: {
+            "@type": "Organization",
+            name: job.company,
+            ...(job.companyWebsite ? { sameAs: job.companyWebsite } : {}),
+          },
+          jobLocation: {
+            "@type": "Place",
+            address: job.location || "Remote",
+          },
+        }
+      : null,
+  });
 
   useEffect(() => {
     setError("");
@@ -250,7 +279,7 @@ export default function JobPublic() {
               <div><span>Location</span><strong>{job.location}</strong></div>
               <div><span>Job type</span><strong>{job.jobType}</strong></div>
               <div><span>Experience</span><strong>{job.experience}</strong></div>
-              <div><span>Match cutoff</span><strong>{job.atsCutoff}%</strong></div>
+              {job.atsCutoff != null && <div><span>Match cutoff</span><strong>{job.atsCutoff}%</strong></div>}
               {job.minCgpa != null && <div><span>Min CGPA</span><strong>{job.minCgpa}</strong></div>}
               {job.salary && <div><span>Compensation</span><strong>{job.salary}</strong></div>}
               {job.openings > 1 && <div><span>Openings</span><strong>{job.openings}</strong></div>}

@@ -17,6 +17,7 @@ export async function sendEmail({ to, subject, text, html }) {
         "Content-Type": "application/json",
         "api-key": process.env.BREVO_API_KEY,
       },
+      signal: AbortSignal.timeout(12000),
       body: JSON.stringify({
         sender: { name: senderName, email: senderEmail },
         to: [{ email: recipient }],
@@ -26,7 +27,9 @@ export async function sendEmail({ to, subject, text, html }) {
       }),
     });
     if (!res.ok) {
-      throw new Error(`Brevo ${res.status}: ${await res.text()}`);
+      const detail = await res.text().catch(() => "");
+      console.error(`Brevo email error ${res.status}:`, detail.slice(0, 300));
+      throw new Error("Email provider rejected the delivery request");
     }
     return { sent: true, provider: "brevo" };
   }
@@ -38,6 +41,7 @@ export async function sendEmail({ to, subject, text, html }) {
         "Content-Type": "application/json",
         Authorization: `Bearer ${process.env.RESEND_API_KEY}`,
       },
+      signal: AbortSignal.timeout(12000),
       body: JSON.stringify({
         from: `${senderName} <${senderEmail}>`,
         to: [recipient],
@@ -47,7 +51,9 @@ export async function sendEmail({ to, subject, text, html }) {
       }),
     });
     if (!res.ok) {
-      throw new Error(`Resend ${res.status}: ${await res.text()}`);
+      const detail = await res.text().catch(() => "");
+      console.error(`Resend email error ${res.status}:`, detail.slice(0, 300));
+      throw new Error("Email provider rejected the delivery request");
     }
     return { sent: true, provider: "resend" };
   }

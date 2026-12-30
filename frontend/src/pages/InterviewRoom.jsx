@@ -8,6 +8,7 @@ import ErrorBoundary from "../components/ErrorBoundary";
 import VerityLogo from "../components/Logo";
 import DesktopRequired from "../components/DesktopRequired";
 import { useIsMobile } from "../utils/device";
+import { captureCompressedSnapshot } from "../utils/proctor";
 
 const ROUND_LABEL = {
   hr: "HR round",
@@ -36,6 +37,8 @@ export default function InterviewRoom() {
   const [cameraRetryKey, setCameraRetryKey] = useState(0);
   const [micBlocked, setMicBlocked] = useState(false);
   const [voiceRetryKey, setVoiceRetryKey] = useState(0);
+  const [screenShareState, setScreenShareState] = useState("idle"); // idle | active | lost
+  const [screenError, setScreenError] = useState("");
   const [sessionEnded, setSessionEnded] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [roundBanner, setRoundBanner] = useState("");
@@ -58,6 +61,12 @@ export default function InterviewRoom() {
   const questionMetaRef = useRef({ questionIndex: 0, questionTopic: "" });
   const suppressAutoVoiceRef = useRef(false);
   const timeoutHandledRef = useRef(false);
+  const timerExpiredRef = useRef(false);
+  const selectingScreenRef = useRef(false);
+  const screenStreamRef = useRef(null);
+  const screenVideoRef = useRef(null);
+  const screenSnapCountRef = useRef(0);
+  const screenSnapTimerRef = useRef(null);
   const lastMultiSessionAtRef = useRef(0);
   const sessionNonceRef = useRef(
     typeof crypto !== "undefined" && crypto.randomUUID
@@ -106,25 +115,41 @@ export default function InterviewRoom() {
     questionTopic: current?.topic || "",
   };
   const draftKey = current ? `verity_draft_${id}_${current._id}` : null;
+  const codeDraftKey = current ? `verity_code_${id}_${current._id}` : null;
   const proctorEnabled = Boolean(interview && (!interview.isPractice || testMode));
+  const screenShareRequired = Boolean(
+    proctorEnabled &&
+      !interview?.sebVerified &&
+      typeof navigator !== "undefined" &&
+      navigator.mediaDevices?.getDisplayMedia
+  );
+  const screenBlocked = Boolean(screenShareRequired && screenShareState !== "active");
   const cameraBlocked = proctorEnabled && (cameraState === "unavailable" || cameraState === "lost");
+  const effectiveBlocked = lockedOut || cameraBlocked || micBlocked || screenBlocked;
   const effectiveVoiceMode = proctorEnabled ? true : voiceMode;
 
   const questionBudgetSec = current?.round === "technical" ? 180 : 120;
 
   useEffect(() => {
-    setCodeSnippet("");
+    let savedCode = "";
+    if (codeDraftKey) {
+      try {
+        savedCode = localStorage.getItem(codeDraftKey) || "";
+      } catch {}
+    }
+    setCodeSnippet(savedCode);
     scratchTypingUntilRef.current = 0;
     timeoutHandledRef.current = false;
+    timerExpiredRef.current = false;
     if (current?._id) {
       setQuestionSecLeft(current.round === "technical" ? 180 : 120);
     } else {
       setQuestionSecLeft(null);
     }
-  }, [current?._id, current?.round]);
+  }, [current?._id, current?.round, codeDraftKey]);
 
   useEffect(() => {
-    if (!current?._id || busy || lockedOut || cameraBlocked || micBlocked || sessionEnded) return;
+    if (!current?._id || busy || effectiveBlocked || sessionEnded) return;
     if (aiState !== "listening" && effectiveVoiceMode) return;
     const t = setInterval(() => {
       setQuestionSecLeft((s) => {
@@ -133,18 +158,20 @@ export default function InterviewRoom() {
       });
     }, 1000);
     return () => clearInterval(t);
-  }, [current?._id, busy, lockedOut, cameraBlocked, micBlocked, sessionEnded, aiState, effectiveVoiceMode]);
+  }, [current?._id, busy, effectiveBlocked, sessionEnded, aiState, effectiveVoiceMode]);
 
   useEffect(() => {
     if (questionSecLeft !== 0 || timeoutHandledRef.current || busy) return;
-    timeoutHandledRef.current = true;
     if (current?.round === "technical" && codeSnippetRef.current?.trim()) {
+      timeoutHandledRef.current = true;
       toast("Question time budget reached — submitting your code & technical response.", "info");
       submitTechnicalWritten();
       return;
     }
     if (aiState === "listening" && recorderRef.current?.state === "recording") {
-      toast("Question time budget reached — submitting your answer.", "info");
+      timeoutHandledRef.current = true;
+      timerExpiredRef.current = true;
+      toast("Question time budget reached — wrapping up your response.", "info");
       recorderRef.current.stop();
     }
   }, [questionSecLeft, aiState, busy, current?.round, toast]);
@@ -196,12 +223,14 @@ export default function InterviewRoom() {
     totalQuestions: 0,
     currentRound: "",
     cameraState: "loading",
+    screenShareState: "idle",
   });
   liveMetaRef.current = {
     answeredCount,
     totalQuestions: interview?.questions?.length || 0,
     currentRound: current?.round || "",
     cameraState,
+    screenShareState,
   };
 
   const buildLiveState = useCallback(
@@ -215,6 +244,7 @@ export default function InterviewRoom() {
         currentRound: m.currentRound,
         cameraOk: m.cameraState === "active" || m.cameraState === "calibrating",
         fullscreenOk: typeof document !== "undefined" ? Boolean(document.fullscreenElement) : false,
+        screenShareOk: m.screenShareState === "active",
       };
     },
     []
@@ -233,6 +263,16 @@ export default function InterviewRoom() {
           liveState: buildLiveState(true),
         },
       });
+      if (res?.terminated) {
+        completedRef.current = true;
+        setSessionEnded(true);
+        exitFullscreenSafe();
+        releaseMic();
+        releaseScreenShare();
+        toast("Interview ended due to reaching maximum integrity violations (3/3).", "error");
+        navigate(`/interview/${id}/report${testMode ? "?test=1" : ""}`, { replace: true });
+        return;
+      }
       if (res?.sessionConflict) {
         setTabConflict(true);
         const now = Date.now();
@@ -327,6 +367,16 @@ export default function InterviewRoom() {
     audioCtxRef.current = null;
   }, []);
 
+  const releaseScreenShare = useCallback(() => {
+    clearTimeout(screenSnapTimerRef.current);
+    screenStreamRef.current?.getTracks().forEach((t) => t.stop());
+    screenStreamRef.current = null;
+    if (screenVideoRef.current) {
+      screenVideoRef.current.srcObject = null;
+      screenVideoRef.current = null;
+    }
+  }, []);
+
   const exitFullscreenSafe = useCallback(() => {
     try {
       navigator.keyboard?.unlock?.();
@@ -348,6 +398,7 @@ export default function InterviewRoom() {
       } catch {}
       voiceCleanupRef.current?.();
       releaseMic();
+      releaseScreenShare();
       setBusy(true);
       setGradingStage(1);
       const t2 = setTimeout(() => setGradingStage(2), 380);
@@ -385,7 +436,7 @@ export default function InterviewRoom() {
         setBusy(false);
       }
     },
-    [buildLiveState, exitFullscreenSafe, id, navigate, proctorEnabled, releaseMic, testMode]
+    [buildLiveState, exitFullscreenSafe, id, navigate, proctorEnabled, releaseMic, releaseScreenShare, testMode]
   );
 
   const registerEscapeViolation = useCallback(
@@ -408,6 +459,9 @@ export default function InterviewRoom() {
 
   const onProctorEvent = useCallback(
     (ev) => {
+      if (selectingScreenRef.current && (ev.type === "tab_switch" || ev.type === "window_resize")) {
+        return;
+      }
       const taggedEv = {
         ...ev,
         questionIndex: questionMetaRef.current.questionIndex,
@@ -427,18 +481,117 @@ export default function InterviewRoom() {
     [flushProctor, proctorEnabled, registerEscapeViolation, testMode]
   );
 
+  const startEntireScreenShare = useCallback(async () => {
+    if (!screenShareRequired) return true;
+    setScreenError("");
+    selectingScreenRef.current = true;
+    try {
+      const stream = await navigator.mediaDevices.getDisplayMedia({
+        video: {
+          displaySurface: "monitor",
+          frameRate: { ideal: 2, max: 5 },
+        },
+        audio: false,
+        monitorTypeSurfaces: "include",
+        selfBrowserSurface: "exclude",
+      });
+      const track = stream.getVideoTracks()[0];
+      const surface = track?.getSettings?.()?.displaySurface;
+      if (surface && surface !== "monitor") {
+        stream.getTracks().forEach((t) => t.stop());
+        setScreenError(
+          `You selected a ${surface === "browser" ? "browser tab" : "single window"}. You MUST choose "Entire Screen" for proctoring.`
+        );
+        setScreenShareState("lost");
+        return false;
+      }
+
+      releaseScreenShare();
+      screenStreamRef.current = stream;
+      const v = document.createElement("video");
+      v.muted = true;
+      v.playsInline = true;
+      v.srcObject = stream;
+      await v.play().catch(() => {});
+      screenVideoRef.current = v;
+      setScreenShareState("active");
+
+      const scheduleScreenSnap = (delayMs) => {
+        screenSnapTimerRef.current = setTimeout(() => {
+          if (completedRef.current || !screenStreamRef.current || screenSnapCountRef.current >= 8) return;
+          const img = captureCompressedSnapshot(screenVideoRef.current, 900, 0.42);
+          if (img) {
+            screenSnapCountRef.current += 1;
+            onProctorSnapshot({
+              kind: "screen",
+              detail: "Periodic entire-screen integrity capture",
+              image: img,
+            });
+          }
+          scheduleScreenSnap(16000 + Math.round(Math.random() * 8000));
+        }, delayMs);
+      };
+      scheduleScreenSnap(6000 + Math.round(Math.random() * 3000));
+
+      track?.addEventListener("ended", () => {
+        if (completedRef.current) return;
+        releaseScreenShare();
+        setScreenShareState("lost");
+        const ev = {
+          type: "screen_share_lost",
+          at: new Date().toISOString(),
+          durationSec: 0,
+          confidence: 1,
+          detail: "Entire-screen sharing was stopped during the interview",
+          questionIndex: questionMetaRef.current.questionIndex,
+          questionTopic: questionMetaRef.current.questionTopic,
+        };
+        eventQueueRef.current.push(ev);
+        if (testMode) setTestEvents((prev) => [ev, ...prev].slice(0, 12));
+        flushProctor();
+        registerEscapeViolation(
+          "Entire-screen sharing stopped. Keep sharing your full monitor to continue."
+        );
+      });
+      return true;
+    } catch {
+      setScreenError("Allow 'Entire Screen' sharing in the browser prompt to proceed.");
+      return false;
+    } finally {
+      setTimeout(() => {
+        selectingScreenRef.current = false;
+      }, 600);
+    }
+  }, [flushProctor, onProctorSnapshot, registerEscapeViolation, releaseScreenShare, screenShareRequired, testMode]);
+
   const enterFullscreen = useCallback(async () => {
     try {
+      if (screenShareRequired && screenShareState !== "active") {
+        const ok = await startEntireScreenShare();
+        if (!ok) return;
+      }
       if (!document.fullscreenElement) {
         await document.documentElement.requestFullscreen?.();
       }
       await navigator.keyboard?.lock?.(["Escape", "Tab"]).catch(() => {});
+      if (!document.fullscreenElement) {
+        setLockReason("Click 'Return to fullscreen & resume' to lock fullscreen mode.");
+        setLockedOut(true);
+        return;
+      }
       setLockedOut(false);
       setLockReason("");
+      flushProctor();
     } catch {
+      setLockReason("Click 'Return to fullscreen & resume' to lock fullscreen mode.");
+      setLockedOut(true);
       toast("Please allow fullscreen mode in your browser to continue.", "error");
     }
-  }, [toast]);
+  }, [flushProctor, screenShareRequired, screenShareState, startEntireScreenShare, toast]);
+
+  useEffect(() => {
+    return () => releaseScreenShare();
+  }, [releaseScreenShare]);
 
   // Browser exam lockdown: require fullscreen, block shortcuts/back, warn on close & record every attempt
   useEffect(() => {
@@ -487,7 +640,7 @@ export default function InterviewRoom() {
     }
 
     const onFullscreenChange = () => {
-      if (!proctorEnabled || completedRef.current) return;
+      if (!proctorEnabled || completedRef.current || selectingScreenRef.current) return;
       if (!document.fullscreenElement) {
         recordAttempt(
           "fullscreen_exit",
@@ -497,6 +650,7 @@ export default function InterviewRoom() {
       } else {
         setLockedOut(false);
         setLockReason("");
+        flushProctor();
       }
     };
 
@@ -564,20 +718,69 @@ export default function InterviewRoom() {
       e.preventDefault();
     };
 
+    const onClipboardBlock = (e) => {
+      if (!proctorEnabled || completedRef.current) return;
+      const inEditor = e.target?.tagName === "TEXTAREA" || e.target?.tagName === "INPUT";
+      if (inEditor && (e.type === "copy" || e.type === "cut")) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.type === "paste" || e.type === "drop") {
+        toast("Pasting or dropping external content is disabled during the interview.", "error");
+      }
+    };
+
+    const origWindowOpen = window.open;
+    if (proctorEnabled) {
+      window.open = () => null;
+    }
+
+    const focusGeomTimer = setInterval(() => {
+      if (!proctorEnabled || completedRef.current || lockedOutRef.current || selectingScreenRef.current) return;
+      if (document.hidden || !document.hasFocus()) {
+        if (!screenShareRequired || screenShareState === "active") {
+          recordAttempt("tab_switch", "Interview window lost focus", true);
+        }
+        return;
+      }
+      if (document.fullscreenElement && window.screen?.availWidth) {
+        const wRatio = window.outerWidth / window.screen.availWidth;
+        const hRatio = window.outerHeight / window.screen.availHeight;
+        if (wRatio < 0.88 || hRatio < 0.86) {
+          recordAttempt(
+            "window_resize",
+            `Split-screen or resized window (${window.outerWidth}x${window.outerHeight})`,
+            true
+          );
+        }
+      }
+    }, 1000);
+
     document.addEventListener("fullscreenchange", onFullscreenChange);
     window.addEventListener("beforeunload", onBeforeUnload);
     window.addEventListener("popstate", onPopState);
     window.addEventListener("keydown", onKeyDown, true);
     window.addEventListener("contextmenu", onContextMenu);
+    window.addEventListener("copy", onClipboardBlock, true);
+    window.addEventListener("cut", onClipboardBlock, true);
+    window.addEventListener("paste", onClipboardBlock, true);
+    window.addEventListener("dragstart", onClipboardBlock, true);
+    window.addEventListener("drop", onClipboardBlock, true);
 
     return () => {
+      clearInterval(focusGeomTimer);
+      window.open = origWindowOpen;
       document.removeEventListener("fullscreenchange", onFullscreenChange);
       window.removeEventListener("beforeunload", onBeforeUnload);
       window.removeEventListener("popstate", onPopState);
       window.removeEventListener("keydown", onKeyDown, true);
       window.removeEventListener("contextmenu", onContextMenu);
+      window.removeEventListener("copy", onClipboardBlock, true);
+      window.removeEventListener("cut", onClipboardBlock, true);
+      window.removeEventListener("paste", onClipboardBlock, true);
+      window.removeEventListener("dragstart", onClipboardBlock, true);
+      window.removeEventListener("drop", onClipboardBlock, true);
     };
-  }, [isMobile, interview?._id, interview?.status, proctorEnabled, testMode, flushProctor, flushProctorKeepalive, registerEscapeViolation, submitFinish, toast]);
+  }, [isMobile, interview?._id, interview?.status, proctorEnabled, screenShareRequired, screenShareState, testMode, flushProctor, flushProctorKeepalive, registerEscapeViolation, submitFinish, toast]);
 
   useEffect(() => {
     if (!voiceMode) releaseMic();
@@ -622,6 +825,7 @@ export default function InterviewRoom() {
           setSessionEnded(true);
           exitFullscreenSafe();
           releaseMic();
+          releaseScreenShare();
           if (proctorEnabled) {
             await api(`/api/interviews/${id}/proctor`, {
               method: "POST",
@@ -654,15 +858,15 @@ export default function InterviewRoom() {
   const skipTtsActionRef = useRef(null);
 
   useEffect(() => {
-    if (lockedOut || cameraBlocked || micBlocked || sessionEnded) {
+    if (effectiveBlocked || sessionEnded) {
       stopVoiceSession();
       setAiState("idle");
     }
-  }, [lockedOut, cameraBlocked, micBlocked, sessionEnded, stopVoiceSession]);
+  }, [effectiveBlocked, sessionEnded, stopVoiceSession]);
 
   // Voice Q&A lifecycle: zero 60fps React re-renders (ringRef updated directly via DOM)
   useEffect(() => {
-    if (isMobile || !effectiveVoiceMode || !current || busy || lockedOut || cameraBlocked || micBlocked || sessionEnded) return;
+    if (isMobile || !effectiveVoiceMode || !current || busy || effectiveBlocked || sessionEnded) return;
 
     let cancelled = false;
     let listeningStarted = false;
@@ -790,11 +994,20 @@ export default function InterviewRoom() {
           }
           const durationSec = (Date.now() - startedAt) / 1000;
           const blob = new Blob(chunks, { type: recorder.mimeType || "audio/webm" });
+          const wasTimeout = timerExpiredRef.current;
+          timerExpiredRef.current = false;
           if (blob.size >= 1500 && hasSpoken) {
             submitVoiceRef.current(blob, current._id, durationSec, pauses);
+          } else if (wasTimeout) {
+            setAiState("idle");
+            setError("Time budget reached before a clear answer was recorded. Click 'Replay question & answer' (+45s) or use the code scratchpad.");
           } else {
             setAiState("idle");
-            setError("No clear speech detected. Click 'Replay question & answer' or switch to typing.");
+            setError(
+              proctorEnabled
+                ? "No clear speech detected. Click 'Replay question & answer' to try again."
+                : "No clear speech detected. Click 'Replay question & answer' or switch to typing."
+            );
           }
         };
 
@@ -938,7 +1151,7 @@ export default function InterviewRoom() {
       skipTtsActionRef.current = null;
       stopVoiceSession();
     };
-  }, [isMobile, effectiveVoiceMode, proctorEnabled, current?._id, busy, lockedOut, cameraBlocked, micBlocked, sessionEnded, voiceRetryKey, stopVoiceSession, toast]);
+  }, [isMobile, effectiveVoiceMode, proctorEnabled, current?._id, busy, effectiveBlocked, sessionEnded, voiceRetryKey, stopVoiceSession, toast]);
 
   function finishVoiceEarly() {
     if (recorderRef.current?.state === "recording") recorderRef.current.stop();
@@ -982,7 +1195,10 @@ export default function InterviewRoom() {
       if (r.status === "completed") {
         const pendingEvents = proctorEnabled ? eventQueueRef.current.splice(0, 50) : [];
         completedRef.current = true;
+        setSessionEnded(true);
         exitFullscreenSafe();
+        releaseMic();
+        releaseScreenShare();
         if (proctorEnabled) {
           await api(`/api/interviews/${id}/proctor`, {
             method: "POST",
@@ -1022,6 +1238,9 @@ export default function InterviewRoom() {
           codeSnippet: codeSnippet.trim(),
         },
       });
+      try {
+        if (codeDraftKey) localStorage.removeItem(codeDraftKey);
+      } catch {}
       setCodeSnippet("");
       if (r.status === "completed") {
         const pendingEvents = proctorEnabled ? eventQueueRef.current.splice(0, 50) : [];
@@ -1029,6 +1248,7 @@ export default function InterviewRoom() {
         setSessionEnded(true);
         exitFullscreenSafe();
         releaseMic();
+        releaseScreenShare();
         if (proctorEnabled) {
           await api(`/api/interviews/${id}/proctor`, {
             method: "POST",
@@ -1139,10 +1359,13 @@ export default function InterviewRoom() {
             <div className="round-title" style={{ marginTop: 0, color: "var(--danger)" }}>
               Interview Lockdown
             </div>
-            <h3 style={{ margin: 0 }}>Fullscreen mode required</h3>
+            <h3 style={{ margin: 0 }}>
+              {screenBlocked ? "Full-Monitor Screen Share & Fullscreen Required" : "Fullscreen mode required"}
+            </h3>
             <p className="muted" style={{ margin: 0 }}>
               {lockReason || "Stay inside fullscreen mode without switching tabs or windows during the interview."}
             </p>
+            {screenError && <div className="error" style={{ marginBottom: 0 }}>{screenError}</div>}
             {escapeCount > 0 && (
               <div className="error" style={{ marginBottom: 0 }}>
                 Violation strike: <strong>{escapeCount} / 3</strong> (auto-submits on 3rd strike)
@@ -1153,7 +1376,30 @@ export default function InterviewRoom() {
                 End interview
               </button>
               <button type="button" className="btn" onClick={enterFullscreen}>
-                Return to fullscreen &amp; resume
+                {screenBlocked ? "Share Entire Screen & Resume" : "Return to fullscreen & resume"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {screenBlocked && !lockedOut && (
+        <div className="modal-back" style={{ zIndex: 89 }} role="dialog" aria-modal="true">
+          <div className="modal stack">
+            <div className="round-title" style={{ marginTop: 0, color: "var(--danger)" }}>
+              Screen Proctoring Required
+            </div>
+            <h3 style={{ margin: 0 }}>Share your entire monitor to continue</h3>
+            <p className="muted" style={{ margin: 0 }}>
+              Just like Safe Exam Browser, this live session verifies your entire screen (choose <strong>Entire Screen</strong>, not a tab or window). Questions stay hidden until sharing is active.
+            </p>
+            {screenError && <div className="error" style={{ marginBottom: 0 }}>{screenError}</div>}
+            <div className="actions" style={{ justifyContent: "flex-end", marginTop: 6 }}>
+              <button type="button" className="btn ghost danger small-btn" onClick={endInterview} disabled={busy}>
+                End interview
+              </button>
+              <button type="button" className="btn" onClick={enterFullscreen}>
+                Share Entire Screen
               </button>
             </div>
           </div>
@@ -1242,10 +1488,10 @@ export default function InterviewRoom() {
         </div>
       )}
 
-      <main className="interview-center-stage">
+      <main className={`interview-center-stage ${effectiveBlocked ? "interview-blur-locked" : ""}`}>
         {current ? (
           <div className={`card glass-card room-card-hero stack cinema-stage ${aiState === "listening" ? "cinema-listening" : ""}`}>
-            <div key={current._id} className="room-question-dock q-morph">
+            <div key={current._id} className={`room-question-dock q-morph ${proctorEnabled ? "room-prompt-locked" : ""}`}>
               <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
                 <div className="round-title" style={{ margin: 0 }}>{ROUND_LABEL[current.round]}</div>
                 <div className="round-stepper">
@@ -1440,7 +1686,14 @@ export default function InterviewRoom() {
                     }
                   }}
                   onChange={(e) => {
-                    setCodeSnippet(e.target.value);
+                    const nextVal = e.target.value;
+                    setCodeSnippet(nextVal);
+                    if (codeDraftKey) {
+                      try {
+                        if (nextVal) localStorage.setItem(codeDraftKey, nextVal);
+                        else localStorage.removeItem(codeDraftKey);
+                      } catch {}
+                    }
                     scratchTypingUntilRef.current = Date.now() + 4500;
                   }}
                 />

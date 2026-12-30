@@ -9,12 +9,62 @@ import interviewRoutes from "./routes/interviews.js";
 import jobRoutes from "./routes/jobs.js";
 import applicationRoutes from "./routes/applications.js";
 
+if (!process.env.JWT_SECRET) {
+  console.error("FATAL: JWT_SECRET environment variable is missing.");
+  process.exit(1);
+}
+if (process.env.JWT_SECRET.length < 32) {
+  console.warn("[SECURITY] JWT_SECRET is shorter than 32 characters; rotate to a 32+ char random secret in production.");
+}
+
 const app = express();
+app.disable("x-powered-by");
 app.set("trust proxy", 1);
-const allowedOrigin = process.env.FRONTEND_URL
-  ? process.env.FRONTEND_URL.replace(/\/+$/, "")
-  : "*";
-app.use(cors({ origin: allowedOrigin }));
+
+const configuredOrigins = (process.env.FRONTEND_URL || "")
+  .split(",")
+  .map((s) => s.trim().replace(/\/+$/, ""))
+  .filter(Boolean);
+const DEV_ORIGINS = ["http://localhost:5173", "http://127.0.0.1:5173"];
+const isProd = process.env.NODE_ENV === "production";
+if (isProd && configuredOrigins.length === 0) {
+  console.warn("[SECURITY] FRONTEND_URL is not set in production; cross-origin browser requests will be rejected by CORS.");
+}
+
+app.use(
+  cors({
+    origin(origin, cb) {
+      if (!origin) return cb(null, true);
+      const clean = origin.replace(/\/+$/, "");
+      if (configuredOrigins.includes(clean)) return cb(null, true);
+      if (!isProd && (DEV_ORIGINS.includes(clean) || configuredOrigins.length === 0)) {
+        return cb(null, true);
+      }
+      return cb(null, false);
+    },
+    allowedHeaders: [
+      "Content-Type",
+      "Authorization",
+      "X-SafeExamBrowser-RequestHash",
+      "X-SafeExamBrowser-ConfigKeyHash",
+    ],
+  })
+);
+
+app.use((req, res, next) => {
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("X-Frame-Options", "DENY");
+  res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+  res.setHeader(
+    "Permissions-Policy",
+    "camera=(self), microphone=(self), display-capture=(self), fullscreen=(self), geolocation=()"
+  );
+  res.setHeader("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'");
+  if (isProd || req.secure || req.headers["x-forwarded-proto"] === "https") {
+    res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
+  }
+  next();
+});
 app.use(express.json({ limit: "10mb" }));
 app.use("/api/auth", authRoutes);
 app.use("/api/interviews", interviewRoutes);
@@ -45,9 +95,10 @@ app.use("/api", (req, res) => {
 // turns upload errors (file too large etc.) into JSON the frontend can show
 app.use((err, req, res, next) => {
   if (err.code === "LIMIT_FILE_SIZE")
-    return res.status(413).json({ error: "File is too large. The limit is 5 MB." });
+    return res.status(413).json({ error: "File is too large (max 5 MB for documents, 10 MB for audio)." });
   console.error(err);
-  res.status(err.status || 500).json({ error: err.message || "Server error" });
+  const status = err.status || 500;
+  res.status(status).json({ error: status < 500 && err.message ? err.message : "Internal server error" });
 });
 
 if (process.env.MONGO_URI) {

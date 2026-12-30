@@ -4,8 +4,14 @@ const userSchema = new mongoose.Schema(
   {
     name: { type: String, required: true, trim: true },
     email: { type: String, required: true, unique: true, lowercase: true, trim: true },
-    password: { type: String },
+    password: { type: String, select: false },
     googleId: { type: String },
+    tokenVersion: { type: Number, default: 0 },
+    aiUsage: {
+      day: { type: String, default: "" },
+      llmCount: { type: Number, default: 0 },
+      audioCount: { type: Number, default: 0 },
+    },
     resetTokenHash: { type: String, select: false },
     resetExpires: { type: Date, select: false },
     role: { type: String, enum: ["candidate", "recruiter"], default: "candidate" },

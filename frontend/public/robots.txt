@@ -1,0 +1,17 @@
+User-agent: *
+Allow: /
+Allow: /roles
+Allow: /platform
+Allow: /faq
+Allow: /privacy
+Allow: /jobs/
+
+Disallow: /dashboard
+Disallow: /profile
+Disallow: /lobby/
+Disallow: /interview/
+Disallow: /applications/
+Disallow: /proctor-lab
+Disallow: /test-mode
+Disallow: /forgot-password
+Disallow: /reset-password

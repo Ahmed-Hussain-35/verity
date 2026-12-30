@@ -37,6 +37,7 @@ const EMPTY = {
   rounds: ["hr", "technical", "behavioral"],
   mode: "dynamic",
   showCandidateReport: false,
+  sebRequired: false,
 };
 
 const FREE_DOMAINS = new Set([
@@ -174,6 +175,7 @@ export default function RecruiterHome() {
       rounds: job.interview?.rounds || ["hr", "technical", "behavioral"],
       mode: job.interview?.mode || "dynamic",
       showCandidateReport: job.showCandidateReport === true,
+      sebRequired: job.sebRequired === true,
     });
     setShowMore(Boolean(job.salary || job.requirements || job.responsibilities || job.deadline || job.openings > 1));
     setView("form");
@@ -429,6 +431,17 @@ export default function RecruiterHome() {
             </span>
           </label>
 
+          <label className="check-row">
+            <input
+              type="checkbox"
+              checked={form.sebRequired}
+              onChange={(e) => setForm({ ...form, sebRequired: e.target.checked })}
+            />
+            <span className="muted small" style={{ margin: 0 }}>
+              Require Safe Exam Browser (free open-source kiosk app for Windows/macOS — blocks Alt+Tab, overlays &amp; background apps alongside Chrome screen-share lockdown).
+            </span>
+          </label>
+
           <button
             type="button"
             className="btn ghost small-btn"
@@ -502,6 +515,7 @@ export default function RecruiterHome() {
                   <span className="tag">{job.interview.mode}</span>
                   <span className="tag">{job.interview.rounds.map((r) => ROUND_LABEL[r]).join(" + ")}</span>
                   <span className="tag">cutoff {job.atsCutoff}%</span>
+                  {job.sebRequired && <span className="chip accent">SEB Kiosk</span>}
                   {job.minCgpa != null && <span className="tag">min CGPA {job.minCgpa}</span>}
                   <span className="tag">
                     {job.applicantCount ?? 0} {(job.applicantCount ?? 0) === 1 ? "applicant" : "applicants"}

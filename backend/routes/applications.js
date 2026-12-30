@@ -8,6 +8,13 @@ import { requireAuth, requireRole } from "../middleware/auth.js";
 import { rateLimit } from "../middleware/rateLimit.js";
 import { fileToText, analyzeResume, detectResumeMime } from "../services/resume.js";
 import { isEmailConfigured, sendEmail } from "../services/email.js";
+import {
+  auditLog,
+  consumeDailyAiQuota,
+  safeErrorMessage,
+  sanitizeFilename,
+} from "../utils/security.js";
+import { inspectSebRequest } from "../utils/seb.js";
 
 const router = Router();
 router.use(requireAuth);
@@ -16,6 +23,16 @@ const applyLimit = rateLimit({
   windowMs: 10 * 60 * 1000,
   max: 10,
   message: "Too many resume submissions. Please wait a few minutes and try again.",
+});
+const issueLimit = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 8,
+  message: "Too many issue reports. Please wait a few minutes.",
+});
+const emailLimit = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 20,
+  message: "Too many candidate emails sent recently. Please wait a few minutes.",
 });
 
 router.post("/apply/:jobId", requireRole("candidate"), applyLimit, upload.single("resume"), async (req, res) => {
@@ -59,6 +76,7 @@ router.post("/apply/:jobId", requireRole("candidate"), applyLimit, upload.single
         error: "This is the same resume you already submitted. Update it and try again.",
       });
 
+    await consumeDailyAiQuota(req.user.id, "llm");
     const { extracted, match } = await analyzeResume({ resumeText, job });
     const passed = match.score >= job.atsCutoff && match.cgpaOk;
 
@@ -67,7 +85,7 @@ router.post("/apply/:jobId", requireRole("candidate"), applyLimit, upload.single
     app.resumeFile = {
       data: fileBuffer,
       mime: detectedMime,
-      name: fileName,
+      name: sanitizeFilename(fileName, "resume.pdf"),
     };
     app.extracted = extracted;
     app.match = match;
@@ -90,7 +108,12 @@ router.post("/apply/:jobId", requireRole("candidate"), applyLimit, upload.single
       extracted: { cgpa: extracted.cgpa, skills: extracted.skills },
     });
   } catch (e) {
-    res.status(e.message?.includes("PDF") || e.message?.includes("Word") ? 400 : 500).json({ error: e.message });
+    if (e.status === 429) return res.status(429).json({ error: e.message });
+    if (e.message?.includes("PDF") || e.message?.includes("Word")) {
+      return res.status(400).json({ error: e.message });
+    }
+    console.error("Apply error:", e.message);
+    res.status(e.status || 500).json({ error: safeErrorMessage(e, "Could not process application.") });
   }
 });
 
@@ -129,7 +152,7 @@ router.get("/mine", requireRole("candidate"), async (req, res) => {
 const MAX_RETAKES = 3; // 1 initial attempt + up to 3 retakes = 4 total attempts
 
 // candidate: report a technical issue and automatically unlock an early-crash retake (or send a retake request)
-router.post("/:id/report-issue", requireRole("candidate"), async (req, res) => {
+router.post("/:id/report-issue", requireRole("candidate"), issueLimit, async (req, res) => {
   try {
     const reason = String(req.body?.reason || "").trim().slice(0, 600);
     if (reason.length < 10) {
@@ -154,18 +177,20 @@ router.post("/:id/report-issue", requireRole("candidate"), async (req, res) => {
       return res.status(400).json({ error: `Maximum retake limit reached (${MAX_RETAKES + 1} total attempts used).` });
     }
 
-    const iv = await Interview.findById(app.interview);
+    const iv = await Interview.findById(app.interview).select("questions status terminationReason proctoring.events");
     if (!iv) return res.status(404).json({ error: "Interview record not found" });
 
     const qs = iv.questions || [];
     const answeredCount = qs.filter((q) => q.transcript && q.transcript !== "__scoring__").length;
     const totalCount = qs.length;
 
-    // Only pre-Q1 drops (0 answered) or true camera/hardware termination unlock automatically (up to MAX_RETAKES);
-    // once a candidate answers >= 1 question or ends manually, require recruiter review so question pools cannot be farmed.
+    // Only pre-Q1 drops (0 answered) backed by an actual server-logged camera_lost event or pre-start state unlock automatically;
+    // client-supplied termination reasons never bypass recruiter review.
+    const hasServerCameraLost = (iv.proctoring?.events || []).some((ev) => ev.type === "camera_lost");
     const canAutoApprove =
       iv.terminationReason !== "violation_limit" &&
-      (answeredCount === 0 || iv.terminationReason === "camera_lost");
+      answeredCount === 0 &&
+      (hasServerCameraLost || iv.status === "created");
 
     if (canAutoApprove) {
       const archived = {
@@ -195,6 +220,7 @@ router.post("/:id/report-issue", requireRole("candidate"), async (req, res) => {
           { $set: { status: "completed", "liveState.active": false, terminationReason: "tech_issue" } }
         );
       }
+      auditLog("application.retake_auto_approved", { userId: req.user.id, role: "candidate", ip: req.ip, detail: app._id });
       return res.json({
         autoApproved: true,
         retakeCount: updated.retakeCount,
@@ -210,6 +236,7 @@ router.post("/:id/report-issue", requireRole("candidate"), async (req, res) => {
       declinedReason: "",
     };
     await app.save();
+    auditLog("application.retake_requested", { userId: req.user.id, role: "candidate", ip: req.ip, detail: app._id });
     return res.json({
       autoApproved: false,
       retakeCount: app.retakeCount || 0,
@@ -218,7 +245,8 @@ router.post("/:id/report-issue", requireRole("candidate"), async (req, res) => {
     });
   } catch (e) {
     if (e.name === "CastError") return res.status(400).json({ error: "Invalid id" });
-    res.status(500).json({ error: e.message });
+    console.error("Report issue error:", e.message);
+    res.status(500).json({ error: safeErrorMessage(e, "Could not submit issue report.") });
   }
 });
 
@@ -254,9 +282,12 @@ router.get("/:id", requireRole("candidate"), async (req, res) => {
   try {
     const app = await Application.findOne({ _id: req.params.id, candidate: req.user.id })
       .select("job status match.score interview")
-      .populate("job", "title company location jobType status deadline interview");
+      .populate("job", "title company location jobType status deadline interview sebRequired");
     if (!app) return res.status(404).json({ error: "Not found" });
-    res.json(app);
+    const out = app.toObject();
+    out.sebRequired = Boolean(app.job?.sebRequired);
+    out.sebDetected = inspectSebRequest(req, app.job).isSeb;
+    res.json(out);
   } catch {
     res.status(400).json({ error: "Invalid id" });
   }
@@ -365,7 +396,7 @@ const isJobManager = (job, userId) =>
         (job.collaborators || []).some((c) => String(c) === userId))
   );
 
-// candidate: withdraw an unstarted or resume-rejected application (to swap resume / opt out)
+// candidate: withdraw an unstarted or resume-rejected application (blocked once an interview has been created to prevent question farming)
 router.delete("/:id", requireRole("candidate"), async (req, res) => {
   try {
     const app = await Application.findOne({ _id: req.params.id, candidate: req.user.id });
@@ -375,23 +406,17 @@ router.delete("/:id", requireRole("candidate"), async (req, res) => {
         error: "You cannot withdraw after completing or receiving a decision on the interview.",
       });
     }
-    if (app.interview) {
-      const iv = await Interview.findById(app.interview).select("questions status");
-      const anyAnswered = (iv?.questions || []).some(
-        (q) => q.transcript && q.transcript !== "__scoring__"
-      );
-      if (anyAnswered || iv?.status === "completed") {
-        return res.status(409).json({
-          error: "Interview answers already recorded — you cannot withdraw now.",
-        });
-      }
-      await Interview.deleteOne({ _id: app.interview });
+    if (app.interview || (app.retakeCount || 0) > 0) {
+      return res.status(409).json({
+        error: "Your interview session has already been initialized — ask the recruiter for a retake instead of withdrawing.",
+      });
     }
     await Application.deleteOne({ _id: app._id });
     res.json({ withdrawn: true });
   } catch (e) {
     if (e.name === "CastError") return res.status(400).json({ error: "Invalid application id" });
-    res.status(500).json({ error: e.message });
+    console.error("Withdraw error:", e.message);
+    res.status(500).json({ error: safeErrorMessage(e, "Could not withdraw application.") });
   }
 });
 
@@ -511,10 +536,12 @@ router.post("/job/:jobId/bulk-decision", requireRole("recruiter"), async (req, r
       }
     }
 
+    auditLog("application.bulk_decision", { userId: req.user.id, role: "recruiter", ip: req.ip, detail: `${status}:${updatedCount}` });
     res.json({ updatedCount, emailSentCount });
   } catch (e) {
     if (e.name === "CastError") return res.status(400).json({ error: "Invalid job id" });
-    res.status(500).json({ error: e.message });
+    console.error("Bulk decision error:", e.message);
+    res.status(500).json({ error: safeErrorMessage(e, "Could not update applicants.") });
   }
 });
 
@@ -665,13 +692,13 @@ router.get("/review/:id/resume", requireRole("recruiter"), async (req, res) => {
   try {
     const app = await Application.findById(req.params.id)
       .select("+resumeFile.data resumeFile.mime resumeFile.name job")
-      .populate("job", "recruiter");
+      .populate("job", "recruiter collaborators");
     if (!app || !isJobManager(app.job, req.user.id))
       return res.status(404).json({ error: "Application not found" });
     if (!app.resumeFile?.data?.length)
       return res.status(404).json({ error: "Resume file not found" });
 
-    const safeName = String(app.resumeFile.name || "resume.pdf").replace(/["\r\n]/g, "_");
+    const safeName = sanitizeFilename(app.resumeFile.name, "resume.pdf");
     const safeMime = detectResumeMime(app.resumeFile.data) || "application/octet-stream";
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("Content-Type", safeMime);
@@ -771,10 +798,14 @@ router.patch("/review/:id", requireRole("recruiter"), async (req, res) => {
         const r = await sendEmail({ to: recipientEmail, subject, text });
         emailSent = Boolean(r.sent);
       } catch (mailErr) {
-        emailError = mailErr.message || "Email delivery failed";
+        console.error("Decision email error:", mailErr.message);
+        emailError = "Email delivery failed";
       }
     }
 
+    if (status !== undefined) {
+      auditLog("application.decision", { userId: req.user.id, role: "recruiter", ip: req.ip, detail: `${status}:${app._id}` });
+    }
     res.json({
       _id: app._id,
       status: app.status,
@@ -785,12 +816,13 @@ router.patch("/review/:id", requireRole("recruiter"), async (req, res) => {
     });
   } catch (e) {
     if (e.name === "CastError") return res.status(400).json({ error: "Invalid application id" });
-    res.status(500).json({ error: e.message });
+    console.error("Update application error:", e.message);
+    res.status(500).json({ error: safeErrorMessage(e, "Could not update application.") });
   }
 });
 
 // recruiter: send custom email to candidate (or provide mailto fallback if unconfigured)
-router.post("/review/:id/email", requireRole("recruiter"), async (req, res) => {
+router.post("/review/:id/email", requireRole("recruiter"), emailLimit, async (req, res) => {
   try {
     const app = await Application.findById(req.params.id)
       .populate("job")
@@ -816,16 +848,19 @@ router.post("/review/:id/email", requireRole("recruiter"), async (req, res) => {
 
     try {
       await sendEmail({ to, subject, text: message });
+      auditLog("application.custom_email_sent", { userId: req.user.id, role: "recruiter", ip: req.ip, detail: app._id });
       res.json({ sent: true, to });
     } catch (mailErr) {
+      console.error("Custom email error:", mailErr.message);
       return res.status(502).json({
-        error: `Could not send via email server (${mailErr.message}). Use your email client instead.`,
+        error: "Could not send via email server right now. Use your email client instead.",
         mailtoUrl,
       });
     }
   } catch (e) {
     if (e.name === "CastError") return res.status(400).json({ error: "Invalid application id" });
-    res.status(500).json({ error: e.message });
+    console.error("Custom email route error:", e.message);
+    res.status(500).json({ error: safeErrorMessage(e, "Could not send email.") });
   }
 });
 
@@ -888,6 +923,7 @@ router.post("/review/:id/grant-retake", requireRole("recruiter"), async (req, re
       await Interview.updateOne({ _id: iv._id }, { $set: { status: "completed", "liveState.active": false } });
     }
 
+    auditLog("application.retake_granted", { userId: req.user.id, role: "recruiter", ip: req.ip, detail: app._id });
     res.json({
       status: updated.status,
       retakeCount: updated.retakeCount,
@@ -897,7 +933,8 @@ router.post("/review/:id/grant-retake", requireRole("recruiter"), async (req, re
     });
   } catch (e) {
     if (e.name === "CastError") return res.status(400).json({ error: "Invalid application id" });
-    res.status(500).json({ error: e.message });
+    console.error("Grant retake error:", e.message);
+    res.status(500).json({ error: safeErrorMessage(e, "Could not grant retake.") });
   }
 });
 
@@ -914,10 +951,12 @@ router.post("/review/:id/decline-retake", requireRole("recruiter"), async (req, 
       declinedReason: String(req.body?.reason || "Retake request declined by recruiter").slice(0, 300),
     };
     await app.save();
+    auditLog("application.retake_declined", { userId: req.user.id, role: "recruiter", ip: req.ip, detail: app._id });
     res.json({ retakeRequest: app.retakeRequest });
   } catch (e) {
     if (e.name === "CastError") return res.status(400).json({ error: "Invalid application id" });
-    res.status(500).json({ error: e.message });
+    console.error("Decline retake error:", e.message);
+    res.status(500).json({ error: safeErrorMessage(e, "Could not decline retake.") });
   }
 });
 

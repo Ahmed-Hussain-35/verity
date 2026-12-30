@@ -754,31 +754,36 @@ export default function ApplicantDetail() {
                         </span>
                       )}
                     </div>
-                    <button
-                      type="button"
-                      className="btn ghost small-btn"
-                      onClick={() => {
-                        const files = iv.proctoring.snapshots.map((s, idx) => ({
-                          name: `${String(idx).padStart(2, "0")}-${s.kind}.jpg`,
-                          data: dataUrlToBytes(s.image),
-                        }));
-                        files.push({
-                          name: "integrity-summary.txt",
-                          data: `Candidate: ${app.candidate?.name || ""} (${app.candidate?.email || ""})\nRole: ${app.job?.title || ""}\nRisk Score: ${iv.proctoring.riskScore ?? 0}/100\nSnapshots: ${iv.proctoring.snapshots.length}\n`,
-                        });
-                        const blob = buildZipBlob(files);
-                        const url = URL.createObjectURL(blob);
-                        const a = document.createElement("a");
-                        a.href = url;
-                        a.download = `integrity-${(app.candidate?.name || "candidate").toLowerCase().replace(/[^a-z0-9]+/g, "-")}.zip`;
-                        document.body.appendChild(a);
-                        a.click();
-                        a.remove();
-                        setTimeout(() => URL.revokeObjectURL(url), 5000);
-                      }}
-                    >
-                      Download Snapshots (.zip)
-                    </button>
+                    <div className="actions" style={{ alignItems: "center" }}>
+                      {iv.sebVerified && (
+                        <span className="chip ok">Safe Exam Browser Verified</span>
+                      )}
+                      <button
+                        type="button"
+                        className="btn ghost small-btn"
+                        onClick={() => {
+                          const files = iv.proctoring.snapshots.map((s, idx) => ({
+                            name: `${String(idx).padStart(2, "0")}-${s.kind}.jpg`,
+                            data: dataUrlToBytes(s.image),
+                          }));
+                          files.push({
+                            name: "integrity-summary.txt",
+                            data: `Candidate: ${app.candidate?.name || ""} (${app.candidate?.email || ""})\nRole: ${app.job?.title || ""}\nRisk Score: ${iv.proctoring.riskScore ?? 0}/100\nSnapshots: ${iv.proctoring.snapshots.length}\n`,
+                          });
+                          const blob = buildZipBlob(files);
+                          const url = URL.createObjectURL(blob);
+                          const a = document.createElement("a");
+                          a.href = url;
+                          a.download = `integrity-${(app.candidate?.name || "candidate").toLowerCase().replace(/[^a-z0-9]+/g, "-")}.zip`;
+                          document.body.appendChild(a);
+                          a.click();
+                          a.remove();
+                          setTimeout(() => URL.revokeObjectURL(url), 5000);
+                        }}
+                      >
+                        Download Snapshots (.zip)
+                      </button>
+                    </div>
                   </div>
                   <div className="snapshot-grid">
                     {iv.proctoring.snapshots.map((s, idx) => (
@@ -795,6 +800,8 @@ export default function ApplicantDetail() {
                               ? "Reference"
                               : s.kind === "flag"
                               ? "Flag capture"
+                              : s.kind === "screen"
+                              ? "Screen capture"
                               : "Random check"}
                             {s.questionIndex > 0 ? ` · Q${s.questionIndex}` : ""}
                           </span>

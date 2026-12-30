@@ -4,9 +4,16 @@ import { api } from "../api";
 import PublicNav from "../components/PublicNav";
 import PublicFooter from "../components/PublicFooter";
 import { useScrollReveal } from "../utils/useScrollReveal";
+import { usePageMeta } from "../utils/usePageMeta";
 
 export default function OpenRoles() {
   const navigate = useNavigate();
+  usePageMeta({
+    title: "Available Jobs & Open Roles — Verity",
+    description:
+      "Browse open software, engineering, and internship roles hiring through Verity with instant ATS résumé matching and AI interviews.",
+    path: "/roles",
+  });
   const [jobs, setJobs] = useState([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");

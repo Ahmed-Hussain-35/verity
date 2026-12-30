@@ -1,0 +1,124 @@
+import crypto from "node:crypto";
+
+function escapeXml(str) {
+  return String(str ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&apos;");
+}
+
+function buildSebDict({ startUrl, examKey }) {
+  return {
+    allowDeveloperConsole: false,
+    allowDisplayMirroring: false,
+    allowPrint: false,
+    allowQuit: true,
+    allowScreenSharing: true,
+    allowSpellCheck: false,
+    allowSwitchToApplications: false,
+    allowVirtualMachine: false,
+    browserMediaCaptureCamera: true,
+    browserMediaCaptureMicrophone: true,
+    browserMediaCaptureScreen: true,
+    browserViewMode: 1,
+    createNewDesktop: true,
+    enableAltEsc: false,
+    enableAltTab: false,
+    enableBrowserWindowToolbar: false,
+    enableCtrlEsc: false,
+    enablePrintScreen: false,
+    enableRightMouse: false,
+    enableStartMenu: false,
+    examSessionClearCookiesOnStart: false,
+    hashedQuitPassword: "",
+    mainBrowserWindowHeight: "100%",
+    mainBrowserWindowWidth: "100%",
+    originatorVersion: "SEB_Verity_1.0",
+    sendBrowserExamKey: true,
+    startURL: String(startUrl || ""),
+    verityExamKey: String(examKey || ""),
+  };
+}
+
+export function computeSebConfigKeyHash({ startUrl, examKey }) {
+  const dict = buildSebDict({ startUrl, examKey });
+  const sorted = Object.keys(dict)
+    .sort()
+    .reduce((acc, k) => {
+      acc[k] = dict[k];
+      return acc;
+    }, {});
+  return crypto.createHash("sha256").update(JSON.stringify(sorted)).digest("hex");
+}
+
+export function buildSebConfigXml({ startUrl, examKey }) {
+  const dict = buildSebDict({ startUrl, examKey });
+  const entries = Object.keys(dict)
+    .sort()
+    .map((k) => {
+      const v = dict[k];
+      const valTag =
+        typeof v === "boolean"
+          ? v
+            ? "<true/>"
+            : "<false/>"
+          : typeof v === "number"
+          ? `<integer>${Math.trunc(v)}</integer>`
+          : `<string>${escapeXml(v)}</string>`;
+      return `    <key>${escapeXml(k)}</key>\n    ${valTag}`;
+    })
+    .join("\n");
+
+  return `<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+  <dict>
+${entries}
+  </dict>
+</plist>
+`;
+}
+
+function safeEqualHex(a, b) {
+  if (!a || !b || a.length !== b.length) return false;
+  try {
+    return crypto.timingSafeEqual(Buffer.from(a, "utf8"), Buffer.from(b, "utf8"));
+  } catch {
+    return false;
+  }
+}
+
+export function inspectSebRequest(req, job = null) {
+  const ua = String(req?.headers?.["user-agent"] || "");
+  const uaIsSeb = /\bSEB\/\d/i.test(ua);
+  const reqHash = String(req?.headers?.["x-safeexambrowser-requesthash"] || "").toLowerCase();
+  const cfgHeader = String(req?.headers?.["x-safeexambrowser-configkeyhash"] || "").toLowerCase();
+
+  let headerMatched = false;
+  if (job?.sebConfigKeyHash && cfgHeader) {
+    const candidates = [
+      `${req.protocol}://${req.get("host")}${req.originalUrl}`,
+      req.headers?.referer || "",
+    ].filter(Boolean);
+    for (const url of candidates) {
+      const expectedCfg = crypto
+        .createHash("sha256")
+        .update(`${url}${job.sebConfigKeyHash}`)
+        .digest("hex");
+      if (safeEqualHex(cfgHeader, expectedCfg)) {
+        headerMatched = true;
+        break;
+      }
+    }
+  }
+
+  const strictHash = process.env.STRICT_SEB_CONFIG_HASH === "true";
+  return {
+    uaIsSeb,
+    hasSebHeaders: Boolean(reqHash || cfgHeader),
+    headerMatched,
+    isSeb: uaIsSeb && (!strictHash || headerMatched),
+  };
+}

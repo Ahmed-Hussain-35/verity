@@ -55,8 +55,10 @@ const interviewSchema = new mongoose.Schema(
       currentRound: { type: String, default: "" },
       cameraOk: { type: Boolean, default: false },
       fullscreenOk: { type: Boolean, default: false },
+      screenShareOk: { type: Boolean, default: false },
       sessionNonce: { type: String, default: "" },
     },
+    sebVerified: { type: Boolean, default: false },
     proctoring: {
       enabled: { type: Boolean, default: false },
       calibrated: { type: Boolean, default: false },
@@ -91,6 +93,7 @@ const interviewSchema = new mongoose.Schema(
               "mic_lost",
               "multi_session",
               "audio_anomaly",
+              "screen_share_lost",
             ],
             required: true,
           },
@@ -104,7 +107,7 @@ const interviewSchema = new mongoose.Schema(
       ],
       snapshots: [
         {
-          kind: { type: String, enum: ["baseline", "random", "flag"], default: "random" },
+          kind: { type: String, enum: ["baseline", "random", "flag", "screen"], default: "random" },
           at: { type: Date, default: Date.now },
           detail: { type: String, default: "" },
           questionIndex: { type: Number, default: 0 },

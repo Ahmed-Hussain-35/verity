@@ -2,6 +2,7 @@ import { Link } from "react-router-dom";
 import PublicNav from "../components/PublicNav";
 import PublicFooter from "../components/PublicFooter";
 import { useScrollReveal } from "../utils/useScrollReveal";
+import { usePageMeta } from "../utils/usePageMeta";
 
 const FAQ_ITEMS = [
   {
@@ -24,6 +25,21 @@ const FAQ_ITEMS = [
 
 export default function FaqPage() {
   useScrollReveal();
+  usePageMeta({
+    title: "FAQ — Verity AI Hiring & Proctoring",
+    description:
+      "Answers about free AI interview practice, proctored live hiring rounds, webcam/screen checks, and candidate evaluation reports.",
+    path: "/faq",
+    jsonLd: {
+      "@context": "https://schema.org",
+      "@type": "FAQPage",
+      mainEntity: FAQ_ITEMS.map((item) => ({
+        "@type": "Question",
+        name: item.q,
+        acceptedAnswer: { "@type": "Answer", text: item.a },
+      })),
+    },
+  });
   return (
     <div className="landing-shell">
       <PublicNav />

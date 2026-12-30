@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { api } from "../api";
+import { api, fetchBlob } from "../api";
 import VerityLogo from "../components/Logo";
 import DesktopRequired from "../components/DesktopRequired";
 import { useIsMobile } from "../utils/device";
@@ -144,10 +144,13 @@ export default function Lobby() {
       api(`/api/applications/${applicationId}`)
         .then((app) =>
           setMeta({
+            jobId: app.job?._id,
             title: app.job?.title,
             subtitle: app.job?.company,
             rounds: app.job?.interview?.rounds || [],
             mode: app.job?.interview?.mode,
+            sebRequired: Boolean(app.sebRequired || app.job?.sebRequired),
+            sebDetected: Boolean(app.sebDetected),
             blocked:
               app.status === "resume_rejected" ||
               app.status === "rejected" ||
@@ -173,7 +176,29 @@ export default function Lobby() {
     return true;
   }
 
+  async function downloadSebConfig() {
+    if (!meta?.jobId) return;
+    try {
+      const qs = applicationId ? `?applicationId=${encodeURIComponent(applicationId)}` : "";
+      const blob = await fetchBlob(`/api/jobs/${meta.jobId}/seb-config${qs}`);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `verity-${(meta.title || "interview").toLowerCase().replace(/[^a-z0-9]+/g, "-")}.seb`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
   async function start() {
+    if (meta?.sebRequired && !meta?.sebDetected) {
+      setError("This job requires opening the interview inside Safe Exam Browser (SEB). Download the free .seb launch file above.");
+      return;
+    }
     if (devices !== "ok") {
       setError("Working camera and microphone are required to begin.");
       return;
@@ -279,9 +304,39 @@ export default function Lobby() {
                 <li><strong>Voice-only mode:</strong> Questions are answered aloud cleanly; typing is disabled during live interviews.</li>
                 <li><strong>Live camera &amp; audio required:</strong> If video or mic disconnects, the interview pauses immediately until restored.</li>
                 <li><strong>Locked fullscreen:</strong> Switching tabs, leaving fullscreen, or moving away from the interview window triggers a violation strike and auto-submits after 3 violations.</li>
-                <li><strong>Verification photos:</strong> One reference photo is captured now, plus periodic integrity snapshots during the session for recruiter review.</li>
+                <li><strong>Entire-screen proctoring &amp; photos:</strong> Standard browsers must share the entire monitor (plus periodic webcam &amp; screen checks) for recruiter review.</li>
               </ol>
             </div>
+
+            {meta.sebRequired && (
+              <div className={meta.sebDetected ? "ok-box row" : "lobby-callout stack"} style={{ justifyContent: "space-between", alignItems: "center", gap: 10 }}>
+                {meta.sebDetected ? (
+                  <span>
+                    <strong>✓ Safe Exam Browser Active</strong> — hardware kiosk lockdown is verified for this session.
+                  </span>
+                ) : (
+                  <>
+                    <div>
+                      <strong style={{ display: "block", marginBottom: 4 }}>
+                        Safe Exam Browser (SEB) Required for this Job
+                      </strong>
+                      <p className="muted small" style={{ margin: 0 }}>
+                        Install the free open-source{" "}
+                        <a href="https://safeexambrowser.org/download_en.html" target="_blank" rel="noreferrer">
+                          Safe Exam Browser
+                        </a>{" "}
+                        app (Windows/macOS), then double-click the downloaded launch file below to enter the locked exam kiosk.
+                      </p>
+                    </div>
+                    <div className="actions">
+                      <button type="button" className="btn small-btn" onClick={downloadSebConfig}>
+                        Download .seb Launch File
+                      </button>
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
 
             <div className="lobby-grid">
               <div className="stack" style={{ gap: 10 }}>
@@ -398,8 +453,8 @@ export default function Lobby() {
               )}
               {error && <div className="error" style={{ margin: 0 }}>{error}</div>}
               <button
-                className={`btn ${agree && devices === "ok" && baselinePhoto && isLaptopCalibrated() ? "preflight-cta-ready" : ""}`}
-                disabled={!agree || busy || devices !== "ok" || !baselinePhoto || !isLaptopCalibrated()}
+                className={`btn ${agree && devices === "ok" && baselinePhoto && isLaptopCalibrated() && (!meta.sebRequired || meta.sebDetected) ? "preflight-cta-ready" : ""}`}
+                disabled={!agree || busy || devices !== "ok" || !baselinePhoto || !isLaptopCalibrated() || Boolean(meta.sebRequired && !meta.sebDetected)}
                 onClick={start}
               >
                 {busy ? "Preparing your questions..." : "Confirm & Start Interview →"}

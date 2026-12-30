@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import PublicNav from "../components/PublicNav";
 import PublicFooter from "../components/PublicFooter";
 import { useScrollReveal } from "../utils/useScrollReveal";
+import { usePageMeta } from "../utils/usePageMeta";
 
 const WORKFLOWS = {
   candidates: [
@@ -43,6 +44,12 @@ const WORKFLOWS = {
 
 export default function Platform() {
   const [audience, setAudience] = useState("candidates");
+  usePageMeta({
+    title: "How Verity Works — Candidates & Hiring Teams",
+    description:
+      "See how Verity combines PDF/DOCX résumé matching, live voice AI interviews, gaze & screen proctoring, and ranked hiring scorecards.",
+    path: "/platform",
+  });
   useScrollReveal([audience]);
 
   return (

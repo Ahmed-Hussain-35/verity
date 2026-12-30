@@ -57,6 +57,9 @@ export function AuthProvider({ children }) {
   }
 
   function logout() {
+    if (localStorage.getItem("verity_token")) {
+      api("/api/auth/logout", { method: "POST" }).catch(() => {});
+    }
     localStorage.removeItem("verity_token");
     setUser(null);
   }
