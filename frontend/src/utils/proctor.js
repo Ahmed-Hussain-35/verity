@@ -357,6 +357,64 @@ export function captureCompressedSnapshot(videoEl, maxW = 320, quality = 0.48) {
   }
 }
 
+export async function captureCenteredFaceSnapshot(videoEl) {
+  if (!videoEl || videoEl.readyState < 2 || !videoEl.videoWidth) {
+    return { ok: false, error: "Camera is still warming up. Wait a second and try again." };
+  }
+  try {
+    // Verify frame is not covered / pitch dark
+    const probe = document.createElement("canvas");
+    probe.width = 32;
+    probe.height = 24;
+    const pCtx = probe.getContext("2d", { willReadFrequently: true });
+    if (pCtx) {
+      pCtx.drawImage(videoEl, 0, 0, 32, 24);
+      const d = pCtx.getImageData(0, 0, 32, 24).data;
+      let sum = 0;
+      for (let i = 0; i < d.length; i += 4) {
+        sum += (d[i] + d[i + 1] + d[i + 2]) / 3;
+      }
+      if (sum / (d.length / 4) < 22) {
+        return { ok: false, error: "Camera view is too dark or covered — improve lighting and try again." };
+      }
+    }
+
+    const { faceLandmarker } = await loadModels();
+    const res = faceLandmarker.detectForVideo(videoEl, nextDetectTs());
+    const faces = res?.faceLandmarks || [];
+    if (faces.length === 0) {
+      return { ok: false, error: "No face detected — position your face clearly inside the center box." };
+    }
+    if (faces.length > 1) {
+      return { ok: false, error: "Multiple faces detected — make sure only you appear in the frame." };
+    }
+    const lm = faces[0];
+    const left = lm[234]?.x;
+    const right = lm[454]?.x;
+    const top = lm[10]?.y;
+    const bot = lm[152]?.y;
+    if (left != null && right != null && top != null && bot != null) {
+      const cx = (left + right) / 2;
+      const cy = (top + bot) / 2;
+      const fw = Math.abs(right - left);
+      const fh = Math.abs(bot - top);
+      if (fw < 0.13 || fh < 0.18) {
+        return { ok: false, error: "Move slightly closer so your face fills the center frame box." };
+      }
+      if (cx < 0.34 || cx > 0.66 || cy < 0.24 || cy > 0.72) {
+        return { ok: false, error: "Center your face inside the guide box and click Capture again." };
+      }
+    }
+    const image = captureCompressedSnapshot(videoEl, 320, 0.55);
+    if (!image) {
+      return { ok: false, error: "Could not capture photo — please retry." };
+    }
+    return { ok: true, image };
+  } catch {
+    return { ok: false, error: "Could not verify face alignment — center your face and retry." };
+  }
+}
+
 export async function startProctoring({
   videoEl,
   canvasEl,
