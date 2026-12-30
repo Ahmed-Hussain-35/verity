@@ -182,9 +182,10 @@ router.post(
       await consumeDailyAiQuota(req.user.id, "llm");
       res.json(await parseJobDescription(text));
     } catch (e) {
-      res.status(e.message?.includes("PDF") || e.message?.includes("Word") ? 400 : 500).json({
-      error: e.message?.includes("PDF") || e.message?.includes("Word") ? e.message : "Could not parse job description.",
-    });
+      const isClientErr = e.status === 400 || e.status === 429 || e.message?.includes("PDF") || e.message?.includes("Word");
+      res.status(e.status === 429 ? 429 : isClientErr ? 400 : 500).json({
+        error: isClientErr ? e.message : "Could not parse job description.",
+      });
     }
   }
 );

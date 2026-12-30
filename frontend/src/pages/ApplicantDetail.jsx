@@ -278,18 +278,25 @@ export default function ApplicantDetail() {
     setResumeBusy(true);
     try {
       const blob = await fetchBlob(`/api/applications/review/${id}/resume`);
-      const url = URL.createObjectURL(blob);
-      const isPdf = (app?.resumeFile?.mime || "").includes("pdf");
+      const name = app?.resumeFile?.name || "resume.pdf";
+      const isPdf =
+        (blob.type || "").includes("pdf") ||
+        (app?.resumeFile?.mime || "").includes("pdf") ||
+        name.toLowerCase().endsWith(".pdf");
       if (isPdf) {
+        const pdfBlob = blob.type === "application/pdf" ? blob : new Blob([blob], { type: "application/pdf" });
+        const url = URL.createObjectURL(pdfBlob);
         if (resumePreview?.url) URL.revokeObjectURL(resumePreview.url);
-        setResumePreview({ url, name: app?.resumeFile?.name || "resume.pdf" });
+        setResumePreview({ url, name });
       } else {
+        const url = URL.createObjectURL(blob);
         const a = document.createElement("a");
         a.href = url;
-        a.download = app?.resumeFile?.name || "resume.docx";
+        a.download = name || "resume.docx";
         document.body.appendChild(a);
         a.click();
         a.remove();
+        toast("Word (.docx) files download automatically; PDFs preview inline.", "info");
         setTimeout(() => URL.revokeObjectURL(url), 60000);
       }
     } catch (e) {
@@ -1037,6 +1044,9 @@ export default function ApplicantDetail() {
             <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
               <h3 style={{ margin: 0 }}>{resumePreview.name}</h3>
               <div className="actions">
+                <a className="btn ghost small-btn" href={resumePreview.url} target="_blank" rel="noreferrer">
+                  Open in new tab
+                </a>
                 <a className="btn ghost small-btn" href={resumePreview.url} download={resumePreview.name}>
                   Download
                 </a>

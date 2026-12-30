@@ -124,18 +124,22 @@ export default function Profile() {
     setResumeBusy(true);
     try {
       const blob = await fetchBlob("/api/auth/me/resume");
-      const url = URL.createObjectURL(blob);
       const name = user?.profile?.savedResumeName || "resume.pdf";
-      if (name.toLowerCase().endsWith(".pdf")) {
+      const isPdf = (blob.type || "").includes("pdf") || name.toLowerCase().endsWith(".pdf");
+      if (isPdf) {
+        const pdfBlob = blob.type === "application/pdf" ? blob : new Blob([blob], { type: "application/pdf" });
+        const url = URL.createObjectURL(pdfBlob);
         if (resumePreview?.url) URL.revokeObjectURL(resumePreview.url);
         setResumePreview({ url, name });
       } else {
+        const url = URL.createObjectURL(blob);
         const a = document.createElement("a");
         a.href = url;
         a.download = name;
         document.body.appendChild(a);
         a.click();
         a.remove();
+        toast("Word (.docx) files download automatically; PDFs preview inline.", "info");
         setTimeout(() => URL.revokeObjectURL(url), 60000);
       }
     } catch (err) {
@@ -572,16 +576,24 @@ export default function Profile() {
           <div className="modal modal-wide stack" onClick={(e) => e.stopPropagation()}>
             <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
               <h3 style={{ margin: 0 }}>{resumePreview.name}</h3>
-              <button
-                type="button"
-                className="btn small-btn"
-                onClick={() => {
-                  URL.revokeObjectURL(resumePreview.url);
-                  setResumePreview(null);
-                }}
-              >
-                Close
-              </button>
+              <div className="actions">
+                <a className="btn ghost small-btn" href={resumePreview.url} target="_blank" rel="noreferrer">
+                  Open in new tab
+                </a>
+                <a className="btn ghost small-btn" href={resumePreview.url} download={resumePreview.name}>
+                  Download
+                </a>
+                <button
+                  type="button"
+                  className="btn small-btn"
+                  onClick={() => {
+                    URL.revokeObjectURL(resumePreview.url);
+                    setResumePreview(null);
+                  }}
+                >
+                  Close
+                </button>
+              </div>
             </div>
             <iframe className="pdf-frame" src={resumePreview.url} title={resumePreview.name} />
           </div>
