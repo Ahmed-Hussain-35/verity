@@ -88,6 +88,23 @@ export default function Lobby() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
+  function isLaptopCalibrated() {
+    if (!calibCenter?.bounds?.userCalibrated || !calibCenter?.bounds?.eyeballCalibrated) return false;
+    const sw = typeof window !== "undefined" ? window.screen?.width || window.innerWidth : 0;
+    const sh = typeof window !== "undefined" ? window.screen?.height || window.innerHeight : 0;
+    if (calibCenter?.screenMeta?.width && sw && Math.abs(calibCenter.screenMeta.width - sw) > 40) return false;
+    if (calibCenter?.screenMeta?.height && sh && Math.abs(calibCenter.screenMeta.height - sh) > 40) return false;
+    if (sessionCalibrated) return true;
+    // Test Mode reuses calibration for up to 2 hours; real company interviews always require a fresh calibration.
+    if (isTest && calibCenter?.calibratedAt) {
+      const age = Date.now() - calibCenter.calibratedAt;
+      return age >= 0 && age < TEST_CALIBRATION_TTL_MS;
+    }
+    return false;
+  }
+
+  const calibrated = isLaptopCalibrated();
+
   const stopDevices = useCallback(() => {
     clearTimeout(snapTimerRef.current);
     cancelAnimationFrame(rafRef.current);
@@ -115,11 +132,15 @@ export default function Lobby() {
         return "";
       }
       setBaselinePhoto(res.image);
+      if (!calibrated) {
+        // Let the user see their captured ID badge briefly before opening the 4-dot calibration popup.
+        setTimeout(() => setCalibOpen(true), 250);
+      }
       return res.image;
     } finally {
       setCapturingPhoto(false);
     }
-  }, [agree, capturingPhoto, devices]);
+  }, [agree, capturingPhoto, devices, calibrated]);
 
   const checkDevices = useCallback(async () => {
     setError("");
@@ -239,21 +260,6 @@ export default function Lobby() {
     return stopDevices;
   }, [isMobile, meta, checkDevices, stopDevices]);
 
-  function isLaptopCalibrated() {
-    if (!calibCenter?.bounds?.userCalibrated || !calibCenter?.bounds?.eyeballCalibrated) return false;
-    const sw = typeof window !== "undefined" ? window.screen?.width || window.innerWidth : 0;
-    const sh = typeof window !== "undefined" ? window.screen?.height || window.innerHeight : 0;
-    if (calibCenter?.screenMeta?.width && sw && Math.abs(calibCenter.screenMeta.width - sw) > 40) return false;
-    if (calibCenter?.screenMeta?.height && sh && Math.abs(calibCenter.screenMeta.height - sh) > 40) return false;
-    if (sessionCalibrated) return true;
-    // Test Mode reuses calibration for up to 2 hours; real company interviews always require a fresh calibration.
-    if (isTest && calibCenter?.calibratedAt) {
-      const age = Date.now() - calibCenter.calibratedAt;
-      return age >= 0 && age < TEST_CALIBRATION_TTL_MS;
-    }
-    return false;
-  }
-
   async function downloadSebConfig() {
     if (!meta?.jobId) return;
     try {
@@ -281,8 +287,8 @@ export default function Lobby() {
       setError("Working camera and microphone are required to begin.");
       return;
     }
-    if (!isLaptopCalibrated()) {
-      setError("Complete the 4-point Eyeball & Screen calibration first so gaze detection fits your display.");
+    if (!calibrated) {
+      setError("");
       setCalibOpen(true);
       return;
     }
@@ -348,13 +354,19 @@ export default function Lobby() {
   }
   if (!meta) return <p className="muted center">Preparing green room...</p>;
 
-  const calibrated = isLaptopCalibrated();
   const canStart =
     agree &&
     !busy &&
     devices === "ok" &&
     Boolean(baselinePhoto) &&
     calibrated &&
+    !(meta.sebRequired && !meta.sebDetected);
+  const canTriggerCalib =
+    agree &&
+    !busy &&
+    devices === "ok" &&
+    Boolean(baselinePhoto) &&
+    !calibrated &&
     !(meta.sebRequired && !meta.sebDetected);
   const micNorm = Math.min(1, level / 75).toFixed(2);
   const screenDims = calibCenter?.screenMeta?.width
@@ -636,7 +648,7 @@ export default function Lobby() {
 
             <button
               className={`btn lobby-start-btn ${canStart ? "preflight-cta-ready" : ""}`}
-              disabled={!canStart}
+              disabled={!canStart && !canTriggerCalib}
               onClick={start}
             >
               {busy
@@ -660,6 +672,7 @@ export default function Lobby() {
         onSaved={(next) => {
           setCalibCenter(next);
           setSessionCalibrated(true);
+          setError("");
         }}
       />
     </div>

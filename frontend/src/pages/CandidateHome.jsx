@@ -97,6 +97,14 @@ export default function CandidateHome() {
   });
 
   const dateOf = (d) => new Date(d).toLocaleDateString(undefined, { day: "numeric", month: "short" });
+  const dateTimeOf = (d) =>
+    new Date(d).toLocaleString(undefined, {
+      day: "numeric",
+      month: "short",
+      year: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+    });
 
   async function startPractice(e) {
     e.preventDefault();
@@ -470,7 +478,7 @@ export default function CandidateHome() {
                     <strong>{i.role}</strong>{" "}
                     {i.isPractice && <span className="tag">Practice</span>}
                     {i.experience && <span className="tag">{EXPERIENCE_LABEL[i.experience]}</span>}
-                    <span className="muted small"> {dateOf(i.createdAt)}</span>
+                    <span className="muted small"> · {dateTimeOf(i.createdAt)}</span>
                   </div>
                   <div className="muted small">
                     {i.status === "completed"
