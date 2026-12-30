@@ -6,6 +6,7 @@ const ProctorMonitor = memo(function ProctorMonitor({
   onEvent,
   onSnapshot,
   getAudioTelemetry,
+  canCheckFocus,
   retryKey = 0,
   variant = "bar",
 }) {
@@ -21,10 +22,12 @@ const ProctorMonitor = memo(function ProctorMonitor({
   const eventCbRef = useRef(onEvent);
   const snapshotCbRef = useRef(onSnapshot);
   const audioCbRef = useRef(getAudioTelemetry);
+  const focusCbRef = useRef(canCheckFocus);
   statusCbRef.current = onStatusChange;
   eventCbRef.current = onEvent;
   snapshotCbRef.current = onSnapshot;
   audioCbRef.current = getAudioTelemetry;
+  focusCbRef.current = canCheckFocus;
 
   const [proctorStatus, setProctorStatus] = useState({
     state: "idle",
@@ -46,6 +49,7 @@ const ProctorMonitor = memo(function ProctorMonitor({
       canvasEl: canvasRef.current,
       signal: ctrl.signal,
       getAudioTelemetry: () => audioCbRef.current?.(),
+      canCheckFocus: () => focusCbRef.current?.() ?? true,
       onStatus: (st) => {
         if (!active) return;
         setProctorStatus(st);

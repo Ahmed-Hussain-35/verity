@@ -501,6 +501,7 @@ export async function startProctoring({
   canvasEl,
   forceCalibrate = false,
   getAudioTelemetry,
+  canCheckFocus,
   onStatus,
   onGaze,
   onLipSync,
@@ -526,10 +527,13 @@ export async function startProctoring({
   let lastGazeText = "";
   let lastLipText = "";
 
+  let activeAway = null;
   const stopNow = () => {
     stopped = true;
     clearTimeout(blurTimer);
     clearTimeout(settleTimer);
+    clearTimeout(activeAway?.fallbackTimer);
+    activeAway = null;
     clearInterval(extCheckTimer);
     cancelAnimationFrame(rafId);
     if (onVisChange) document.removeEventListener("visibilitychange", onVisChange);
@@ -598,24 +602,53 @@ export async function startProctoring({
   const emitWarning = (msg) => onWarning?.(msg);
 
   let readyForBlur = false;
+  const focusAllowed = () =>
+    !stopped && readyForBlur && (typeof canCheckFocus !== "function" || Boolean(canCheckFocus()));
 
-  function handleTabSignal(detail) {
-    if (stopped || !readyForBlur) return;
-    const now = Date.now();
-    if (now - lastTabEmit < 2500) return;
-    lastTabEmit = now;
-    emitWarning("Tab or window switch recorded.");
+  const fmtTime = (ms) => {
+    try {
+      return new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+    } catch {
+      return new Date(ms).toISOString();
+    }
+  };
+  const fmtDur = (sec) => (sec < 60 ? `${sec}s` : `${Math.floor(sec / 60)}m ${sec % 60}s`);
+
+  function commitAway(stillAway = false) {
+    if (!activeAway) return;
+    clearTimeout(activeAway.fallbackTimer);
+    const nowMs = Date.now();
+    const durationSec = Math.max(1, Math.round((nowMs - activeAway.leftMs) / 1000));
+    const detail = stillAway
+      ? `${activeAway.reason} — away ${fmtDur(durationSec)} (left ${activeAway.leftAtStr}, still away)`
+      : `${activeAway.reason} — away ${fmtDur(durationSec)} (left ${activeAway.leftAtStr}, returned ${fmtTime(nowMs)})`;
+    activeAway = null;
+    if (nowMs - lastTabEmit < 1200) return;
+    lastTabEmit = nowMs;
+    emitWarning(`Tab switch recorded (${fmtDur(durationSec)} away).`);
     onEvent?.({
       type: "tab_switch",
-      at: new Date().toISOString(),
-      durationSec: 0,
+      at: new Date(nowMs).toISOString(),
+      durationSec,
       confidence: 1,
       detail,
     });
   }
 
+  function beginAway(reason) {
+    if (!focusAllowed() || activeAway) return;
+    const leftMs = Date.now();
+    activeAway = {
+      leftMs,
+      leftAtStr: fmtTime(leftMs),
+      reason,
+      fallbackTimer: setTimeout(() => commitAway(true), 20000),
+    };
+    emitWarning("Window/tab switch detected — return immediately.");
+  }
+
   onResize = () => {
-    if (!readyForBlur || stopped) return;
+    if (!focusAllowed()) return;
     const availW = window.screen?.availWidth || window.innerWidth;
     const availH = window.screen?.availHeight || window.innerHeight;
     if (window.innerWidth < availW * 0.72 || window.innerHeight < availH * 0.72) {
@@ -634,20 +667,28 @@ export async function startProctoring({
     }
   };
   onVisChange = () => {
-    if (document.hidden && readyForBlur) {
-      handleTabSignal("Page hidden / switched tab");
+    if (document.hidden) {
+      beginAway("Switched tab or minimized");
+    } else if (!document.hidden && document.hasFocus()) {
+      clearTimeout(blurTimer);
+      commitAway(false);
     }
   };
   onBlur = () => {
-    if (!readyForBlur || stopped) return;
+    if (!focusAllowed() || activeAway) return;
     clearTimeout(blurTimer);
     blurTimer = setTimeout(() => {
-      if (!stopped && readyForBlur && !document.hasFocus()) {
-        handleTabSignal("Window lost focus");
+      if (focusAllowed() && !document.hasFocus()) {
+        beginAway("Window lost focus");
       }
-    }, 450);
+    }, 550);
   };
-  onFocus = () => clearTimeout(blurTimer);
+  onFocus = () => {
+    clearTimeout(blurTimer);
+    if (activeAway && !document.hidden && document.hasFocus()) {
+      commitAway(false);
+    }
+  };
   document.addEventListener("visibilitychange", onVisChange);
   window.addEventListener("blur", onBlur);
   window.addEventListener("focus", onFocus);

@@ -72,8 +72,9 @@ app.use("/api/jobs", jobRoutes);
 app.use("/api/applications", applicationRoutes);
 
 app.get("/api/health", async (req, res) => {
-  let ai = "down";
-  if (process.env.AI_URL) {
+  const hasLlmKey = Boolean(process.env.LLM_API_KEY || process.env.GROQ_API_KEY);
+  let ai = hasLlmKey ? "up" : "down";
+  if (!hasLlmKey && process.env.AI_URL) {
     try {
       const r = await fetch(`${process.env.AI_URL.replace(/\/+$/, "")}/health`, {
         signal: AbortSignal.timeout(8000),

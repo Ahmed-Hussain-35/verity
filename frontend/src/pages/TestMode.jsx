@@ -101,7 +101,7 @@ export default function TestMode() {
           <div>
             <div className="round-title" style={{ marginTop: 0 }}>3. Backend & AI Service Status</div>
             <p className="muted small" style={{ margin: 0 }}>
-              Verify Render API, MongoDB Atlas, and Python AI service connectivity.
+              Verify Render API, MongoDB Atlas, and Groq LLM AI connectivity.
             </p>
           </div>
           <button type="button" className="btn ghost small-btn" onClick={checkHealth}>

@@ -65,6 +65,7 @@ export default function InterviewRoom() {
   const timeoutHandledRef = useRef(false);
   const timerExpiredRef = useRef(false);
   const selectingScreenRef = useRef(false);
+  const focusGraceUntilRef = useRef(Date.now() + 3000);
   const screenStreamRef = useRef(null);
   const screenVideoRef = useRef(null);
   const screenSnapCountRef = useRef(0);
@@ -477,9 +478,20 @@ export default function InterviewRoom() {
     [proctorEnabled, submitFinish, toast]
   );
 
+  const canCheckFocus = useCallback(() => {
+    if (!proctorEnabled || completedRef.current) return false;
+    if (selectingScreenRef.current || lockedOutRef.current) return false;
+    if (Date.now() < focusGraceUntilRef.current) return false;
+    if (screenShareRequired && !screenStreamRef.current) return false;
+    return true;
+  }, [proctorEnabled, screenShareRequired]);
+
   const onProctorEvent = useCallback(
     (ev) => {
-      if (selectingScreenRef.current && (ev.type === "tab_switch" || ev.type === "window_resize")) {
+      if (
+        (selectingScreenRef.current || Date.now() < focusGraceUntilRef.current) &&
+        (ev.type === "tab_switch" || ev.type === "window_resize")
+      ) {
         return;
       }
       const taggedEv = {
@@ -493,7 +505,7 @@ export default function InterviewRoom() {
       }
       if (ev.type === "tab_switch" && proctorEnabled && !completedRef.current) {
         registerEscapeViolation(
-          "Window switch or tab change detected. Switching windows is blocked during the interview."
+          ev.detail || "Window switch or tab change detected. Switching windows is blocked during the interview."
         );
       }
       flushProctor();
@@ -578,9 +590,10 @@ export default function InterviewRoom() {
       setScreenError("Allow 'Entire Screen' sharing in the browser prompt to proceed.");
       return false;
     } finally {
+      focusGraceUntilRef.current = Date.now() + 2400;
       setTimeout(() => {
         selectingScreenRef.current = false;
-      }, 600);
+      }, 900);
     }
   }, [flushProctor, onProctorSnapshot, registerEscapeViolation, releaseScreenShare, screenShareRequired, testMode]);
 
@@ -590,6 +603,7 @@ export default function InterviewRoom() {
         const ok = await startEntireScreenShare();
         if (!ok) return;
       }
+      focusGraceUntilRef.current = Math.max(focusGraceUntilRef.current, Date.now() + 2200);
       if (!document.fullscreenElement) {
         await document.documentElement.requestFullscreen?.();
       }
@@ -599,6 +613,7 @@ export default function InterviewRoom() {
         setLockedOut(true);
         return;
       }
+      focusGraceUntilRef.current = Math.max(focusGraceUntilRef.current, Date.now() + 1800);
       setLockedOut(false);
       setLockReason("");
       flushProctor();
@@ -757,13 +772,16 @@ export default function InterviewRoom() {
     }
 
     const focusGeomTimer = setInterval(() => {
-      if (!proctorEnabled || completedRef.current || lockedOutRef.current || selectingScreenRef.current) return;
-      if (document.hidden || !document.hasFocus()) {
-        if (!screenShareRequired || screenShareState === "active") {
-          recordAttempt("tab_switch", "Interview window lost focus", true);
-        }
+      if (
+        !proctorEnabled ||
+        completedRef.current ||
+        lockedOutRef.current ||
+        selectingScreenRef.current ||
+        Date.now() < focusGraceUntilRef.current
+      ) {
         return;
       }
+      if (screenShareRequired && !screenStreamRef.current) return;
       if (document.fullscreenElement && window.screen?.availWidth) {
         const wRatio = window.outerWidth / window.screen.availWidth;
         const hRatio = window.outerHeight / window.screen.availHeight;
@@ -1603,6 +1621,7 @@ export default function InterviewRoom() {
                       onEvent={onProctorEvent}
                       onSnapshot={onProctorSnapshot}
                       getAudioTelemetry={getAudioTelemetry}
+                      canCheckFocus={canCheckFocus}
                     />
                   </ErrorBoundary>
                 </div>
