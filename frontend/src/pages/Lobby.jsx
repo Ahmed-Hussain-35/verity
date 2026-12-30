@@ -6,6 +6,7 @@ import DesktopRequired from "../components/DesktopRequired";
 import { useIsMobile } from "../utils/device";
 import {
   captureCenteredFaceSnapshot,
+  checkFaceInGuideBox,
   getSavedBaseline,
   sampleVideoGazeMetrics,
   saveBaseline,
@@ -28,8 +29,8 @@ const PROTOCOL_ITEMS = [
     ),
   },
   {
-    title: "Continuous Camera & Mic",
-    desc: "Webcam and audio must stay active; disconnecting either pauses your session.",
+    title: "Camera, Gaze & Lip-Sync Active",
+    desc: "Webcam, microphone, eyeball gaze, and lip-sync verification run continuously.",
     icon: (
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
         <path d="m16 13 5.223 3.482a.5.5 0 0 0 .777-.416V7.87a.5.5 0 0 0-.752-.432L16 10.5" />
@@ -39,21 +40,11 @@ const PROTOCOL_ITEMS = [
   },
   {
     title: "Entire-Screen & Fullscreen Lock",
-    desc: "Requires sharing your full monitor in fullscreen; switching away logs strikes (3 max).",
+    desc: "Share your full monitor in fullscreen; leaving or switching apps logs strikes (3 max).",
     icon: (
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
         <rect width="18" height="11" x="3" y="11" rx="2" ry="2" />
         <path d="M7 11V7a5 5 0 0 1 10 0v4" />
-      </svg>
-    ),
-  },
-  {
-    title: "Periodic Integrity Captures",
-    desc: "Baseline portrait plus periodic webcam and screen captures shared with the hiring team.",
-    icon: (
-      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
-        <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
-        <path d="m9 12 2 2 4-4" />
       </svg>
     ),
   },
@@ -83,11 +74,11 @@ export default function Lobby() {
   const [calibOpen, setCalibOpen] = useState(false);
   const [agree, setAgree] = useState(false);
   const [capturingPhoto, setCapturingPhoto] = useState(false);
+  const [faceGuide, setFaceGuide] = useState({ ready: false, error: "Place your face inside the box." });
   const [photoHint, setPhotoHint] = useState("");
-  const [consentHighlight, setConsentHighlight] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [step, setStep] = useState(1); // 1: Consent, 2: ID Photo, 3: Calibration, 4: Launch
+  const [step, setStep] = useState(1); // 1: Consent popup, 2: Highlighted ID Photo, 3: Calibration popup, 4: Launch popup
 
   function isLaptopCalibrated() {
     if (!calibCenter?.bounds?.userCalibrated || !calibCenter?.bounds?.eyeballCalibrated) return false;
@@ -116,13 +107,7 @@ export default function Lobby() {
   }, []);
 
   const capturePhoto = useCallback(async () => {
-    if (!agree) {
-      setPhotoHint("Accept the interview consent checkbox first before capturing your ID photo.");
-      setConsentHighlight(true);
-      setTimeout(() => setConsentHighlight(false), 1800);
-      return "";
-    }
-    if (capturingPhoto || devices !== "ok") return "";
+    if (!agree || capturingPhoto || devices !== "ok") return "";
     setCapturingPhoto(true);
     setPhotoHint("");
     setError("");
@@ -168,18 +153,15 @@ export default function Lobby() {
 
       const ctx = new (window.AudioContext || window.webkitAudioContext)();
       audioCtxRef.current = ctx;
+      const src = ctx.createMediaStreamSource(stream);
       const analyser = ctx.createAnalyser();
       analyser.fftSize = 256;
-      ctx.createMediaStreamSource(stream).connect(analyser);
+      src.connect(analyser);
       const data = new Uint8Array(analyser.frequencyBinCount);
-      let lastMeterAt = 0;
-      const tick = (now = 0) => {
-        if (now - lastMeterAt >= 85) {
-          lastMeterAt = now;
-          analyser.getByteFrequencyData(data);
-          const avg = data.reduce((a, b) => a + b, 0) / data.length;
-          setLevel(Math.min(100, Math.round(avg * 2.6)));
-        }
+      const tick = () => {
+        analyser.getByteFrequencyData(data);
+        const avg = data.reduce((a, b) => a + b, 0) / data.length;
+        setLevel(Math.min(100, Math.round(avg * 2.4)));
         rafRef.current = requestAnimationFrame(tick);
       };
       tick();
@@ -257,6 +239,23 @@ export default function Lobby() {
     return stopDevices;
   }, [isMobile, meta, checkDevices, stopDevices]);
 
+  // Real-time head-in-box gate while capturing ID photo in Step 2
+  useEffect(() => {
+    if (step !== 2 || baselinePhoto || devices !== "ok") return;
+    let active = true;
+    const poll = async () => {
+      if (!active || !videoRef.current) return;
+      const res = await checkFaceInGuideBox(videoRef.current);
+      if (active) setFaceGuide(res);
+    };
+    poll();
+    const timer = setInterval(poll, 320);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [step, baselinePhoto, devices]);
+
   async function downloadSebConfig() {
     if (!meta?.jobId) return;
     try {
@@ -277,29 +276,26 @@ export default function Lobby() {
 
   async function start() {
     if (meta?.sebRequired && !meta?.sebDetected) {
-      setError("This role requires opening the interview inside Safe Exam Browser (SEB). Download the free .seb file first.");
+      setError("This role requires opening the interview inside Safe Exam Browser (SEB).");
       return;
     }
     if (devices !== "ok") {
       setError("Working camera and microphone are required to begin.");
       return;
     }
-    if (!calibrated) {
-      setError("");
-      setCalibOpen(true);
-      return;
-    }
     if (!agree) {
-      setError("Please check the consent box first.");
-      setConsentHighlight(true);
-      setTimeout(() => setConsentHighlight(false), 1800);
+      setStep(1);
       return;
     }
     if (!baselinePhoto) {
-      setError("Center your face in the frame box and click Capture ID Photo before starting.");
+      setStep(2);
       return;
     }
-    const photo = baselinePhoto;
+    if (!calibrated) {
+      setStep(3);
+      setCalibOpen(true);
+      return;
+    }
 
     setError("");
     setBusy(true);
@@ -324,7 +320,7 @@ export default function Lobby() {
           snapshot: {
             kind: "baseline",
             detail: "Pre-interview verification photo",
-            image: photo,
+            image: baselinePhoto,
           },
         },
       });
@@ -351,20 +347,15 @@ export default function Lobby() {
   }
   if (!meta) return <p className="muted center">Preparing green room...</p>;
 
-  const canStart =
-    agree &&
-    !busy &&
-    devices === "ok" &&
-    Boolean(baselinePhoto) &&
-    calibrated &&
-    !(meta.sebRequired && !meta.sebDetected);
+  const sebSatisfied = !(meta.sebRequired && !meta.sebDetected);
+  const canStart = agree && !busy && devices === "ok" && Boolean(baselinePhoto) && calibrated && sebSatisfied;
   const micNorm = Math.min(1, level / 75).toFixed(2);
   const screenDims = calibCenter?.screenMeta?.width
     ? `${calibCenter.screenMeta.width}×${calibCenter.screenMeta.height}`
     : typeof window !== "undefined"
     ? `${window.screen?.width || window.innerWidth}×${window.screen?.height || window.innerHeight}`
     : "";
-  const sebSatisfied = !(meta.sebRequired && !meta.sebDetected);
+
   const step1Done = agree && devices === "ok" && sebSatisfied;
   const step2Done = step1Done && Boolean(baselinePhoto);
   const step3Done = step2Done && calibrated;
@@ -374,6 +365,54 @@ export default function Lobby() {
     { id: 3, label: "Calibrate", done: step3Done, unlocked: step2Done },
     { id: 4, label: "Launch", done: false, unlocked: step3Done },
   ];
+
+  const renderWizardHeader = () => (
+    <div className="lobby-wizard-head">
+      <div>
+        <div className="row" style={{ justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
+          <span className="kicker" style={{ margin: 0 }}>
+            {isTest ? "Proctoring Test Bench" : "Interview Setup"} · Step {step} of 4
+          </span>
+          {meta.mode && <span className="tag" style={{ textTransform: "capitalize" }}>{meta.mode}</span>}
+        </div>
+        <h2 style={{ margin: "0 0 4px", fontSize: "1.32rem" }}>{meta.title}</h2>
+        <div className="row" style={{ alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+          <span className="muted small" style={{ margin: 0 }}>{meta.subtitle}</span>
+          {meta.rounds?.map((r) => (
+            <span className="tag" key={r}>{ROUND_LABEL[r] || r}</span>
+          ))}
+        </div>
+      </div>
+
+      <div className="lobby-progress-track" aria-hidden="true">
+        <div className="lobby-progress-fill" style={{ width: `${step * 25}%` }} />
+      </div>
+
+      <div className="lobby-stepper" role="tablist" aria-label="Setup steps">
+        {wizardSteps.map((s) => (
+          <button
+            key={s.id}
+            type="button"
+            role="tab"
+            aria-selected={step === s.id}
+            disabled={!s.unlocked}
+            onClick={() => {
+              if (s.unlocked) {
+                setError("");
+                setStep(s.id);
+              }
+            }}
+            className={`lobby-step-pill ${step === s.id ? "active" : s.done ? "done" : ""} ${
+              s.unlocked ? "clickable" : ""
+            }`}
+          >
+            <span className="lobby-step-num">{s.done && step !== s.id ? "✓" : s.id}</span>
+            <span>{s.label}</span>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
 
   return (
     <div className="lobby-shell">
@@ -399,9 +438,12 @@ export default function Lobby() {
           </div>
         </div>
       ) : (
-        <div className="lobby-split">
-          {/* LEFT: Live Hardware Green Room */}
-          <div className="lobby-stage-col">
+        <div className="lobby-studio-stage">
+          {/* Backdrop blurs everything outside the highlighted focus element */}
+          {!calibOpen && <div className="lobby-spotlight-backdrop" aria-hidden="true" />}
+
+          {/* Persistent Live Camera Stage (Highlighted above blur during Step 2!) */}
+          <div className={`lobby-cam-spotlight-wrap ${step === 2 && !calibOpen ? "highlighted" : ""}`}>
             <div className="lobby-cam-stage">
               <video ref={videoRef} className="lobby-cam-video" autoPlay muted playsInline />
 
@@ -413,9 +455,12 @@ export default function Lobby() {
               </div>
 
               {step === 2 && !baselinePhoto && (
-                <div className={`lobby-face-guide ${photoHint ? "warn" : ""}`} aria-hidden="true">
+                <div
+                  className={`lobby-face-guide ${faceGuide.ready ? "ready" : photoHint ? "warn" : ""}`}
+                  aria-hidden="true"
+                >
                   <span className="lobby-face-guide-pill">
-                    Align your face inside this box &amp; click Capture ID Photo
+                    {faceGuide.ready ? "✓ " : ""}{faceGuide.error}
                   </span>
                 </div>
               )}
@@ -427,48 +472,24 @@ export default function Lobby() {
                       videoOk ? "dot-ok" : devices === "checking" ? "dot-pulse" : "dot-warn"
                     }`}
                   />
-                  {videoOk
-                    ? "Camera Live"
-                    : devices === "checking"
-                    ? "Connecting camera..."
-                    : "Camera Blocked"}
+                  {videoOk ? "Camera Live" : devices === "checking" ? "Connecting camera..." : "Camera Blocked"}
                 </span>
 
-                {(baselinePhoto || step === 2) && (
+                {baselinePhoto && (
                   <button
                     type="button"
                     className="lobby-ref-badge"
                     disabled={devices !== "ok" || capturingPhoto}
-                    onClick={capturePhoto}
-                    title={baselinePhoto ? "Click to retake ID portrait" : "Center face and click to capture ID portrait"}
+                    onClick={() => {
+                      setBaselinePhoto("");
+                      setStep(2);
+                    }}
+                    title="Click to retake ID portrait"
                   >
-                    {baselinePhoto ? (
-                      <img src={baselinePhoto} alt="ID verification" className="lobby-ref-thumb" />
-                    ) : (
-                      <div
-                        className="lobby-ref-thumb"
-                        style={{
-                          display: "grid",
-                          placeItems: "center",
-                          background: "rgba(255,255,255,0.08)",
-                          transform: "none",
-                          fontSize: "0.7rem",
-                        }}
-                      >
-                        ID
-                      </div>
-                    )}
+                    <img src={baselinePhoto} alt="ID verification" className="lobby-ref-thumb" />
                     <div style={{ textAlign: "left", paddingRight: 4 }}>
-                      <div style={{ fontSize: "0.72rem", fontWeight: 700, lineHeight: 1.2 }}>
-                        {capturingPhoto
-                          ? "Checking alignment..."
-                          : baselinePhoto
-                          ? "ID Photo Ready"
-                          : "Center & Capture"}
-                      </div>
-                      <div style={{ fontSize: "0.66rem", color: "#94a3b8" }}>
-                        {baselinePhoto ? "Tap to retake" : "Tap to snap"}
-                      </div>
+                      <div style={{ fontSize: "0.72rem", fontWeight: 700, lineHeight: 1.2 }}>ID Photo Ready</div>
+                      <div style={{ fontSize: "0.66rem", color: "#94a3b8" }}>Tap to retake</div>
                     </div>
                   </button>
                 )}
@@ -482,184 +503,176 @@ export default function Lobby() {
                   <span style={{ color: "#e2e8f0", fontSize: "0.78rem", fontWeight: 600 }}>
                     {audioOk
                       ? level > 10
-                        ? "Voice detected"
-                        : "Speak briefly to test mic"
+                        ? "Mic live · voice detected"
+                        : "Mic live · speak briefly"
                       : devices === "checking"
                       ? "Checking mic..."
                       : "Mic unavailable"}
                   </span>
                 </div>
+                <button type="button" className="lobby-hud-btn" onClick={checkDevices}>
+                  Re-check devices
+                </button>
+              </div>
+            </div>
 
-                <div className="row" style={{ gap: 6 }}>
-                  {step === 2 && (
-                    <button
-                      type="button"
-                      className={`lobby-hud-btn ${!baselinePhoto ? "primary" : ""}`}
-                      disabled={devices !== "ok" || capturingPhoto}
-                      onClick={capturePhoto}
-                    >
-                      {capturingPhoto ? "Verifying..." : baselinePhoto ? "Retake ID" : "Capture ID Photo"}
-                    </button>
+            {/* Step 2 Spotlight Dock directly beneath the highlighted camera */}
+            {step === 2 && !calibOpen && (
+              <div className="lobby-spotlight-dock" role="dialog" aria-label="Step 2: Capture ID Photo">
+                <div className="row" style={{ alignItems: "center", gap: 12, flex: 1, minWidth: 220 }}>
+                  {baselinePhoto && (
+                    <img
+                      src={baselinePhoto}
+                      alt="Captured ID"
+                      style={{
+                        width: 44,
+                        height: 44,
+                        borderRadius: 10,
+                        objectFit: "cover",
+                        transform: "scaleX(-1)",
+                        border: "2px solid #059669",
+                      }}
+                    />
                   )}
-                  <button type="button" className="lobby-hud-btn" onClick={checkDevices}>
-                    Re-check
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            {devices === "blocked" && (
-              <div className="error" style={{ margin: 0 }}>
-                Camera and microphone access are required. Allow both in your browser address bar, then click Re-check.
-              </div>
-            )}
-
-            <div className="lobby-checks-row" aria-label="System readiness">
-              <div className={`lobby-check-pill ${videoOk ? "ok" : ""}`}>
-                <span>{videoOk ? "✓" : "○"}</span>
-                <span>Camera</span>
-              </div>
-              <div className={`lobby-check-pill ${audioOk ? "ok" : ""}`}>
-                <span>{audioOk ? "✓" : "○"}</span>
-                <span>Mic</span>
-              </div>
-              <div className={`lobby-check-pill ${baselinePhoto ? "ok" : ""}`}>
-                <span>{baselinePhoto ? "✓" : "○"}</span>
-                <span>ID Photo</span>
-              </div>
-              <div className={`lobby-check-pill ${calibrated ? "ok" : ""}`}>
-                <span>{calibrated ? "✓" : "○"}</span>
-                <span>Gaze</span>
-              </div>
-            </div>
-          </div>
-
-          {/* RIGHT: Guided 4-Step Wizard */}
-          <div className="lobby-brief-card">
-            <div className="lobby-wizard-head">
-              <div>
-                <div className="row" style={{ justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
-                  <span className="kicker" style={{ margin: 0 }}>
-                    {isTest ? "Proctoring Test Bench" : "Interview Setup"} · Step {step} of 4
-                  </span>
-                  {meta.mode && <span className="tag" style={{ textTransform: "capitalize" }}>{meta.mode}</span>}
-                </div>
-                <h2 style={{ margin: "0 0 4px", fontSize: "1.4rem" }}>{meta.title}</h2>
-                <div className="row" style={{ alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                  <span className="muted small" style={{ margin: 0 }}>{meta.subtitle}</span>
-                  {meta.rounds?.map((r) => (
-                    <span className="tag" key={r}>{ROUND_LABEL[r] || r}</span>
-                  ))}
-                </div>
-              </div>
-
-              <div className="lobby-progress-track" aria-hidden="true">
-                <div className="lobby-progress-fill" style={{ width: `${step * 25}%` }} />
-              </div>
-
-              <div className="lobby-stepper" role="tablist" aria-label="Setup steps">
-                {wizardSteps.map((s) => (
-                  <button
-                    key={s.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={step === s.id}
-                    disabled={!s.unlocked}
-                    onClick={() => {
-                      if (s.unlocked) {
-                        setError("");
-                        setStep(s.id);
-                      }
-                    }}
-                    className={`lobby-step-pill ${
-                      step === s.id ? "active" : s.done ? "done" : ""
-                    } ${s.unlocked ? "clickable" : ""}`}
-                  >
-                    <span className="lobby-step-num">{s.done && step !== s.id ? "✓" : s.id}</span>
-                    <span>{s.label}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {step === 1 && (
-              <div className="lobby-step-body" key="step-1">
-                <div>
-                  <h3 className="lobby-step-title">Briefing &amp; Integrity Consent</h3>
-                  <p className="muted small" style={{ margin: 0 }}>
-                    Review how your voice and proctored session work, then confirm consent to proceed.
-                  </p>
-                </div>
-
-                {meta.sebRequired && (
-                  <div
-                    className={meta.sebDetected ? "ok-box row" : "lobby-callout stack"}
-                    style={{ justifyContent: "space-between", alignItems: "center", gap: 10 }}
-                  >
-                    {meta.sebDetected ? (
-                      <span style={{ fontSize: "0.86rem" }}>
-                        <strong>✓ Safe Exam Browser Verified</strong> — Kiosk lockdown active.
-                      </span>
-                    ) : (
-                      <>
-                        <div>
-                          <strong style={{ display: "block", fontSize: "0.9rem", marginBottom: 3 }}>
-                            Safe Exam Browser (SEB) Required
-                          </strong>
-                          <p className="muted small" style={{ margin: 0 }}>
-                            Install free{" "}
-                            <a href="https://safeexambrowser.org/download_en.html" target="_blank" rel="noreferrer">
-                              Safe Exam Browser
-                            </a>{" "}
-                            (Windows/macOS), then open the `.seb` file below to launch this interview.
-                          </p>
-                        </div>
-                        <button type="button" className="btn small-btn" onClick={downloadSebConfig}>
-                          Download .seb File
-                        </button>
-                      </>
+                  <div>
+                    <div className="kicker" style={{ margin: "0 0 2px" }}>Step 2 of 4 · Face ID Portrait</div>
+                    <strong style={{ fontSize: "0.94rem", color: "var(--text)" }}>
+                      {baselinePhoto
+                        ? "✓ Portrait captured clearly"
+                        : faceGuide.ready
+                        ? "✓ Face centered — click Capture"
+                        : faceGuide.error}
+                    </strong>
+                    {photoHint && (
+                      <div style={{ fontSize: "0.78rem", color: "var(--danger)", marginTop: 2 }}>{photoHint}</div>
                     )}
                   </div>
-                )}
-
-                <div className="lobby-protocol-list">
-                  {PROTOCOL_ITEMS.map((item) => (
-                    <div className="lobby-protocol-item" key={item.title}>
-                      <div className="lobby-protocol-icon">{item.icon}</div>
-                      <div>
-                        <div style={{ fontSize: "0.86rem", fontWeight: 700, color: "var(--text)" }}>
-                          {item.title}
-                        </div>
-                        <div className="muted small" style={{ margin: 0, lineHeight: 1.4 }}>
-                          {item.desc}
-                        </div>
-                      </div>
-                    </div>
-                  ))}
                 </div>
 
-                <label className={`lobby-consent-box ${agree ? "checked" : ""} ${consentHighlight ? "pulse" : ""}`}>
-                  <input
-                    type="checkbox"
-                    checked={agree}
-                    onChange={(e) => {
-                      const checked = e.target.checked;
-                      setAgree(checked);
-                      if (checked) {
-                        setPhotoHint("");
-                      } else {
-                        setBaselinePhoto("");
-                        setStep(1);
-                      }
-                    }}
-                  />
-                  <span className="muted small" style={{ margin: 0, lineHeight: 1.45, color: agree ? "var(--text)" : "var(--muted)" }}>
-                    I consent to fullscreen &amp; entire-screen monitoring, eyeball gaze + lip-sync tracking, active camera/mic recording, and integrity snapshots shared with the hiring team.
-                  </span>
-                </label>
+                <div className="lobby-step-actions" style={{ marginTop: 0 }}>
+                  <button type="button" className="btn ghost" onClick={() => setStep(1)}>
+                    ← Back
+                  </button>
+                  {!baselinePhoto ? (
+                    <button
+                      type="button"
+                      className={`btn ${faceGuide.ready ? "preflight-cta-ready" : ""}`}
+                      disabled={devices !== "ok" || capturingPhoto || !faceGuide.ready}
+                      onClick={capturePhoto}
+                    >
+                      {capturingPhoto ? "Capturing..." : "Capture ID Photo →"}
+                    </button>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        className="btn ghost"
+                        disabled={capturingPhoto}
+                        onClick={() => {
+                          setBaselinePhoto("");
+                          setPhotoHint("");
+                        }}
+                      >
+                        Retake
+                      </button>
+                      <button
+                        type="button"
+                        className="btn preflight-cta-ready"
+                        onClick={() => {
+                          setError("");
+                          setStep(3);
+                          if (!calibrated) setCalibOpen(true);
+                        }}
+                      >
+                        Next: Calibrate →
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
 
-                {error && <div className="error" style={{ margin: 0 }}>{error}</div>}
+          {/* Step 1, Step 3 (when popup closed), and Step 4 render as focused center popups over the blurred stage */}
+          {step === 1 && !calibOpen && (
+            <div className="lobby-focus-modal" role="dialog" aria-modal="true" aria-label="Step 1: Briefing & Consent">
+              {renderWizardHeader()}
 
+              {devices === "blocked" && (
+                <div className="error" style={{ margin: 0 }}>
+                  Camera and microphone access are required. Allow both in your browser bar, then click Re-check.
+                </div>
+              )}
+
+              {meta.sebRequired && (
+                <div
+                  className={meta.sebDetected ? "ok-box row" : "lobby-callout stack"}
+                  style={{ justifyContent: "space-between", alignItems: "center", gap: 10 }}
+                >
+                  {meta.sebDetected ? (
+                    <span style={{ fontSize: "0.86rem" }}>
+                      <strong>✓ Safe Exam Browser Verified</strong> — Kiosk lockdown active.
+                    </span>
+                  ) : (
+                    <>
+                      <div>
+                        <strong style={{ display: "block", fontSize: "0.9rem", marginBottom: 3 }}>
+                          Safe Exam Browser (SEB) Required
+                        </strong>
+                        <p className="muted small" style={{ margin: 0 }}>
+                          Install free{" "}
+                          <a href="https://safeexambrowser.org/download_en.html" target="_blank" rel="noreferrer">
+                            Safe Exam Browser
+                          </a>{" "}
+                          then open the `.seb` file below.
+                        </p>
+                      </div>
+                      <button type="button" className="btn small-btn" onClick={downloadSebConfig}>
+                        Download .seb
+                      </button>
+                    </>
+                  )}
+                </div>
+              )}
+
+              <div className="lobby-protocol-list">
+                {PROTOCOL_ITEMS.map((item) => (
+                  <div className="lobby-protocol-item" key={item.title}>
+                    <div className="lobby-protocol-icon">{item.icon}</div>
+                    <div>
+                      <div style={{ fontSize: "0.85rem", fontWeight: 700, color: "var(--text)" }}>{item.title}</div>
+                      <div className="muted small" style={{ margin: 0, lineHeight: 1.4 }}>{item.desc}</div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <label className={`lobby-consent-box ${agree ? "checked" : ""}`}>
+                <input
+                  type="checkbox"
+                  checked={agree}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    setAgree(checked);
+                    if (!checked) {
+                      setBaselinePhoto("");
+                      setStep(1);
+                    }
+                  }}
+                />
+                <span className="muted small" style={{ margin: 0, lineHeight: 1.45, color: agree ? "var(--text)" : "var(--muted)" }}>
+                  I consent to fullscreen &amp; entire-screen sharing, eyeball gaze + lip-sync monitoring, active camera/mic recording, and integrity snapshots.
+                </span>
+              </label>
+
+              {error && <div className="error" style={{ margin: 0 }}>{error}</div>}
+
+              <div className="lobby-step-actions">
+                {devices === "blocked" && (
+                  <button type="button" className="btn ghost" onClick={checkDevices}>
+                    Re-check Devices
+                  </button>
+                )}
                 <button
                   type="button"
                   className={`btn lobby-start-btn ${step1Done ? "preflight-cta-ready" : ""}`}
@@ -670,205 +683,124 @@ export default function Lobby() {
                   }}
                 >
                   {!sebSatisfied
-                    ? "Open in Safe Exam Browser to Continue →"
+                    ? "Open in Safe Exam Browser First"
                     : devices !== "ok"
-                    ? "Allow Camera & Mic to Continue →"
+                    ? "Allow Camera & Mic to Continue"
                     : !agree
-                    ? "Accept Consent to Continue →"
-                    : "Continue to ID Verification →"}
+                    ? "Accept Consent to Continue"
+                    : "Next: Capture ID Photo →"}
                 </button>
               </div>
-            )}
+            </div>
+          )}
 
-            {step === 2 && (
-              <div className="lobby-step-body" key="step-2">
-                <div>
-                  <h3 className="lobby-step-title">Center &amp; Capture ID Photo</h3>
-                  <p className="muted small" style={{ margin: 0 }}>
-                    Look directly at your camera, fit your face inside the dashed box on the left, and capture a clear baseline portrait.
-                  </p>
-                </div>
+          {step === 3 && !calibOpen && (
+            <div className="lobby-focus-modal" role="dialog" aria-modal="true" aria-label="Step 3: Calibration">
+              {renderWizardHeader()}
 
-                <div className="lobby-id-card">
-                  {baselinePhoto ? (
-                    <img src={baselinePhoto} alt="Captured ID portrait" className="lobby-id-thumb" />
-                  ) : (
-                    <div className="lobby-id-placeholder" aria-hidden="true">
-                      <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-                        <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
-                        <circle cx="12" cy="13" r="4" />
-                      </svg>
-                    </div>
-                  )}
-                  <div style={{ minWidth: 0, flex: 1 }}>
-                    <strong style={{ display: "block", fontSize: "0.94rem", marginBottom: 4 }}>
-                      {baselinePhoto ? "✓ Baseline Portrait Captured" : "Awaiting Centered Portrait"}
+              <div className={`lobby-calib-card ${calibrated ? "done" : "needed"}`}>
+                <div style={{ minWidth: 0 }}>
+                  <div className="row" style={{ alignItems: "center", gap: 8, marginBottom: 4 }}>
+                    <strong style={{ fontSize: "0.95rem" }}>
+                      {calibrated ? "✓ Eyeball & Screen Calibrated" : "4-Dot Display Lock Required"}
                     </strong>
-                    <p className="muted small" style={{ margin: 0, lineHeight: 1.45 }}>
-                      {baselinePhoto
-                        ? "Your face is clearly verified. You can retake it or continue to calibration."
-                        : "Keep good front lighting and avoid tilting away while clicking Capture."}
-                    </p>
+                    {screenDims && <span className="tag">{screenDims}</span>}
                   </div>
-                </div>
-
-                {photoHint && <div className="error" style={{ margin: 0 }}>{photoHint}</div>}
-                {error && <div className="error" style={{ margin: 0 }}>{error}</div>}
-
-                <div className="lobby-step-actions">
-                  <button type="button" className="btn ghost" onClick={() => setStep(1)}>
-                    ← Back
-                  </button>
-                  {!baselinePhoto ? (
-                    <button
-                      type="button"
-                      className="btn lobby-start-btn"
-                      disabled={devices !== "ok" || capturingPhoto}
-                      onClick={capturePhoto}
-                    >
-                      {capturingPhoto ? "Verifying Alignment..." : "Capture Centered ID Photo →"}
-                    </button>
-                  ) : (
-                    <>
-                      <button
-                        type="button"
-                        className="btn ghost"
-                        disabled={capturingPhoto}
-                        onClick={capturePhoto}
-                      >
-                        Retake
-                      </button>
-                      <button
-                        type="button"
-                        className="btn lobby-start-btn preflight-cta-ready"
-                        onClick={() => {
-                          setError("");
-                          setStep(3);
-                          if (!calibrated) setCalibOpen(true);
-                        }}
-                      >
-                        Next: Eyeball Calibration →
-                      </button>
-                    </>
-                  )}
+                  <p className="muted small" style={{ margin: 0, lineHeight: 1.45 }}>
+                    {calibrated
+                      ? isTest && !sessionCalibrated
+                        ? "Using your recent Test Mode calibration (cached for 2 hours). Ready to continue or re-calibrate."
+                        : "Your center focus and screen bounds are locked for this session."
+                      : "Takes ~6 seconds: click 4 screen edge dots so only real off-screen glances trigger alerts."}
+                  </p>
                 </div>
               </div>
-            )}
 
-            {step === 3 && (
-              <div className="lobby-step-body" key="step-3">
-                <div>
-                  <h3 className="lobby-step-title">Eyeball &amp; Display Calibration</h3>
-                  <p className="muted small" style={{ margin: 0 }}>
-                    Maps the true edges of your {screenDims || "laptop"} display so normal screen reading never triggers false gaze alerts.
-                  </p>
-                </div>
+              {error && <div className="error" style={{ margin: 0 }}>{error}</div>}
 
-                <div className={`lobby-calib-card ${calibrated ? "done" : "needed"}`}>
-                  <div style={{ minWidth: 0 }}>
-                    <div className="row" style={{ alignItems: "center", gap: 8, marginBottom: 4 }}>
-                      <strong style={{ fontSize: "0.95rem" }}>
-                        {calibrated ? "✓ Eyeball & Screen Calibrated" : "4-Dot Display Lock Required"}
-                      </strong>
-                      {screenDims && <span className="tag">{screenDims}</span>}
-                    </div>
-                    <p className="muted small" style={{ margin: 0, lineHeight: 1.45 }}>
-                      {calibrated
-                        ? isTest && !sessionCalibrated
-                          ? "Using your recent Test Mode calibration (cached for 2 hours). Ready to continue or re-calibrate."
-                          : "Your center focus and screen bounds are locked for this session."
-                        : "Takes ~6 seconds: click 4 corner/edge dots while keeping your head relaxed."}
-                    </p>
-                  </div>
-                </div>
-
-                {error && <div className="error" style={{ margin: 0 }}>{error}</div>}
-
-                <div className="lobby-step-actions">
-                  <button type="button" className="btn ghost" onClick={() => setStep(2)}>
-                    ← Back
+              <div className="lobby-step-actions">
+                <button type="button" className="btn ghost" onClick={() => setStep(2)}>
+                  ← Back
+                </button>
+                {!calibrated ? (
+                  <button
+                    type="button"
+                    className="btn lobby-start-btn preflight-cta-ready"
+                    disabled={devices !== "ok"}
+                    onClick={() => setCalibOpen(true)}
+                  >
+                    Start 6-Second Calibration →
                   </button>
-                  {!calibrated ? (
+                ) : (
+                  <>
                     <button
                       type="button"
-                      className="btn lobby-start-btn preflight-cta-ready"
+                      className="btn ghost"
                       disabled={devices !== "ok"}
                       onClick={() => setCalibOpen(true)}
                     >
-                      Start 6-Second Calibration →
+                      Re-calibrate
                     </button>
-                  ) : (
-                    <>
-                      <button
-                        type="button"
-                        className="btn ghost"
-                        disabled={devices !== "ok"}
-                        onClick={() => setCalibOpen(true)}
-                      >
-                        Re-calibrate
-                      </button>
-                      <button
-                        type="button"
-                        className="btn lobby-start-btn preflight-cta-ready"
-                        onClick={() => {
-                          setError("");
-                          setStep(4);
-                        }}
-                      >
-                        Continue to Launch →
-                      </button>
-                    </>
-                  )}
+                    <button
+                      type="button"
+                      className="btn lobby-start-btn preflight-cta-ready"
+                      onClick={() => {
+                        setError("");
+                        setStep(4);
+                      }}
+                    >
+                      Next: Final Check →
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+          )}
+
+          {step === 4 && !calibOpen && (
+            <div className="lobby-focus-modal" role="dialog" aria-modal="true" aria-label="Step 4: Ready to Launch">
+              {renderWizardHeader()}
+
+              <div className="lobby-launch-list">
+                <div className="lobby-launch-item">
+                  <span>Camera &amp; Microphone</span>
+                  <span>✓ Live &amp; Ready</span>
+                </div>
+                <div className="lobby-launch-item">
+                  <span>Proctoring Consent</span>
+                  <span>✓ Accepted</span>
+                </div>
+                <div className="lobby-launch-item">
+                  <span>Centered ID Portrait</span>
+                  <span>✓ Verified</span>
+                </div>
+                <div className="lobby-launch-item">
+                  <span>Eyeball &amp; {screenDims || "Display"} Calibration</span>
+                  <span>✓ Locked</span>
                 </div>
               </div>
-            )}
 
-            {step === 4 && (
-              <div className="lobby-step-body" key="step-4">
-                <div>
-                  <h3 className="lobby-step-title">All Set — Enter Interview Room</h3>
-                  <p className="muted small" style={{ margin: 0 }}>
-                    Everything is verified. Clicking Start enters fullscreen and prompts you to share your Entire Screen.
-                  </p>
-                </div>
+              <p className="muted small" style={{ margin: 0 }}>
+                Clicking Start enters fullscreen and asks you to share your <strong>Entire Screen</strong>.
+              </p>
 
-                <div className="lobby-launch-list">
-                  <div className="lobby-launch-item">
-                    <span>Camera &amp; Microphone</span>
-                    <span>✓ Live &amp; Ready</span>
-                  </div>
-                  <div className="lobby-launch-item">
-                    <span>Proctoring Consent</span>
-                    <span>✓ Accepted</span>
-                  </div>
-                  <div className="lobby-launch-item">
-                    <span>Baseline ID Portrait</span>
-                    <span>✓ Verified</span>
-                  </div>
-                  <div className="lobby-launch-item">
-                    <span>Eyeball &amp; {screenDims || "Display"} Calibration</span>
-                    <span>✓ Locked</span>
-                  </div>
-                </div>
+              {error && <div className="error" style={{ margin: 0 }}>{error}</div>}
 
-                {error && <div className="error" style={{ margin: 0 }}>{error}</div>}
-
-                <div className="lobby-step-actions">
-                  <button type="button" className="btn ghost" disabled={busy} onClick={() => setStep(3)}>
-                    ← Back
-                  </button>
-                  <button
-                    type="button"
-                    className={`btn lobby-start-btn ${canStart ? "preflight-cta-ready" : ""}`}
-                    disabled={!canStart}
-                    onClick={start}
-                  >
-                    {busy ? "Preparing your interview..." : "Confirm & Start Interview →"}
-                  </button>
-                </div>
+              <div className="lobby-step-actions">
+                <button type="button" className="btn ghost" disabled={busy} onClick={() => setStep(3)}>
+                  ← Back
+                </button>
+                <button
+                  type="button"
+                  className={`btn lobby-start-btn ${canStart ? "preflight-cta-ready" : ""}`}
+                  disabled={!canStart}
+                  onClick={start}
+                >
+                  {busy ? "Preparing interview..." : "Confirm & Start Interview →"}
+                </button>
               </div>
-            )}
-          </div>
+            </div>
+          )}
         </div>
       )}
 

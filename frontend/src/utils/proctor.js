@@ -405,53 +405,86 @@ export function captureCompressedSnapshot(videoEl, maxW = 320, quality = 0.48) {
   }
 }
 
-export async function captureCenteredFaceSnapshot(videoEl) {
+async function evaluateFaceGuideBox(videoEl) {
   if (!videoEl || videoEl.readyState < 2 || !videoEl.videoWidth) {
-    return { ok: false, error: "Camera is still warming up. Wait a second and try again." };
+    return { ready: false, error: "Camera is still warming up..." };
   }
-  try {
-    // Verify frame is not covered / pitch dark
-    const probe = document.createElement("canvas");
-    probe.width = 32;
-    probe.height = 24;
-    const pCtx = probe.getContext("2d", { willReadFrequently: true });
-    if (pCtx) {
-      pCtx.drawImage(videoEl, 0, 0, 32, 24);
-      const d = pCtx.getImageData(0, 0, 32, 24).data;
-      let sum = 0;
-      for (let i = 0; i < d.length; i += 4) {
-        sum += (d[i] + d[i + 1] + d[i + 2]) / 3;
-      }
-      if (sum / (d.length / 4) < 22) {
-        return { ok: false, error: "Camera view is too dark or covered — improve lighting and try again." };
-      }
+  const probe = document.createElement("canvas");
+  probe.width = 32;
+  probe.height = 24;
+  const pCtx = probe.getContext("2d", { willReadFrequently: true });
+  if (pCtx) {
+    pCtx.drawImage(videoEl, 0, 0, 32, 24);
+    const d = pCtx.getImageData(0, 0, 32, 24).data;
+    let sum = 0;
+    for (let i = 0; i < d.length; i += 4) {
+      sum += (d[i] + d[i + 1] + d[i + 2]) / 3;
     }
+    if (sum / (d.length / 4) < 22) {
+      return { ready: false, error: "Camera view is too dark — improve lighting." };
+    }
+  }
 
-    const { faceLandmarker } = await loadModels();
-    const res = faceLandmarker.detectForVideo(videoEl, nextDetectTs());
-    const faces = res?.faceLandmarks || [];
-    if (faces.length === 0) {
-      return { ok: false, error: "No face detected — position your face clearly inside the center box." };
+  const { faceLandmarker } = await loadModels();
+  const res = faceLandmarker.detectForVideo(videoEl, nextDetectTs());
+  const faces = res?.faceLandmarks || [];
+  if (faces.length === 0) {
+    return { ready: false, error: "Put your head inside the box to unlock capture." };
+  }
+  if (faces.length > 1) {
+    return { ready: false, error: "Multiple faces detected — only you may appear." };
+  }
+  const lm = faces[0];
+  const left = lm[234]?.x;
+  const right = lm[454]?.x;
+  const top = lm[10]?.y;
+  const bot = lm[152]?.y;
+  const nose = lm[1];
+  const rOuter = lm[33];
+  const lOuter = lm[263];
+  if (left == null || right == null || top == null || bot == null) {
+    return { ready: false, error: "Keep your full face inside the guide box." };
+  }
+
+  const minX = Math.min(left, right);
+  const maxX = Math.max(left, right);
+  const minY = Math.min(top, bot);
+  const maxY = Math.max(top, bot);
+  const fw = maxX - minX;
+  const fh = maxY - minY;
+
+  if (fw < 0.14 || fh < 0.20) {
+    return { ready: false, error: "Move closer so your face fills the guide box." };
+  }
+  if (fw > 0.50 || fh > 0.72) {
+    return { ready: false, error: "Move back slightly so your full head fits in the box." };
+  }
+  // Guide box spans x: 0.28..0.72, y: 0.16..0.78 (allow small 3% cheek/chin tolerance inside box)
+  if (minX < 0.25 || maxX > 0.75 || minY < 0.13 || maxY > 0.81) {
+    return { ready: false, error: "Head outside box — center your whole face inside the dashed frame." };
+  }
+  if (nose && rOuter && lOuter) {
+    const yaw = Math.abs((nose.x - (rOuter.x + lOuter.x) / 2) / Math.max(0.04, Math.abs(lOuter.x - rOuter.x)));
+    if (yaw > 0.11) {
+      return { ready: false, error: "Look straight ahead into the camera." };
     }
-    if (faces.length > 1) {
-      return { ok: false, error: "Multiple faces detected — make sure only you appear in the frame." };
-    }
-    const lm = faces[0];
-    const left = lm[234]?.x;
-    const right = lm[454]?.x;
-    const top = lm[10]?.y;
-    const bot = lm[152]?.y;
-    if (left != null && right != null && top != null && bot != null) {
-      const cx = (left + right) / 2;
-      const cy = (top + bot) / 2;
-      const fw = Math.abs(right - left);
-      const fh = Math.abs(bot - top);
-      if (fw < 0.13 || fh < 0.18) {
-        return { ok: false, error: "Move slightly closer so your face fills the center frame box." };
-      }
-      if (cx < 0.34 || cx > 0.66 || cy < 0.24 || cy > 0.72) {
-        return { ok: false, error: "Center your face inside the guide box and click Capture again." };
-      }
+  }
+  return { ready: true, error: "Face aligned inside box — ready to capture." };
+}
+
+export async function checkFaceInGuideBox(videoEl) {
+  try {
+    return await evaluateFaceGuideBox(videoEl);
+  } catch {
+    return { ready: false, error: "Checking face alignment..." };
+  }
+}
+
+export async function captureCenteredFaceSnapshot(videoEl) {
+  try {
+    const check = await evaluateFaceGuideBox(videoEl);
+    if (!check.ready) {
+      return { ok: false, error: check.error };
     }
     const image = captureCompressedSnapshot(videoEl, 320, 0.55);
     if (!image) {
