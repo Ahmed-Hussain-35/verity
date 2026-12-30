@@ -32,8 +32,8 @@ export function usePageMeta({ title, description, path, type = "website", jsonLd
       const cleanPath = path ? (path.startsWith("/") ? path : `/${path}`) : window.location.pathname;
       const fullUrl = `${origin}${cleanPath}`;
       upsertMeta("property", "og:url", fullUrl);
-      upsertMeta("property", "og:image", `${origin}/og-cover.png`);
-      upsertMeta("name", "twitter:image", `${origin}/og-cover.png`);
+      upsertMeta("property", "og:image", `${origin}/og-cover-v2.png`);
+      upsertMeta("name", "twitter:image", `${origin}/og-cover-v2.png`);
 
       let link = document.head.querySelector('link[rel="canonical"]');
       if (!link) {
