@@ -36,7 +36,7 @@ function veritySeoPlugin(env) {
           attrs: { rel: 'canonical', href: `${siteUrl}/` },
           injectTo: 'head',
         })
-        html = html.replace(/content="\/og-cover-v2\.png"/g, `content="${siteUrl}/og-cover-v2.png"`)
+        html = html.replace(/content="\/og-cover-v3\.jpg"/g, `content="${siteUrl}/og-cover-v3.jpg"`)
       }
       return { html, tags }
     },
