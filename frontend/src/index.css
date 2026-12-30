@@ -3259,3 +3259,151 @@ a, button { touch-action: manipulation; }
   background: rgba(245, 158, 11, 0.08);
 }
 
+/* Step-by-step Green Room Wizard */
+.lobby-wizard-head {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid rgba(15, 23, 42, 0.07);
+}
+.lobby-progress-track {
+  width: 100%;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.07);
+  overflow: hidden;
+}
+.lobby-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--accent) 0%, #10b981 100%);
+  transition: width 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.lobby-stepper {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+.lobby-step-pill {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 7px 6px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--card-flat);
+  color: var(--subtle);
+  font-size: 0.74rem;
+  font-weight: 600;
+  cursor: default;
+  transition: all 0.2s ease;
+}
+.lobby-step-pill.clickable {
+  cursor: pointer;
+}
+.lobby-step-pill.clickable:hover {
+  border-color: rgba(79, 70, 229, 0.4);
+  color: var(--text);
+}
+.lobby-step-pill.active {
+  background: rgba(79, 70, 229, 0.08);
+  border-color: rgba(79, 70, 229, 0.45);
+  color: var(--accent);
+  font-weight: 700;
+}
+.lobby-step-pill.done {
+  background: #ecfdf5;
+  border-color: rgba(5, 150, 105, 0.28);
+  color: #047857;
+}
+.lobby-step-num {
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  display: grid;
+  place-items: center;
+  font-size: 0.68rem;
+  font-weight: 700;
+  background: rgba(15, 23, 42, 0.08);
+  flex-shrink: 0;
+}
+.lobby-step-pill.active .lobby-step-num {
+  background: var(--accent);
+  color: #ffffff;
+}
+.lobby-step-pill.done .lobby-step-num {
+  background: #059669;
+  color: #ffffff;
+}
+.lobby-step-body {
+  display: flex;
+  flex-direction: column;
+  gap: 15px;
+  animation: fadeSlide 0.26s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.lobby-step-title {
+  margin: 0 0 4px;
+  font-size: 1.08rem;
+  font-weight: 700;
+  color: var(--text);
+}
+.lobby-id-card {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 16px;
+  border-radius: 16px;
+  background: var(--card-flat);
+  border: 1px solid var(--border);
+}
+.lobby-id-thumb {
+  width: 84px;
+  height: 84px;
+  border-radius: 16px;
+  object-fit: cover;
+  transform: scaleX(-1);
+  border: 2px solid rgba(5, 150, 105, 0.45);
+  box-shadow: 0 8px 20px rgba(15, 23, 42, 0.12);
+  flex-shrink: 0;
+}
+.lobby-id-placeholder {
+  width: 84px;
+  height: 84px;
+  border-radius: 16px;
+  display: grid;
+  place-items: center;
+  background: rgba(79, 70, 229, 0.08);
+  border: 1.5px dashed rgba(79, 70, 229, 0.38);
+  color: var(--accent);
+  flex-shrink: 0;
+}
+.lobby-launch-list {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+.lobby-launch-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 11px 14px;
+  border-radius: 12px;
+  background: #ecfdf5;
+  border: 1px solid rgba(5, 150, 105, 0.22);
+  color: #065f46;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+.lobby-step-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 2px;
+}
+@media (max-width: 520px) {
+  .lobby-stepper { grid-template-columns: repeat(2, 1fr); }
+}
+
