@@ -101,7 +101,7 @@ export default function ScreenCalibrator({ open, videoEl, onClose, onSaved }) {
       if (step.lockHead && !ignoreHeadLock && pts.center) {
         const dyaw = Math.abs(m.yaw - pts.center.yaw);
         const dpitch = Math.abs(m.pitch - pts.center.pitch);
-        if (dyaw > 0.048 || dpitch > 0.048) {
+        if (dyaw > 0.04 || dpitch > 0.04) {
           setErr("Head moved slightly — keep your head straight and move only your eyeballs (or click 'Use natural head angle').");
           return;
         }
@@ -134,31 +134,31 @@ export default function ScreenCalibrator({ open, videoEl, onClose, onSaved }) {
         eyeballCalibrated: true,
         maxPitchDown: Math.min(
           MAX_CALIBRATION_BOUNDS.maxPitchDown,
-          Math.max(0.06, Number(((bottom ? bottom.pitch - center.pitch : 0.08)).toFixed(4)))
+          Math.max(0.045, Number(((bottom ? bottom.pitch - center.pitch : 0.065)).toFixed(4)))
         ),
         maxIrisDown: Math.min(
           MAX_CALIBRATION_BOUNDS.maxIrisDown,
-          Math.max(0.11, Number(((bottom ? bottom.irisY - center.irisY : 0.14)).toFixed(4)))
+          Math.max(0.08, Number(((bottom ? bottom.irisY - center.irisY : 0.115)).toFixed(4)))
         ),
         maxIrisCornerDown: Math.min(
           MAX_CALIBRATION_BOUNDS.maxIrisCornerDown,
-          Math.max(0.032, Number(((bottom ? bottom.irisCornerY - center.irisCornerY : 0.048)).toFixed(4)))
+          Math.max(0.025, Number(((bottom ? bottom.irisCornerY - center.irisCornerY : 0.040)).toFixed(4)))
         ),
         maxLookDown: Math.min(
           MAX_CALIBRATION_BOUNDS.maxLookDown,
-          Math.max(0.36, Number((bottom?.lookDown ?? 0.48).toFixed(4)))
+          Math.max(0.28, Number((bottom?.lookDown ?? 0.38).toFixed(4)))
         ),
         maxYawSide: Math.min(
           MAX_CALIBRATION_BOUNDS.maxYawSide,
-          Math.max(0.09, Number((sideYaws.length ? Math.max(...sideYaws) : 0.12).toFixed(4)))
+          Math.max(0.065, Number((sideYaws.length ? Math.max(...sideYaws) : 0.09).toFixed(4)))
         ),
         maxIrisSide: Math.min(
           MAX_CALIBRATION_BOUNDS.maxIrisSide,
-          Math.max(0.11, Number((sideIrises.length ? Math.max(...sideIrises) : 0.15).toFixed(4)))
+          Math.max(0.08, Number((sideIrises.length ? Math.max(...sideIrises) : 0.115).toFixed(4)))
         ),
         maxLookSide: Math.min(
           MAX_CALIBRATION_BOUNDS.maxLookSide,
-          Math.max(0.36, Number((sideLooks.length ? Math.max(...sideLooks) : 0.44).toFixed(4)))
+          Math.max(0.26, Number((sideLooks.length ? Math.max(...sideLooks) : 0.36).toFixed(4)))
         ),
       };
 
@@ -169,6 +169,7 @@ export default function ScreenCalibrator({ open, videoEl, onClose, onSaved }) {
         irisY: center.irisY,
         irisCornerY: center.irisCornerY,
         calibratedAt: Date.now(),
+        calibV: 2,
         bounds,
         screenMeta: { width: screenW, height: screenH, dpr },
       };

@@ -15,13 +15,13 @@ const VIRTUAL_CAM_RE =
   /\b(obs|snap\s?camera|manycam|camtwist|youcam|xsplit|iriun|droidcam|virtual\s?cam|epoccam)\b/i;
 
 export const MAX_CALIBRATION_BOUNDS = {
-  maxPitchDown: 0.15,
-  maxIrisDown: 0.22,
-  maxIrisCornerDown: 0.085,
-  maxLookDown: 0.62,
-  maxYawSide: 0.17,
-  maxIrisSide: 0.20,
-  maxLookSide: 0.56,
+  maxPitchDown: 0.095,
+  maxIrisDown: 0.16,
+  maxIrisCornerDown: 0.058,
+  maxLookDown: 0.48,
+  maxYawSide: 0.12,
+  maxIrisSide: 0.15,
+  maxLookSide: 0.44,
 };
 
 export function sanitizeBounds(b) {
@@ -29,13 +29,13 @@ export function sanitizeBounds(b) {
   return {
     userCalibrated: Boolean(b.userCalibrated),
     eyeballCalibrated: Boolean(b.eyeballCalibrated),
-    maxPitchDown: Math.min(MAX_CALIBRATION_BOUNDS.maxPitchDown, Math.max(0.06, Number(b.maxPitchDown) || 0.08)),
-    maxIrisDown: Math.min(MAX_CALIBRATION_BOUNDS.maxIrisDown, Math.max(0.11, Number(b.maxIrisDown) || 0.13)),
-    maxIrisCornerDown: Math.min(MAX_CALIBRATION_BOUNDS.maxIrisCornerDown, Math.max(0.025, Number(b.maxIrisCornerDown) || 0.045)),
-    maxLookDown: Math.min(MAX_CALIBRATION_BOUNDS.maxLookDown, Math.max(0.36, Number(b.maxLookDown) || 0.42)),
-    maxYawSide: Math.min(MAX_CALIBRATION_BOUNDS.maxYawSide, Math.max(0.09, Number(b.maxYawSide) || 0.11)),
-    maxIrisSide: Math.min(MAX_CALIBRATION_BOUNDS.maxIrisSide, Math.max(0.11, Number(b.maxIrisSide) || 0.13)),
-    maxLookSide: Math.min(MAX_CALIBRATION_BOUNDS.maxLookSide, Math.max(0.36, Number(b.maxLookSide) || 0.42)),
+    maxPitchDown: Math.min(MAX_CALIBRATION_BOUNDS.maxPitchDown, Math.max(0.045, Number(b.maxPitchDown) || 0.065)),
+    maxIrisDown: Math.min(MAX_CALIBRATION_BOUNDS.maxIrisDown, Math.max(0.08, Number(b.maxIrisDown) || 0.115)),
+    maxIrisCornerDown: Math.min(MAX_CALIBRATION_BOUNDS.maxIrisCornerDown, Math.max(0.025, Number(b.maxIrisCornerDown) || 0.040)),
+    maxLookDown: Math.min(MAX_CALIBRATION_BOUNDS.maxLookDown, Math.max(0.28, Number(b.maxLookDown) || 0.38)),
+    maxYawSide: Math.min(MAX_CALIBRATION_BOUNDS.maxYawSide, Math.max(0.065, Number(b.maxYawSide) || 0.09)),
+    maxIrisSide: Math.min(MAX_CALIBRATION_BOUNDS.maxIrisSide, Math.max(0.08, Number(b.maxIrisSide) || 0.115)),
+    maxLookSide: Math.min(MAX_CALIBRATION_BOUNDS.maxLookSide, Math.max(0.26, Number(b.maxLookSide) || 0.36)),
   };
 }
 
@@ -67,6 +67,7 @@ export function getSavedBaseline() {
     }
     const irisCornerY = Number.isFinite(Number(parsed?.irisCornerY)) ? Number(parsed.irisCornerY) : 0;
     const calibratedAt = Number(parsed?.calibratedAt) || 0;
+    const calibV = Number(parsed?.calibV) || 1;
     return {
       yaw,
       pitch,
@@ -74,6 +75,7 @@ export function getSavedBaseline() {
       irisY,
       irisCornerY,
       calibratedAt,
+      calibV,
       bounds: sanitizeBounds(parsed.bounds),
       screenMeta: parsed.screenMeta || null,
     };
@@ -91,6 +93,7 @@ export function saveBaseline(baseline) {
       irisY: Number(baseline.irisY) || 0.5,
       irisCornerY: Number(baseline.irisCornerY) || 0,
       calibratedAt: Number(baseline.calibratedAt) || 0,
+      calibV: Number(baseline.calibV) || 1,
       bounds: sanitizeBounds(baseline.bounds),
       screenMeta: baseline.screenMeta || {
         width: window.screen?.width || window.innerWidth,
@@ -184,11 +187,11 @@ async function loadModels() {
       const baseOpts = (delegate, url) => ({
         baseOptions: { modelAssetPath: url, delegate },
         runningMode: "VIDEO",
-        numFaces: 3,
+        numFaces: 4,
         outputFaceBlendshapes: true,
-        minFaceDetectionConfidence: 0.45,
-        minFacePresenceConfidence: 0.45,
-        minTrackingConfidence: 0.45,
+        minFaceDetectionConfidence: 0.35,
+        minFacePresenceConfidence: 0.35,
+        minTrackingConfidence: 0.4,
       });
 
       let faceLandmarker;
@@ -207,18 +210,18 @@ async function loadModels() {
         objectDetector = await ObjectDetector.createFromOptions(fileset, {
           baseOptions: { modelAssetPath: objectModelUrl, delegate: "CPU" },
           runningMode: "VIDEO",
-          scoreThreshold: 0.28,
+          scoreThreshold: 0.2,
           categoryAllowlist: ["cell phone", "laptop", "book"],
-          maxResults: 3,
+          maxResults: 5,
         });
       } catch {
         try {
           objectDetector = await ObjectDetector.createFromOptions(fileset, {
             baseOptions: { modelAssetPath: CDN_OBJECT_MODEL_URL, delegate: "CPU" },
             runningMode: "VIDEO",
-            scoreThreshold: 0.28,
+            scoreThreshold: 0.2,
             categoryAllowlist: ["cell phone", "laptop", "book"],
-            maxResults: 3,
+            maxResults: 5,
           });
         } catch {}
       }
@@ -294,7 +297,11 @@ function eyeIrisMetrics(landmarks) {
     irisY = (rY + lY) / 2;
   }
 
-  return { yaw, pitch, irisX, irisY, irisCornerY, rIris, lIris };
+  const lipTop = landmarks[13];
+  const lipBot = landmarks[14];
+  const lipGap = lipTop && lipBot ? Math.abs(lipBot.y - lipTop.y) / faceH : 0;
+
+  return { yaw, pitch, irisX, irisY, irisCornerY, lipGap, rIris, lIris };
 }
 
 function blendshapeGaze(blendshapes) {
@@ -308,6 +315,7 @@ function blendshapeGaze(blendshapes) {
     lookRight: Math.max(map.eyeLookInLeft || 0, map.eyeLookOutRight || 0),
     lookUp: ((map.eyeLookUpLeft || 0) + (map.eyeLookUpRight || 0)) / 2,
     lookDown: ((map.eyeLookDownLeft || 0) + (map.eyeLookDownRight || 0)) / 2,
+    jawOpen: map.jawOpen || 0,
     blink,
     eyeOpen: Math.max(0, 1 - blink),
   };
@@ -423,6 +431,7 @@ export async function startProctoring({
   videoEl,
   canvasEl,
   forceCalibrate = false,
+  getAudioTelemetry,
   onStatus,
   onGaze,
   onBaseline,
@@ -487,6 +496,12 @@ export async function startProctoring({
   let staticStartTs = null;
   let lastStaticEmit = 0;
   let secondaryObjStreak = 0;
+  let phoneStreak = 0;
+  let audioNoiseFloor = 10;
+  let audioWindow = [];
+  let prevAiState = "";
+  let audioGraceUntil = 0;
+  let lastAudioEmit = 0;
   const motionCanvas = document.createElement("canvas");
   motionCanvas.width = 32;
   motionCanvas.height = 24;
@@ -580,7 +595,7 @@ export async function startProctoring({
   try {
     onStatus?.({ state: "loading", text: "Starting camera...", calibrated: false });
     stream = await navigator.mediaDevices.getUserMedia({
-      video: { width: { ideal: 480 }, height: { ideal: 360 }, facingMode: "user" },
+      video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: "user" },
       audio: false,
     });
     if (stopped) {
@@ -684,6 +699,119 @@ export async function startProctoring({
 
       const ts = Date.now();
 
+      const runObjectDetection = () => {
+        if (!objectDetector || ts - lastPhoneCheck < 800) return;
+        lastPhoneCheck = ts;
+        try {
+          const obj = objectDetector.detectForVideo(videoEl, now);
+          let strongPhone = null;
+          let weakPhone = null;
+          let secondaryHit = null;
+          for (const d of obj?.detections || []) {
+            for (const c of d.categories || []) {
+              const name = c.categoryName;
+              const score = c.score || 0;
+              if (name === "cell phone") {
+                if (score >= 0.25 && (!strongPhone || score > strongPhone.score)) {
+                  strongPhone = { label: "Mobile phone", score };
+                } else if (score >= 0.20 && (!weakPhone || score > weakPhone.score)) {
+                  weakPhone = { label: "Mobile phone", score };
+                }
+              }
+              if ((name === "laptop" || name === "book") && score >= 0.50) {
+                secondaryHit = {
+                  label: name === "laptop" ? "Secondary laptop/tablet" : "Book or written notes",
+                  score,
+                };
+              }
+            }
+          }
+          phoneStreak = weakPhone || strongPhone ? phoneStreak + 1 : 0;
+          secondaryObjStreak = secondaryHit ? secondaryObjStreak + 1 : 0;
+          const phoneHit = strongPhone || (phoneStreak >= 2 ? weakPhone : null);
+          const finalHit = phoneHit || (secondaryObjStreak >= 2 ? secondaryHit : null);
+          if (finalHit && ts - lastPhoneEmit >= 4000) {
+            lastPhoneEmit = ts;
+            emitWarning(`${finalHit.label} detected in camera view.`);
+            onEvent?.({
+              type: "phone_detected",
+              at: new Date().toISOString(),
+              durationSec: 0,
+              confidence: Number(finalHit.score.toFixed(2)),
+              detail: `${finalHit.label} detected (${Math.round(finalHit.score * 100)}% conf)`,
+            });
+          }
+        } catch {}
+      };
+
+      const checkAudioAnomaly = (jawOpenVal, lipGapVal) => {
+        if (typeof getAudioTelemetry !== "function") return;
+        const aud = getAudioTelemetry();
+        if (!aud || !Number.isFinite(aud.speechBand)) return;
+        if (aud.aiState !== prevAiState) {
+          if (prevAiState === "listening" || prevAiState === "speaking") {
+            audioGraceUntil = ts + 650;
+          }
+          prevAiState = aud.aiState;
+        }
+        if (aud.aiState === "speaking" || ts < audioGraceUntil) {
+          audioWindow = [];
+          return;
+        }
+        if (aud.speechBand < 22) {
+          audioNoiseFloor = audioNoiseFloor * 0.9 + aud.speechBand * 0.1;
+        }
+        const voiceActive = aud.speechBand >= Math.max(24, audioNoiseFloor + 13);
+        const lipsActive = jawOpenVal >= 0.085 || lipGapVal >= 0.022;
+        audioWindow.push({ ts, voiceActive, lipsActive });
+        audioWindow = audioWindow.filter((s) => ts - s.ts <= 1400);
+        if (ts - lastAudioEmit < 7000) return;
+
+        // 1. Someone else talking while candidate lips stay closed
+        const recent1s = audioWindow.filter((s) => ts - s.ts <= 1050);
+        if (
+          recent1s.length >= 4 &&
+          recent1s.every((s) => s.voiceActive) &&
+          recent1s.every((s) => !s.lipsActive)
+        ) {
+          lastAudioEmit = ts;
+          audioWindow = [];
+          const msg = "Second-person or external speech detected while your lips remained closed.";
+          emitWarning(msg);
+          onEvent?.({
+            type: "audio_anomaly",
+            at: new Date().toISOString(),
+            durationSec: 1,
+            confidence: 0.88,
+            detail: msg,
+          });
+          return;
+        }
+
+        // 2. Side conversation while interview is idle/processing between questions
+        if (
+          (aud.aiState === "idle" || aud.aiState === "processing") &&
+          audioWindow.length >= 6 &&
+          audioWindow.filter((s) => s.voiceActive).length >= 5 &&
+          audioWindow.filter((s) => s.lipsActive).length >= 3
+        ) {
+          lastAudioEmit = ts;
+          audioWindow = [];
+          const msg = "Off-turn conversation detected while interview was not listening for an answer.";
+          emitWarning(msg);
+          onEvent?.({
+            type: "audio_anomaly",
+            at: new Date().toISOString(),
+            durationSec: 1,
+            confidence: 0.85,
+            detail: msg,
+          });
+        }
+      };
+
+      // Always run phone/object detection before face-count/blink early returns so close phones covering the face still trigger
+      runObjectDetection();
+
       // Static-frame / photo-spoof check (~every 1s)
       if (motionCtx && ts - (prevLuma?.ts || 0) >= 1000) {
         try {
@@ -745,7 +873,7 @@ export async function startProctoring({
         awayStartTs = null;
         downStartTs = null;
         if (!multiStart) multiStart = ts;
-        if (ts - multiStart >= 800 && ts - lastMultiEmit >= 5000) {
+        if (ts - multiStart >= 450 && ts - lastMultiEmit >= 4000) {
           lastMultiEmit = ts;
           emitWarning("Multiple faces detected in frame.");
           onEvent?.({
@@ -762,8 +890,10 @@ export async function startProctoring({
 
       const m = eyeIrisMetrics(faces[0]);
       const bg = blendshapeGaze(result?.faceBlendshapes);
+      checkAudioAnomaly(bg?.jawOpen || 0, m?.lipGap || 0);
 
-      if (bg && bg.blink >= 0.32) {
+      // Ignore true full blinks (>= 0.58) without blocking downward gaze eyelid droop (0.32..0.55)
+      if (bg && bg.blink >= 0.58) {
         emitGaze("Centered");
         return;
       }
@@ -779,6 +909,7 @@ export async function startProctoring({
             irisY: calibSamples.reduce((s, x) => s + x.irisY, 0) / calibSamples.length,
             irisCornerY: calibSamples.reduce((s, x) => s + (x.irisCornerY || 0), 0) / calibSamples.length,
             calibratedAt: prior?.calibratedAt || 0,
+            calibV: prior?.calibV || 1,
             bounds: prior?.bounds,
             screenMeta: prior?.screenMeta,
           };
@@ -809,26 +940,28 @@ export async function startProctoring({
         const irisCornerDown = Math.max(0, (m.irisCornerY || 0) - baseCornerY);
         const b = sanitizeBounds(baseline?.bounds);
 
-        // Per-axis safe laptop screen envelopes (never shrink thresholds tighter than calibrated edges)
-        const downSafePitch = b?.userCalibrated ? Math.max(0.085, b.maxPitchDown + 0.035) : 0.085;
-        const downSafeIris = b?.userCalibrated ? Math.max(0.14, b.maxIrisDown + 0.045) : 0.14;
-        const downSafeCorner = b?.userCalibrated ? Math.max(0.052, b.maxIrisCornerDown + 0.025) : 0.052;
-        const downSafeLook = b?.userCalibrated ? Math.max(0.46, b.maxLookDown + 0.08) : 0.48;
+        // Per-axis calibrated display envelopes with tight natural jitter margin (avoid bloating off-screen gaps)
+        const downSafePitch = b?.userCalibrated ? Math.max(0.055, b.maxPitchDown + 0.015) : 0.065;
+        const downSafeIris = b?.userCalibrated ? Math.max(0.10, b.maxIrisDown + 0.02) : 0.12;
+        const downSafeCorner = b?.userCalibrated ? Math.max(0.032, b.maxIrisCornerDown + 0.012) : 0.042;
+        const downSafeLook = b?.userCalibrated ? Math.max(0.32, b.maxLookDown + 0.04) : 0.38;
 
-        const sideSafeYaw = b?.userCalibrated ? Math.max(0.105, b.maxYawSide + 0.035) : 0.10;
-        const sideSafeIris = b?.userCalibrated ? Math.max(0.12, b.maxIrisSide + 0.045) : 0.115;
-        const sideSafeLook = b?.userCalibrated ? Math.max(0.38, b.maxLookSide + 0.08) : 0.38;
+        const sideSafeYaw = b?.userCalibrated ? Math.max(0.075, b.maxYawSide + 0.018) : 0.085;
+        const sideSafeIris = b?.userCalibrated ? Math.max(0.095, b.maxIrisSide + 0.022) : 0.11;
+        const sideSafeLook = b?.userCalibrated ? Math.max(0.30, b.maxLookSide + 0.04) : 0.35;
 
         const insideDownZone =
           pitchDown <= downSafePitch &&
           irisDown <= downSafeIris &&
           irisCornerDown <= downSafeCorner &&
-          lookDown <= downSafeLook;
+          lookDown <= downSafeLook &&
+          pred.probs.looking_down_lap < 0.72;
 
         const insideSideZone =
           yawAbs <= sideSafeYaw &&
           irisSide <= sideSafeIris &&
-          lookSide <= sideSafeLook;
+          lookSide <= sideSafeLook &&
+          pred.probs.off_screen_side < 0.72;
 
         const targetProbs = {
           on_screen: insideDownZone && insideSideZone ? 1 : pred.probs.on_screen,
@@ -844,24 +977,24 @@ export async function startProctoring({
         };
 
         const multiDownAgree =
-          (pitchDown > downSafePitch && (irisCornerDown > downSafeCorner || irisDown > downSafeIris || lookDown > 0.42)) ||
-          (irisCornerDown > downSafeCorner && lookDown > Math.max(0.42, downSafeLook * 0.85));
+          (pitchDown > downSafePitch && (irisCornerDown > downSafeCorner * 0.85 || irisDown > downSafeIris * 0.85 || lookDown > 0.30)) ||
+          (irisCornerDown > downSafeCorner && lookDown > 0.28);
 
         const rawDown =
           !insideDownZone &&
-          (lookDown > Math.max(0.56, downSafeLook) || multiDownAgree);
+          (lookDown > downSafeLook || multiDownAgree);
 
         const rawSide =
           !insideSideZone &&
           (yawAbs > sideSafeYaw ||
-            lookSide > Math.max(0.46, sideSafeLook) ||
-            (irisSide > sideSafeIris && lookSide > 0.32));
+            lookSide > sideSafeLook ||
+            (irisSide > sideSafeIris && lookSide > 0.24));
 
         // Only flag genuine above-camera gazes, never normal reading of the top Question header
-        const rawUp = pitchUp > 0.12 || (irisUp > 0.22 && lookUp > 0.48);
+        const rawUp = pitchUp > 0.10 || (irisUp > 0.20 && lookUp > 0.44);
 
-        const isDown = !insideDownZone && (rawDown || (ema.looking_down_lap >= 0.72 && lookDown > 0.42));
-        const isSide = !insideSideZone && (rawSide || rawUp || (ema.off_screen_side >= 0.72 && (irisSide > 0.095 || yawAbs > 0.08)));
+        const isDown = !insideDownZone && (rawDown || (ema.looking_down_lap >= 0.65 && lookDown > 0.30));
+        const isSide = !insideSideZone && (rawSide || rawUp || (ema.off_screen_side >= 0.65 && (irisSide > 0.085 || yawAbs > 0.068)));
         emitGaze(
           isDown
             ? `Looking down (${Math.round(Math.max(ema.looking_down_lap, lookDown) * 100)}%)`
@@ -918,8 +1051,8 @@ export async function startProctoring({
 
           if (!awayStartTs) awayStartTs = ts;
           const elapsed = ts - awayStartTs;
-          const requiredMs = 1100;
-          if (elapsed >= requiredMs && ts - lastAwayEmit >= 5500) {
+          const requiredMs = 850;
+          if (elapsed >= requiredMs && ts - lastAwayEmit >= 4500) {
             lastAwayEmit = ts;
             const conf = isDown ? Math.max(0.7, ema.looking_down_lap) : Math.max(0.7, ema.off_screen_side);
             const detail = isDown
@@ -941,49 +1074,6 @@ export async function startProctoring({
           awayStartTs = null;
           irisHistory = [];
         }
-      }
-
-      if (objectDetector && ts - lastPhoneCheck >= 1200) {
-        lastPhoneCheck = ts;
-        try {
-          const obj = objectDetector.detectForVideo(videoEl, now);
-          let phoneHit = null;
-          let secondaryHit = null;
-          for (const d of obj?.detections || []) {
-            for (const c of d.categories || []) {
-              const name = c.categoryName;
-              const score = c.score || 0;
-              if (name === "cell phone" && score >= 0.28) {
-                phoneHit = { label: "Mobile phone", score };
-                break;
-              }
-              if ((name === "laptop" || name === "book") && score >= 0.56) {
-                secondaryHit = {
-                  label: name === "laptop" ? "Secondary laptop/tablet" : "Book or written notes",
-                  score,
-                };
-              }
-            }
-            if (phoneHit) break;
-          }
-          if (secondaryHit) {
-            secondaryObjStreak += 1;
-          } else {
-            secondaryObjStreak = 0;
-          }
-          const finalHit = phoneHit || (secondaryObjStreak >= 2 ? secondaryHit : null);
-          if (finalHit && ts - lastPhoneEmit >= 5000) {
-            lastPhoneEmit = ts;
-            emitWarning(`${finalHit.label} detected in camera view.`);
-            onEvent?.({
-              type: "phone_detected",
-              at: new Date().toISOString(),
-              durationSec: 0,
-              confidence: Number(finalHit.score.toFixed(2)),
-              detail: `${finalHit.label} detected (${Math.round(finalHit.score * 100)}% conf)`,
-            });
-          }
-        } catch {}
       }
     };
 

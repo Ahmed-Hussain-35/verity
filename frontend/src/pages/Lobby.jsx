@@ -96,7 +96,7 @@ export default function Lobby() {
     if (calibCenter?.screenMeta?.height && sh && Math.abs(calibCenter.screenMeta.height - sh) > 40) return false;
     if (sessionCalibrated) return true;
     // Test Mode reuses calibration for up to 2 hours; real company interviews always require a fresh calibration.
-    if (isTest && calibCenter?.calibratedAt) {
+    if (isTest && calibCenter?.calibratedAt && (calibCenter?.calibV || 0) >= 2) {
       const age = Date.now() - calibCenter.calibratedAt;
       return age >= 0 && age < TEST_CALIBRATION_TTL_MS;
     }

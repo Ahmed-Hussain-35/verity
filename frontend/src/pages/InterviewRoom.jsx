@@ -49,6 +49,8 @@ export default function InterviewRoom() {
     () => typeof window !== "undefined" && Boolean(window.MediaRecorder && navigator.mediaDevices)
   );
   const [aiState, setAiState] = useState("idle");
+  const aiStateRef = useRef("idle");
+  aiStateRef.current = aiState;
   const [liveCaption, setLiveCaption] = useState("");
   const [silenceCountdown, setSilenceCountdown] = useState(null);
   const [codeSnippet, setCodeSnippet] = useState("");
@@ -85,6 +87,7 @@ export default function InterviewRoom() {
   const recorderRef = useRef(null);
   const micStreamRef = useRef(null);
   const audioCtxRef = useRef(null);
+  const proctorAudioRef = useRef(null);
   const utteranceRef = useRef(null);
   const submittingVoiceRef = useRef(false);
 
@@ -361,10 +364,27 @@ export default function InterviewRoom() {
   );
 
   const releaseMic = useCallback(() => {
+    try {
+      proctorAudioRef.current?.source?.disconnect();
+    } catch {}
+    proctorAudioRef.current = null;
     micStreamRef.current?.getTracks().forEach((t) => t.stop());
     micStreamRef.current = null;
     audioCtxRef.current?.close().catch(() => {});
     audioCtxRef.current = null;
+  }, []);
+
+  const getAudioTelemetry = useCallback(() => {
+    const rec = proctorAudioRef.current;
+    if (!rec?.analyser || !rec?.data) return null;
+    rec.analyser.getByteFrequencyData(rec.data);
+    let sum = 0;
+    const end = Math.min(20, rec.data.length);
+    const start = Math.min(2, end);
+    for (let i = start; i < end; i++) sum += rec.data[i];
+    const count = Math.max(1, end - start);
+    const speechBand = Math.min(100, Math.round((sum / count) * 2.5));
+    return { speechBand, aiState: aiStateRef.current };
   }, []);
 
   const releaseScreenShare = useCallback(() => {
@@ -925,6 +945,26 @@ export default function InterviewRoom() {
       }
       if (audioCtxRef.current.state === "suspended") {
         await audioCtxRef.current.resume().catch(() => {});
+      }
+      if (
+        proctorEnabled &&
+        micStreamRef.current &&
+        audioCtxRef.current &&
+        proctorAudioRef.current?.stream !== micStreamRef.current
+      ) {
+        try {
+          proctorAudioRef.current?.source?.disconnect();
+          const pSource = audioCtxRef.current.createMediaStreamSource(micStreamRef.current);
+          const pAnalyser = audioCtxRef.current.createAnalyser();
+          pAnalyser.fftSize = 256;
+          pSource.connect(pAnalyser);
+          proctorAudioRef.current = {
+            stream: micStreamRef.current,
+            source: pSource,
+            analyser: pAnalyser,
+            data: new Uint8Array(pAnalyser.frequencyBinCount),
+          };
+        } catch {}
       }
       return { stream: micStreamRef.current, audioCtx: audioCtxRef.current };
     };
@@ -1560,6 +1600,7 @@ export default function InterviewRoom() {
                       onStatusChange={onProctorStatus}
                       onEvent={onProctorEvent}
                       onSnapshot={onProctorSnapshot}
+                      getAudioTelemetry={getAudioTelemetry}
                     />
                   </ErrorBoundary>
                 </div>
