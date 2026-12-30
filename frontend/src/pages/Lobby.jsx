@@ -9,6 +9,7 @@ import {
   getSavedBaseline,
   sampleVideoGazeMetrics,
   saveBaseline,
+  TEST_CALIBRATION_TTL_MS,
 } from "../utils/proctor";
 import ScreenCalibrator from "../components/ScreenCalibrator";
 
@@ -78,6 +79,7 @@ export default function Lobby() {
   const [level, setLevel] = useState(0);
   const [baselinePhoto, setBaselinePhoto] = useState("");
   const [calibCenter, setCalibCenter] = useState(() => getSavedBaseline());
+  const [sessionCalibrated, setSessionCalibrated] = useState(false);
   const [calibOpen, setCalibOpen] = useState(false);
   const [agree, setAgree] = useState(false);
   const [capturingPhoto, setCapturingPhoto] = useState(false);
@@ -243,7 +245,13 @@ export default function Lobby() {
     const sh = typeof window !== "undefined" ? window.screen?.height || window.innerHeight : 0;
     if (calibCenter?.screenMeta?.width && sw && Math.abs(calibCenter.screenMeta.width - sw) > 40) return false;
     if (calibCenter?.screenMeta?.height && sh && Math.abs(calibCenter.screenMeta.height - sh) > 40) return false;
-    return true;
+    if (sessionCalibrated) return true;
+    // Test Mode reuses calibration for up to 2 hours; real company interviews always require a fresh calibration.
+    if (isTest && calibCenter?.calibratedAt) {
+      const age = Date.now() - calibCenter.calibratedAt;
+      return age >= 0 && age < TEST_CALIBRATION_TTL_MS;
+    }
+    return false;
   }
 
   async function downloadSebConfig() {
@@ -649,7 +657,10 @@ export default function Lobby() {
         open={calibOpen}
         videoEl={videoRef.current}
         onClose={() => setCalibOpen(false)}
-        onSaved={(next) => setCalibCenter(next)}
+        onSaved={(next) => {
+          setCalibCenter(next);
+          setSessionCalibrated(true);
+        }}
       />
     </div>
   );

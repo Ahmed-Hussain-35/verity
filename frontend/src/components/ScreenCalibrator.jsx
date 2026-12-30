@@ -168,6 +168,7 @@ export default function ScreenCalibrator({ open, videoEl, onClose, onSaved }) {
         irisX: center.irisX,
         irisY: center.irisY,
         irisCornerY: center.irisCornerY,
+        calibratedAt: Date.now(),
         bounds,
         screenMeta: { width: screenW, height: screenH, dpr },
       };

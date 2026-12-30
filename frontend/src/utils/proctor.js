@@ -10,6 +10,7 @@ const LOCAL_OBJECT_MODEL_URL = "/models/efficientdet_lite0.tflite";
 const CDN_OBJECT_MODEL_URL =
   "https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/float16/1/efficientdet_lite0.tflite";
 const BASELINE_KEY = "verity_gaze_baseline";
+export const TEST_CALIBRATION_TTL_MS = 2 * 60 * 60 * 1000;
 const VIRTUAL_CAM_RE =
   /\b(obs|snap\s?camera|manycam|camtwist|youcam|xsplit|iriun|droidcam|virtual\s?cam|epoccam)\b/i;
 
@@ -65,12 +66,14 @@ export function getSavedBaseline() {
       return null;
     }
     const irisCornerY = Number.isFinite(Number(parsed?.irisCornerY)) ? Number(parsed.irisCornerY) : 0;
+    const calibratedAt = Number(parsed?.calibratedAt) || 0;
     return {
       yaw,
       pitch,
       irisX,
       irisY,
       irisCornerY,
+      calibratedAt,
       bounds: sanitizeBounds(parsed.bounds),
       screenMeta: parsed.screenMeta || null,
     };
@@ -87,6 +90,7 @@ export function saveBaseline(baseline) {
       irisX: Number(baseline.irisX) || 0.5,
       irisY: Number(baseline.irisY) || 0.5,
       irisCornerY: Number(baseline.irisCornerY) || 0,
+      calibratedAt: Number(baseline.calibratedAt) || 0,
       bounds: sanitizeBounds(baseline.bounds),
       screenMeta: baseline.screenMeta || {
         width: window.screen?.width || window.innerWidth,
@@ -774,6 +778,7 @@ export async function startProctoring({
             irisX: calibSamples.reduce((s, x) => s + x.irisX, 0) / calibSamples.length,
             irisY: calibSamples.reduce((s, x) => s + x.irisY, 0) / calibSamples.length,
             irisCornerY: calibSamples.reduce((s, x) => s + (x.irisCornerY || 0), 0) / calibSamples.length,
+            calibratedAt: prior?.calibratedAt || 0,
             bounds: prior?.bounds,
             screenMeta: prior?.screenMeta,
           };
