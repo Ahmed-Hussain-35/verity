@@ -349,6 +349,7 @@ export default function Lobby() {
 
   const sebSatisfied = !(meta.sebRequired && !meta.sebDetected);
   const canStart = agree && !busy && devices === "ok" && Boolean(baselinePhoto) && calibrated && sebSatisfied;
+  const step1Done = agree && devices === "ok" && sebSatisfied;
   const micNorm = Math.min(1, level / 75).toFixed(2);
   const screenDims = calibCenter?.screenMeta?.width
     ? `${calibCenter.screenMeta.width}×${calibCenter.screenMeta.height}`
@@ -356,60 +357,28 @@ export default function Lobby() {
     ? `${window.screen?.width || window.innerWidth}×${window.screen?.height || window.innerHeight}`
     : "";
 
-  const step1Done = agree && devices === "ok" && sebSatisfied;
-  const step2Done = step1Done && Boolean(baselinePhoto);
-  const step3Done = step2Done && calibrated;
-  const wizardSteps = [
-    { id: 1, label: "Consent", done: step1Done, unlocked: true },
-    { id: 2, label: "ID Photo", done: step2Done, unlocked: step1Done },
-    { id: 3, label: "Calibrate", done: step3Done, unlocked: step2Done },
-    { id: 4, label: "Launch", done: false, unlocked: step3Done },
-  ];
-
   const renderWizardHeader = () => (
     <div className="lobby-wizard-head">
+      <div className="lobby-step-meta">
+        <span>{isTest ? "Test Bench" : meta.subtitle || "Interview Setup"}</span>
+        <span style={{ fontVariantNumeric: "tabular-nums" }}>Step {step} of 4</span>
+      </div>
+      <div className="lobby-progress-segments" aria-hidden="true">
+        {[1, 2, 3, 4].map((n) => (
+          <div
+            key={n}
+            className={`lobby-progress-seg ${n < step ? "done" : n === step ? "active" : ""}`}
+          />
+        ))}
+      </div>
       <div>
-        <div className="row" style={{ justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
-          <span className="kicker" style={{ margin: 0 }}>
-            {isTest ? "Proctoring Test Bench" : "Interview Setup"} · Step {step} of 4
-          </span>
-          {meta.mode && <span className="tag" style={{ textTransform: "capitalize" }}>{meta.mode}</span>}
-        </div>
-        <h2 style={{ margin: "0 0 4px", fontSize: "1.32rem" }}>{meta.title}</h2>
-        <div className="row" style={{ alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-          <span className="muted small" style={{ margin: 0 }}>{meta.subtitle}</span>
+        <h2 style={{ margin: "2px 0 4px", fontSize: "1.26rem" }}>{meta.title}</h2>
+        <div className="row" style={{ alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+          {meta.mode && <span className="cw-skill-chip" style={{ textTransform: "capitalize" }}>{meta.mode}</span>}
           {meta.rounds?.map((r) => (
-            <span className="tag" key={r}>{ROUND_LABEL[r] || r}</span>
+            <span className="cw-skill-chip" key={r}>{ROUND_LABEL[r] || r}</span>
           ))}
         </div>
-      </div>
-
-      <div className="lobby-progress-track" aria-hidden="true">
-        <div className="lobby-progress-fill" style={{ width: `${step * 25}%` }} />
-      </div>
-
-      <div className="lobby-stepper" role="tablist" aria-label="Setup steps">
-        {wizardSteps.map((s) => (
-          <button
-            key={s.id}
-            type="button"
-            role="tab"
-            aria-selected={step === s.id}
-            disabled={!s.unlocked}
-            onClick={() => {
-              if (s.unlocked) {
-                setError("");
-                setStep(s.id);
-              }
-            }}
-            className={`lobby-step-pill ${step === s.id ? "active" : s.done ? "done" : ""} ${
-              s.unlocked ? "clickable" : ""
-            }`}
-          >
-            <span className="lobby-step-num">{s.done && step !== s.id ? "✓" : s.id}</span>
-            <span>{s.label}</span>
-          </button>
-        ))}
       </div>
     </div>
   );
@@ -551,16 +520,16 @@ export default function Lobby() {
 
                 <div className="lobby-step-actions" style={{ marginTop: 0 }}>
                   <button type="button" className="btn ghost" onClick={() => setStep(1)}>
-                    ← Back
+                    Back
                   </button>
                   {!baselinePhoto ? (
                     <button
                       type="button"
-                      className={`btn ${faceGuide.ready ? "preflight-cta-ready" : ""}`}
+                      className="btn"
                       disabled={devices !== "ok" || capturingPhoto || !faceGuide.ready}
                       onClick={capturePhoto}
                     >
-                      {capturingPhoto ? "Capturing..." : "Capture ID Photo →"}
+                      {capturingPhoto ? "Capturing..." : "Capture photo"}
                     </button>
                   ) : (
                     <>
@@ -577,14 +546,14 @@ export default function Lobby() {
                       </button>
                       <button
                         type="button"
-                        className="btn preflight-cta-ready"
+                        className="btn"
                         onClick={() => {
                           setError("");
                           setStep(3);
                           if (!calibrated) setCalibOpen(true);
                         }}
                       >
-                        Next: Calibrate →
+                        Continue
                       </button>
                     </>
                   )}
@@ -675,7 +644,7 @@ export default function Lobby() {
                 )}
                 <button
                   type="button"
-                  className={`btn lobby-start-btn ${step1Done ? "preflight-cta-ready" : ""}`}
+                  className="btn lobby-start-btn"
                   disabled={!step1Done}
                   onClick={() => {
                     setError("");
@@ -683,12 +652,12 @@ export default function Lobby() {
                   }}
                 >
                   {!sebSatisfied
-                    ? "Open in Safe Exam Browser First"
+                    ? "Open in Safe Exam Browser first"
                     : devices !== "ok"
-                    ? "Allow Camera & Mic to Continue"
+                    ? "Allow camera and mic to continue"
                     : !agree
-                    ? "Accept Consent to Continue"
-                    : "Next: Capture ID Photo →"}
+                    ? "Accept consent to continue"
+                    : "Continue to ID verification"}
                 </button>
               </div>
             </div>
@@ -720,16 +689,16 @@ export default function Lobby() {
 
               <div className="lobby-step-actions">
                 <button type="button" className="btn ghost" onClick={() => setStep(2)}>
-                  ← Back
+                  Back
                 </button>
                 {!calibrated ? (
                   <button
                     type="button"
-                    className="btn lobby-start-btn preflight-cta-ready"
+                    className="btn lobby-start-btn"
                     disabled={devices !== "ok"}
                     onClick={() => setCalibOpen(true)}
                   >
-                    Start 6-Second Calibration →
+                    Start 6-second calibration
                   </button>
                 ) : (
                   <>
@@ -743,13 +712,13 @@ export default function Lobby() {
                     </button>
                     <button
                       type="button"
-                      className="btn lobby-start-btn preflight-cta-ready"
+                      className="btn lobby-start-btn"
                       onClick={() => {
                         setError("");
                         setStep(4);
                       }}
                     >
-                      Next: Final Check →
+                      Continue
                     </button>
                   </>
                 )}
@@ -761,42 +730,42 @@ export default function Lobby() {
             <div className="lobby-focus-modal" role="dialog" aria-modal="true" aria-label="Step 4: Ready to Launch">
               {renderWizardHeader()}
 
-              <div className="lobby-launch-list">
-                <div className="lobby-launch-item">
+              <div>
+                <div className="lobby-launch-row">
                   <span>Camera &amp; Microphone</span>
-                  <span>✓ Live &amp; Ready</span>
+                  <span className="lobby-launch-badge">Ready</span>
                 </div>
-                <div className="lobby-launch-item">
+                <div className="lobby-launch-row">
                   <span>Proctoring Consent</span>
-                  <span>✓ Accepted</span>
+                  <span className="lobby-launch-badge">Accepted</span>
                 </div>
-                <div className="lobby-launch-item">
+                <div className="lobby-launch-row">
                   <span>Centered ID Portrait</span>
-                  <span>✓ Verified</span>
+                  <span className="lobby-launch-badge">Verified</span>
                 </div>
-                <div className="lobby-launch-item">
+                <div className="lobby-launch-row">
                   <span>Eyeball &amp; {screenDims || "Display"} Calibration</span>
-                  <span>✓ Locked</span>
+                  <span className="lobby-launch-badge">Locked</span>
                 </div>
               </div>
 
               <p className="muted small" style={{ margin: 0 }}>
-                Clicking Start enters fullscreen and asks you to share your <strong>Entire Screen</strong>.
+                Starting enters fullscreen and prompts you to share your <strong>Entire Screen</strong>.
               </p>
 
               {error && <div className="error" style={{ margin: 0 }}>{error}</div>}
 
               <div className="lobby-step-actions">
                 <button type="button" className="btn ghost" disabled={busy} onClick={() => setStep(3)}>
-                  ← Back
+                  Back
                 </button>
                 <button
                   type="button"
-                  className={`btn lobby-start-btn ${canStart ? "preflight-cta-ready" : ""}`}
+                  className="btn lobby-start-btn"
                   disabled={!canStart}
                   onClick={start}
                 >
-                  {busy ? "Preparing interview..." : "Confirm & Start Interview →"}
+                  {busy ? "Preparing interview..." : "Start interview"}
                 </button>
               </div>
             </div>
