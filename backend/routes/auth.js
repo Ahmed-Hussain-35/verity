@@ -40,6 +40,44 @@ const meWriteLimit = rateLimit({
 });
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+const SOCIAL_PREFIX = {
+  github: "https://github.com/",
+  linkedin: "https://www.linkedin.com/in/",
+  leetcode: "https://leetcode.com/u/",
+  x: "https://x.com/",
+};
+
+function normalizeSocialLink(kind, raw) {
+  const s = String(raw || "").trim().slice(0, 200);
+  if (!s) return "";
+  if (/^(javascript|data|vbscript|file):/i.test(s)) return "";
+  let url = s;
+  if (!/^https?:\/\//i.test(url)) {
+    const clean = url.replace(/^@+/, "").replace(/^\/+/, "");
+    if (!clean) return "";
+    if (
+      (kind === "github" && /^(www\.)?github\.com\//i.test(clean)) ||
+      (kind === "linkedin" && /^(www\.)?linkedin\.com\//i.test(clean)) ||
+      (kind === "leetcode" && /^(www\.)?leetcode\.com\//i.test(clean)) ||
+      (kind === "x" && /^(www\.)?(x|twitter)\.com\//i.test(clean)) ||
+      kind === "portfolio"
+    ) {
+      url = `https://${clean}`;
+    } else if (SOCIAL_PREFIX[kind]) {
+      url = `${SOCIAL_PREFIX[kind]}${clean}`;
+    } else {
+      url = `https://${clean}`;
+    }
+  }
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return "";
+    return parsed.toString();
+  } catch {
+    return "";
+  }
+}
+
 const sign = (u) =>
   jwt.sign(
     { id: u._id, role: u.role, name: u.name, tv: u.tokenVersion ?? 0 },
@@ -66,6 +104,8 @@ const publicUser = (u) => ({
     links: {
       github: u.profile?.links?.github || "",
       linkedin: u.profile?.links?.linkedin || "",
+      leetcode: u.profile?.links?.leetcode || "",
+      x: u.profile?.links?.x || "",
       portfolio: u.profile?.links?.portfolio || "",
     },
     savedResumeName: u.profile?.savedResume?.name || "",
@@ -293,9 +333,11 @@ router.patch("/me", requireAuth, meWriteLimit, async (req, res) => {
     }
     if (p.links) {
       if (!user.profile.links) user.profile.links = {};
-      if (p.links.github !== undefined) user.profile.links.github = String(p.links.github).trim().slice(0, 200);
-      if (p.links.linkedin !== undefined) user.profile.links.linkedin = String(p.links.linkedin).trim().slice(0, 200);
-      if (p.links.portfolio !== undefined) user.profile.links.portfolio = String(p.links.portfolio).trim().slice(0, 200);
+      if (p.links.github !== undefined) user.profile.links.github = normalizeSocialLink("github", p.links.github);
+      if (p.links.linkedin !== undefined) user.profile.links.linkedin = normalizeSocialLink("linkedin", p.links.linkedin);
+      if (p.links.leetcode !== undefined) user.profile.links.leetcode = normalizeSocialLink("leetcode", p.links.leetcode);
+      if (p.links.x !== undefined) user.profile.links.x = normalizeSocialLink("x", p.links.x);
+      if (p.links.portfolio !== undefined) user.profile.links.portfolio = normalizeSocialLink("portfolio", p.links.portfolio);
     }
 
     await user.save();

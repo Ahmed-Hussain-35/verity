@@ -3772,4 +3772,15 @@ a, button { touch-action: manipulation; }
   align-items: center;
   gap: 10px;
 }
+.social-icon-box {
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  background: #f4f4f5;
+  border: 1px solid rgba(9, 9, 11, 0.08);
+  color: var(--text);
+  flex-shrink: 0;
+}
 

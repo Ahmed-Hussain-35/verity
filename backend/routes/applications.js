@@ -637,7 +637,7 @@ router.get("/review/:id", requireRole("recruiter"), async (req, res) => {
     const app = await Application.findById(req.params.id)
       .select("-resumeText")
       .populate("job")
-      .populate("candidate", "name email")
+      .populate("candidate", "name email profile.headline profile.location profile.links")
       .populate("interview")
       .lean();
     if (!app || !isJobManager(app.job, req.user.id))
@@ -718,7 +718,7 @@ router.patch("/review/:id", requireRole("recruiter"), async (req, res) => {
   try {
     const app = await Application.findById(req.params.id)
       .populate("job")
-      .populate("candidate", "name email");
+      .populate("candidate", "name email profile.headline profile.location profile.links");
     if (!app || !isJobManager(app.job, req.user.id))
       return res.status(404).json({ error: "Application not found" });
 
@@ -826,7 +826,7 @@ router.post("/review/:id/email", requireRole("recruiter"), emailLimit, async (re
   try {
     const app = await Application.findById(req.params.id)
       .populate("job")
-      .populate("candidate", "name email");
+      .populate("candidate", "name email profile.headline profile.location profile.links");
     if (!app || !isJobManager(app.job, req.user.id))
       return res.status(404).json({ error: "Application not found" });
 

@@ -28,6 +28,7 @@ const VERDICT_CLS = {
   Incomplete: "warn",
 };
 
+const safeHref = (u) => (typeof u === "string" && /^https?:\/\//i.test(u.trim()) ? u.trim() : "");
 const avg = (arr) => (arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : 0);
 const scoreOf = (q) =>
   ((q.scores?.correctness || 0) + (q.scores?.clarity || 0) + (q.scores?.depth || 0)) / 3;
@@ -325,6 +326,7 @@ export default function ApplicantDetail() {
   const st = STATUS_META[app.status] || { label: app.status, cls: "" };
   const candidateEmail = app.candidate?.email || app.extracted?.email || "";
   const candidatePhone = app.extracted?.phone || "";
+  const candidateLinks = app.candidate?.profile?.links || {};
   const iv = app.interview;
   const ivSum = app.interviewSummary;
   const answered = (iv?.questions || []).filter((q) => q.transcript && q.transcript !== "__scoring__");
@@ -443,6 +445,20 @@ export default function ApplicantDetail() {
               Call {candidatePhone}
             </a>
           )}
+          {[
+            { key: "linkedin", label: "LinkedIn" },
+            { key: "github", label: "GitHub" },
+            { key: "leetcode", label: "LeetCode" },
+            { key: "portfolio", label: "Portfolio" },
+            { key: "x", label: "X" },
+          ].map((item) => {
+            const href = safeHref(candidateLinks[item.key]);
+            return href ? (
+              <a key={item.key} className="btn ghost small-btn" href={href} target="_blank" rel="noreferrer">
+                {item.label}
+              </a>
+            ) : null;
+          })}
           <button type="button" className="btn ghost small-btn" onClick={() => setTab("contact")}>
             Email / Contact
           </button>

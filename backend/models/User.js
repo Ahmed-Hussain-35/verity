@@ -27,6 +27,8 @@ const userSchema = new mongoose.Schema(
       links: {
         github: { type: String, default: "", trim: true },
         linkedin: { type: String, default: "", trim: true },
+        leetcode: { type: String, default: "", trim: true },
+        x: { type: String, default: "", trim: true },
         portfolio: { type: String, default: "", trim: true },
       },
       savedResume: {

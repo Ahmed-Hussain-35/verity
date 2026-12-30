@@ -5,6 +5,70 @@ import { useAuth } from "../AuthContext";
 import { useUI } from "../UIContext";
 import Topbar from "../components/Topbar";
 
+const safeHref = (u) => (typeof u === "string" && /^https?:\/\//i.test(u.trim()) ? u.trim() : "");
+
+const SOCIAL_ACCOUNTS = [
+  {
+    key: "linkedin",
+    label: "LinkedIn",
+    placeholder: "Username or full URL (e.g. ahmed-hussain)",
+    roles: ["candidate", "recruiter"],
+    icon: (
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+        <path d="M19 3a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h14m-.5 15.5v-5.3a3.26 3.26 0 0 0-3.26-3.26c-.85 0-1.84.52-2.28 1.3v-1.11h-2.79v8.37h2.79v-4.93c0-.77.62-1.4 1.39-1.4a1.4 1.4 0 0 1 1.4 1.4v4.93h2.75M6.88 8.56a1.68 1.68 0 0 0 1.68-1.68c0-.93-.75-1.69-1.68-1.69a1.69 1.69 0 0 0-1.69 1.69c0 .93.76 1.68 1.69 1.68m1.39 9.94v-8.37H5.5v8.37h2.77z" />
+      </svg>
+    ),
+  },
+  {
+    key: "github",
+    label: "GitHub",
+    placeholder: "GitHub username or URL (e.g. Ahmed-Hussain-35)",
+    roles: ["candidate"],
+    icon: (
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+        <path d="M12 2A10 10 0 0 0 2 12c0 4.42 2.87 8.17 6.84 9.5c.5.08.66-.23.66-.5v-1.69c-2.77.6-3.36-1.34-3.36-1.34c-.46-1.16-1.11-1.47-1.11-1.47c-.91-.62.07-.6.07-.6c1 .07 1.53 1.03 1.53 1.03c.87 1.52 2.34 1.07 2.91.83c.09-.65.35-1.09.63-1.34c-2.22-.25-4.55-1.11-4.55-4.92c0-1.11.38-2 1.03-2.71c-.1-.25-.45-1.29.1-2.64c0 0 .84-.27 2.75 1.02c.79-.22 1.65-.33 2.5-.33c.85 0 1.71.11 2.5.33c1.91-1.29 2.75-1.02 2.75-1.02c.55 1.35.2 2.39.1 2.64c.65.71 1.03 1.6 1.03 2.71c0 3.82-2.34 4.66-4.57 4.91c.36.31.69.92.69 1.85V21c0 .27.16.59.67.5C19.14 20.16 22 16.42 22 12A10 10 0 0 0 12 2z" />
+      </svg>
+    ),
+  },
+  {
+    key: "leetcode",
+    label: "LeetCode",
+    placeholder: "LeetCode username or URL",
+    roles: ["candidate"],
+    icon: (
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <polyline points="16 18 22 12 16 6" />
+        <polyline points="8 6 2 12 8 18" />
+      </svg>
+    ),
+  },
+  {
+    key: "x",
+    label: "X (Twitter)",
+    placeholder: "@handle or https://x.com/handle",
+    roles: ["candidate", "recruiter"],
+    icon: (
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+        <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" />
+      </svg>
+    ),
+  },
+  {
+    key: "portfolio",
+    label: "Portfolio / Website",
+    labelRecruiter: "Company website",
+    placeholder: "https://yourdomain.com",
+    roles: ["candidate", "recruiter"],
+    icon: (
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <circle cx="12" cy="12" r="10" />
+        <line x1="2" y1="12" x2="22" y2="12" />
+        <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" />
+      </svg>
+    ),
+  },
+];
+
 export default function Profile() {
   const { user, setUser, refreshUser, logout } = useAuth();
   const { confirm, promptModal, toast } = useUI();
@@ -25,8 +89,13 @@ export default function Profile() {
     skills: "",
     github: "",
     linkedin: "",
+    leetcode: "",
+    x: "",
     portfolio: "",
   });
+  const [connectingKey, setConnectingKey] = useState("");
+  const [connectVal, setConnectVal] = useState("");
+  const [connectBusy, setConnectBusy] = useState(false);
   const [busy, setBusy] = useState(false);
   const [pw, setPw] = useState({ currentPassword: "", newPassword: "" });
   const [pwBusy, setPwBusy] = useState(false);
@@ -55,6 +124,8 @@ export default function Profile() {
       skills: (p.skills || []).join(", "),
       github: p.links?.github || "",
       linkedin: p.links?.linkedin || "",
+      leetcode: p.links?.leetcode || "",
+      x: p.links?.x || "",
       portfolio: p.links?.portfolio || "",
     });
   }, [user]);
@@ -87,6 +158,8 @@ export default function Profile() {
             links: {
               github: form.github,
               linkedin: form.linkedin,
+              leetcode: form.leetcode,
+              x: form.x,
               portfolio: form.portfolio,
             },
           },
@@ -99,6 +172,24 @@ export default function Profile() {
       toast(err.message, "error");
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function saveSocialLink(key, rawValue) {
+    setConnectBusy(true);
+    try {
+      const res = await api("/api/auth/me", {
+        method: "PATCH",
+        body: { profile: { links: { [key]: rawValue } } },
+      });
+      setUser(res.user);
+      setConnectingKey("");
+      setConnectVal("");
+      toast(rawValue ? "Profile link connected" : "Profile link disconnected", "ok");
+    } catch (err) {
+      toast(err.message, "error");
+    } finally {
+      setConnectBusy(false);
     }
   }
 
@@ -328,39 +419,113 @@ export default function Profile() {
             </>
           )}
 
-          <div className="card glass-card">
-            <div className="round-title" style={{ marginTop: 0 }}>Social Links</div>
-            <div className="social-grid two-by-two">
-              <div className="stat-box">
-                <div className="muted small">Email</div>
-                <span className="small">{user?.email}</span>
+          <div className="card glass-card stack" style={{ gap: 14 }}>
+            <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
+              <div>
+                <div className="round-title" style={{ margin: 0 }}>Connected Accounts &amp; Links</div>
+                <p className="muted small" style={{ margin: "2px 0 0" }}>
+                  {user?.role === "recruiter"
+                    ? "Link your LinkedIn, X, and company website so candidates recognize your team."
+                    : "Connect LinkedIn, GitHub, LeetCode, and your portfolio so recruiters can review your work in 1 click."}
+                </p>
               </div>
-              <div className="stat-box">
-                <div className="muted small">LinkedIn</div>
-                {p.links?.linkedin ? (
-                  <a href={p.links.linkedin} target="_blank" rel="noreferrer">View profile →</a>
-                ) : (
-                  <span className="muted small">Not connected</span>
-                )}
-              </div>
-              {user?.role === "candidate" && (
-                <div className="stat-box">
-                  <div className="muted small">GitHub</div>
-                  {p.links?.github ? (
-                    <a href={p.links.github} target="_blank" rel="noreferrer">View profile →</a>
-                  ) : (
-                    <span className="muted small">Not connected</span>
-                  )}
-                </div>
-              )}
-              <div className="stat-box">
-                <div className="muted small">{user?.role === "recruiter" ? "Company website" : "Portfolio"}</div>
-                {p.links?.portfolio ? (
-                  <a href={p.links.portfolio} target="_blank" rel="noreferrer">Visit link →</a>
-                ) : (
-                  <span className="muted small">Not connected</span>
-                )}
-              </div>
+              <span className="muted small" style={{ fontVariantNumeric: "tabular-nums" }}>{user?.email}</span>
+            </div>
+
+            <div className="cw-list-box">
+              {SOCIAL_ACCOUNTS.filter((acc) => acc.roles.includes(user?.role || "candidate")).map((acc) => {
+                const rawUrl = p.links?.[acc.key] || "";
+                const href = safeHref(rawUrl);
+                const label = user?.role === "recruiter" && acc.labelRecruiter ? acc.labelRecruiter : acc.label;
+                const isEditingThis = connectingKey === acc.key;
+                const displayHandle = href
+                  ? href.replace(/^https?:\/\/(www\.)?/i, "").replace(/\/$/, "")
+                  : "";
+                return (
+                  <div className="cw-list-row" key={acc.key} style={{ gap: 12 }}>
+                    <div className="row" style={{ alignItems: "center", gap: 12, flex: 1, minWidth: 210 }}>
+                      <div className="social-icon-box" aria-hidden="true">{acc.icon}</div>
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ fontWeight: 600, fontSize: "0.92rem" }}>{label}</div>
+                        <div className="muted small" style={{ margin: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: 320 }}>
+                          {href ? displayHandle : "Not connected"}
+                        </div>
+                      </div>
+                    </div>
+
+                    {isEditingThis ? (
+                      <form
+                        className="row"
+                        style={{ gap: 8, flex: 1, minWidth: 260, justifyContent: "flex-end" }}
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          saveSocialLink(acc.key, connectVal);
+                        }}
+                      >
+                        <input
+                          style={{ margin: 0, flex: 1, minWidth: 180 }}
+                          placeholder={acc.placeholder}
+                          value={connectVal}
+                          onChange={(e) => setConnectVal(e.target.value)}
+                          autoFocus
+                        />
+                        <button type="submit" className="btn small-btn" disabled={connectBusy}>
+                          {connectBusy ? "Saving..." : "Save"}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn ghost small-btn"
+                          onClick={() => {
+                            setConnectingKey("");
+                            setConnectVal("");
+                          }}
+                        >
+                          Cancel
+                        </button>
+                      </form>
+                    ) : (
+                      <div className="actions" style={{ margin: 0 }}>
+                        {href ? (
+                          <>
+                            <a className="btn ghost small-btn" href={href} target="_blank" rel="noreferrer">
+                              Open profile
+                            </a>
+                            <button
+                              type="button"
+                              className="btn ghost small-btn"
+                              onClick={() => {
+                                setConnectingKey(acc.key);
+                                setConnectVal(rawUrl);
+                              }}
+                            >
+                              Edit
+                            </button>
+                            <button
+                              type="button"
+                              className="btn danger small-btn"
+                              disabled={connectBusy}
+                              onClick={() => saveSocialLink(acc.key, "")}
+                            >
+                              Disconnect
+                            </button>
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            className="btn small-btn"
+                            onClick={() => {
+                              setConnectingKey(acc.key);
+                              setConnectVal("");
+                            }}
+                          >
+                            Connect {label}
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           </div>
 
@@ -463,16 +628,20 @@ export default function Profile() {
           <textarea rows={3} placeholder="Short bio..." value={form.bio} onChange={set("bio")} />
 
           <div className="two-col">
-            <input placeholder="LinkedIn URL" value={form.linkedin} onChange={set("linkedin")} />
+            <input placeholder="LinkedIn username or URL" value={form.linkedin} onChange={set("linkedin")} />
             <input
-              placeholder={user?.role === "recruiter" ? "Company website URL" : "GitHub URL"}
+              placeholder={user?.role === "recruiter" ? "Company website URL" : "GitHub username or URL"}
               value={user?.role === "recruiter" ? form.portfolio : form.github}
               onChange={set(user?.role === "recruiter" ? "portfolio" : "github")}
             />
           </div>
-          {user?.role === "candidate" && (
-            <input placeholder="Portfolio / website URL" value={form.portfolio} onChange={set("portfolio")} />
-          )}
+          {user?.role === "candidate" ? (
+            <div className="two-col">
+              <input placeholder="LeetCode username or URL" value={form.leetcode} onChange={set("leetcode")} />
+              <input placeholder="Portfolio / website URL" value={form.portfolio} onChange={set("portfolio")} />
+            </div>
+          ) : null}
+          <input placeholder="X (Twitter) handle or URL" value={form.x} onChange={set("x")} />
 
           <div>
             <button className="btn" disabled={busy}>
