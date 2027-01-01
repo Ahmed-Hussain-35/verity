@@ -71,6 +71,15 @@ export function AuthProvider({ children }) {
     [saveSession]
   );
 
+  const completeSebHandoff = useCallback(
+    async (code) => {
+      const data = await api("/api/auth/seb-exchange", { method: "POST", body: { code } });
+      saveSession(data);
+      return data;
+    },
+    [saveSession]
+  );
+
   const logout = useCallback(() => {
     if (localStorage.getItem("verity_token")) {
       api("/api/auth/logout", { method: "POST" }).catch(() => {});
@@ -86,7 +95,7 @@ export function AuthProvider({ children }) {
   }, []);
 
   return (
-    <AuthContext.Provider value={{ user, setUser, refreshUser, loading, authenticate, googleLogin, completeOAuth, logout }}>
+    <AuthContext.Provider value={{ user, setUser, refreshUser, loading, authenticate, googleLogin, completeOAuth, completeSebHandoff, logout }}>
       {children}
     </AuthContext.Provider>
   );

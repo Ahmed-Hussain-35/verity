@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import jwt from "jsonwebtoken";
 import mongoose from "mongoose";
 import multer from "multer";
 import { fileToText, parseJobDescription } from "../services/resume.js";
@@ -7,7 +8,7 @@ import Job from "../models/Job.js";
 import Application from "../models/Application.js";
 import Interview from "../models/Interview.js";
 import User from "../models/User.js";
-import { requireAuth, requireRole } from "../middleware/auth.js";
+import { getJwtSecret, requireAuth, requireRole } from "../middleware/auth.js";
 import { rateLimit } from "../middleware/rateLimit.js";
 import { consumeDailyAiQuota, safeErrorMessage } from "../utils/security.js";
 import { isEmailConfigured } from "../services/email.js";
@@ -105,6 +106,50 @@ const jobWriteLimit = rateLimit({
   max: 25,
   message: "Too many job changes. Please wait a few minutes.",
 });
+const sebLaunchLimit = rateLimit({
+  windowMs: 10 * 60 * 1000,
+  max: 30,
+  message: "Too many SEB launch requests. Please wait a moment.",
+});
+
+async function buildCandidateSebPayload({ job, userId, applicationId, req }) {
+  const frontendBase = (process.env.FRONTEND_URL || req.headers.origin || "http://localhost:5173")
+    .split(",")[0]
+    .trim()
+    .replace(/\/+$/, "");
+  let nextPath = `/jobs/${job._id}`;
+
+  const appId = String(applicationId || "").trim();
+  if (appId && mongoose.Types.ObjectId.isValid(appId)) {
+    const app = await Application.findOne({ _id: appId, candidate: userId, job: job._id }).select("_id").lean();
+    if (app) {
+      nextPath = `/lobby/${app._id}`;
+    }
+  }
+
+  const handoffToken = jwt.sign(
+    {
+      typ: "seb_handoff",
+      userId: String(userId),
+      next: nextPath,
+      jti: crypto.randomBytes(12).toString("hex"),
+    },
+    getJwtSecret(),
+    { algorithm: "HS256", expiresIn: "10m" }
+  );
+  const startUrl = `${frontendBase}/seb-handoff?code=${encodeURIComponent(handoffToken)}`;
+  const xml = buildSebConfigXml({ startUrl, examKey: job.sebConfigSalt || String(job._id) });
+  const slug = (job.title || "interview").toLowerCase().replace(/[^a-z0-9]+/g, "-");
+  return { xml, slug };
+}
+
+function sendSebFile(res, { xml, slug }) {
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("Cache-Control", "no-store");
+  res.setHeader("Content-Type", "application/seb; charset=utf-8");
+  res.setHeader("Content-Disposition", `attachment; filename="verity-${slug}.seb"`);
+  res.send(xml);
+}
 
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -160,6 +205,32 @@ router.get("/public/:idOrCode", async (req, res) => {
     res.json(job);
   } catch {
     res.status(400).json({ error: "Invalid job link or code" });
+  }
+});
+
+// Signed 1-click sebs:// config fetch invoked directly by the Safe Exam Browser desktop client
+router.get("/:id/seb-launch", sebLaunchLimit, async (req, res) => {
+  try {
+    const token = String(req.query.t || "");
+    if (!token) return res.status(401).json({ error: "Missing SEB launch ticket" });
+    const decoded = jwt.verify(token, getJwtSecret(), { algorithms: ["HS256"] });
+    if (decoded?.typ !== "seb_launch" || String(decoded.jobId) !== String(req.params.id)) {
+      return res.status(401).json({ error: "Invalid SEB launch ticket" });
+    }
+    const job = await Job.findById(req.params.id).select("title status deadline sebRequired sebConfigSalt").lean();
+    if (!job || job.status !== "open") return res.status(404).json({ error: "Job not found or closed" });
+    if (job.deadline && new Date(job.deadline) < new Date()) {
+      return res.status(410).json({ error: "The application deadline for this job has passed" });
+    }
+    const payload = await buildCandidateSebPayload({
+      job,
+      userId: decoded.userId,
+      applicationId: decoded.applicationId,
+      req,
+    });
+    sendSebFile(res, payload);
+  } catch {
+    res.status(401).json({ error: "SEB launch ticket expired or invalid. Generate a new link from Verity." });
   }
 });
 
@@ -239,34 +310,51 @@ router.get("/mine", requireRole("recruiter"), async (req, res) => {
   );
 });
 
-router.get("/:id/seb-config", async (req, res) => {
+router.post("/:id/seb-ticket", sebLaunchLimit, requireRole("candidate"), async (req, res) => {
+  try {
+    const job = await Job.findById(req.params.id).select("title status deadline sebRequired").lean();
+    if (!job || job.status !== "open") return res.status(404).json({ error: "Job not found or closed" });
+    if (job.deadline && new Date(job.deadline) < new Date()) {
+      return res.status(410).json({ error: "The application deadline for this job has passed" });
+    }
+    const appId = String(req.body?.applicationId || "").trim();
+    const launchToken = jwt.sign(
+      {
+        typ: "seb_launch",
+        jobId: String(job._id),
+        userId: String(req.user.id),
+        applicationId: appId,
+      },
+      getJwtSecret(),
+      { algorithm: "HS256", expiresIn: "10m" }
+    );
+    const backendBase = (process.env.BACKEND_URL || `${req.protocol}://${req.get("host")}`)
+      .split(",")[0]
+      .trim()
+      .replace(/\/+$/, "");
+    const launchUrl = `${backendBase
+      .replace(/^https:\/\//i, "sebs://")
+      .replace(/^http:\/\//i, "seb://")}/api/jobs/${job._id}/seb-launch?t=${encodeURIComponent(launchToken)}`;
+    res.json({ launchUrl });
+  } catch {
+    res.status(400).json({ error: "Invalid job id" });
+  }
+});
+
+router.get("/:id/seb-config", sebLaunchLimit, async (req, res) => {
   try {
     const job = await Job.findById(req.params.id).select("title status deadline sebRequired sebConfigSalt").lean();
     if (!job || job.status !== "open") return res.status(404).json({ error: "Job not found or closed" });
     if (job.deadline && new Date(job.deadline) < new Date()) {
       return res.status(410).json({ error: "The application deadline for this job has passed" });
     }
-
-    const frontendBase = (process.env.FRONTEND_URL || req.headers.origin || "http://localhost:5173")
-      .split(",")[0]
-      .trim()
-      .replace(/\/+$/, "");
-    let startUrl = `${frontendBase}/jobs/${job._id}`;
-
-    const appId = String(req.query.applicationId || "").trim();
-    if (appId && mongoose.Types.ObjectId.isValid(appId)) {
-      const app = await Application.findOne({ _id: appId, candidate: req.user.id, job: job._id }).select("_id").lean();
-      if (app) {
-        startUrl = `${frontendBase}/lobby/${app._id}`;
-      }
-    }
-
-    const xml = buildSebConfigXml({ startUrl, examKey: job.sebConfigSalt || String(job._id) });
-    const slug = (job.title || "interview").toLowerCase().replace(/[^a-z0-9]+/g, "-");
-    res.setHeader("X-Content-Type-Options", "nosniff");
-    res.setHeader("Content-Type", "application/seb; charset=utf-8");
-    res.setHeader("Content-Disposition", `attachment; filename="verity-${slug}.seb"`);
-    res.send(xml);
+    const payload = await buildCandidateSebPayload({
+      job,
+      userId: req.user.id,
+      applicationId: req.query.applicationId,
+      req,
+    });
+    sendSebFile(res, payload);
   } catch {
     res.status(400).json({ error: "Invalid job id" });
   }

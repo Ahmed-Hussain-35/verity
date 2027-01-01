@@ -257,6 +257,22 @@ export default function Lobby() {
     };
   }, [step, baselinePhoto, devices]);
 
+  async function launchInSeb() {
+    if (!meta?.jobId) return;
+    setError("");
+    try {
+      const { launchUrl } = await api(`/api/jobs/${meta.jobId}/seb-ticket`, {
+        method: "POST",
+        body: applicationId ? { applicationId } : {},
+      });
+      if (launchUrl) {
+        window.location.assign(launchUrl);
+      }
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
   async function downloadSebConfig() {
     if (!meta?.jobId) return;
     try {
@@ -596,13 +612,18 @@ export default function Lobby() {
                           Install free{" "}
                           <a href="https://safeexambrowser.org/download_en.html" target="_blank" rel="noreferrer">
                             Safe Exam Browser
-                          </a>{" "}
-                          then open the `.seb` file below.
+                          </a>
+                          , then click Launch (or open the downloaded `.seb` file — your Verity session signs in automatically).
                         </p>
                       </div>
-                      <button type="button" className="btn small-btn" onClick={downloadSebConfig}>
-                        Download .seb
-                      </button>
+                      <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+                        <button type="button" className="btn small-btn" onClick={launchInSeb}>
+                          Launch in SEB
+                        </button>
+                        <button type="button" className="btn ghost small-btn" onClick={downloadSebConfig}>
+                          Download .seb
+                        </button>
+                      </div>
                     </>
                   )}
                 </div>

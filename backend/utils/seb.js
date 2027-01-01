@@ -11,6 +11,8 @@ function escapeXml(str) {
 
 function buildSebDict({ startUrl, examKey }) {
   return {
+    allowAudioCapture: true,
+    allowBrowsingBackForward: false,
     allowDeveloperConsole: false,
     allowDisplayMirroring: false,
     allowPrint: false,
@@ -18,11 +20,14 @@ function buildSebDict({ startUrl, examKey }) {
     allowScreenSharing: true,
     allowSpellCheck: false,
     allowSwitchToApplications: false,
+    allowVideoCapture: true,
     allowVirtualMachine: false,
     browserMediaCaptureCamera: true,
     browserMediaCaptureMicrophone: true,
     browserMediaCaptureScreen: true,
     browserViewMode: 1,
+    browserWindowAllowAddressBar: false,
+    browserWindowAllowReload: true,
     createNewDesktop: true,
     enableAltEsc: false,
     enableAltTab: false,
@@ -37,7 +42,12 @@ function buildSebDict({ startUrl, examKey }) {
     mainBrowserWindowWidth: "100%",
     originatorVersion: "SEB_Verity_1.0",
     sendBrowserExamKey: true,
+    showMenuBar: false,
+    showReloadButton: true,
+    showReloadWarning: false,
+    showTaskBar: false,
     startURL: String(startUrl || ""),
+    URLFilterEnable: false,
     verityExamKey: String(examKey || ""),
   };
 }

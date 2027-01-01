@@ -56,6 +56,7 @@ export default function App() {
       <Routes>
         <Route path="/login" element={<LoginRoute user={user} />} />
       <Route path="/oauth/callback" element={isolate(<OAuthCallback />, "OAuth Sign In")} />
+      <Route path="/seb-handoff" element={isolate(<OAuthCallback mode="seb" />, "SEB Session Handoff")} />
       <Route path="/forgot-password" element={isolate(<ForgotPassword />, "Reset password")} />
       <Route path="/reset-password" element={isolate(<ResetPassword />, "Reset password")} />
       <Route path="/" element={isolate(<Landing />, "Home")} />

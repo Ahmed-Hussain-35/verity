@@ -8,6 +8,7 @@ import multer from "multer";
 import { OAuth2Client } from "google-auth-library";
 import User from "../models/User.js";
 import { getJwtSecret, requireAuth } from "../middleware/auth.js";
+import { inspectSebRequest } from "../utils/seb.js";
 import { rateLimit } from "../middleware/rateLimit.js";
 import { fileToText, detectResumeMime } from "../services/resume.js";
 import { isEmailConfigured, sendEmail } from "../services/email.js";
@@ -597,6 +598,35 @@ router.post("/oauth/exchange", authLimit, async (req, res) => {
     });
   } catch {
     res.status(401).json({ error: "OAuth session expired. Please try again." });
+  }
+});
+
+router.post("/seb-exchange", authLimit, async (req, res) => {
+  try {
+    const sebCheck = inspectSebRequest(req);
+    if (!sebCheck.uaIsSeb) {
+      return res.status(403).json({ error: "Open this launch link inside Safe Exam Browser (SEB)." });
+    }
+    const code = String(req.body?.code || "");
+    if (!code) return res.status(400).json({ error: "Missing SEB launch code" });
+    const decoded = jwt.verify(code, getJwtSecret(), { algorithms: ["HS256"] });
+    if (decoded?.typ !== "seb_handoff" || !(await consumeOAuthJti(decoded.jti))) {
+      return res.status(401).json({ error: "SEB launch ticket expired or already used. Return to Verity and relaunch." });
+    }
+    const user = await User.findById(decoded.userId).select("+password");
+    if (!user || user.role !== "candidate") {
+      return res.status(403).json({ error: "Candidate account not found" });
+    }
+    const token = sign(user);
+    setSessionCookie(res, token);
+    auditLog("auth.seb_handoff", { userId: user._id, ip: req.ip });
+    res.json({
+      token,
+      user: publicUser(user),
+      next: safeNextPath(decoded.next, "/dashboard"),
+    });
+  } catch {
+    res.status(401).json({ error: "SEB launch ticket expired or invalid." });
   }
 });
 

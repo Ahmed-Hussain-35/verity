@@ -5,9 +5,9 @@ import { useUI } from "../UIContext";
 import VerityLogo from "../components/Logo";
 import ThemeToggle from "../components/ThemeToggle";
 
-export default function OAuthCallback() {
+export default function OAuthCallback({ mode = "oauth" }) {
   const [params] = useSearchParams();
-  const { completeOAuth } = useAuth();
+  const { completeOAuth, completeSebHandoff } = useAuth();
   const { toast } = useUI();
   const navigate = useNavigate();
   const [error, setError] = useState("");
@@ -24,20 +24,25 @@ export default function OAuthCallback() {
     }
     const code = params.get("code");
     if (!code) {
-      setError("Missing OAuth verification code.");
+      setError(mode === "seb" ? "Missing SEB launch ticket." : "Missing OAuth verification code.");
       return;
     }
 
-    completeOAuth(code)
+    const runner = mode === "seb" ? completeSebHandoff(code) : completeOAuth(code);
+    runner
       .then((data) => {
-        const label = data.provider === "linkedin" ? "LinkedIn" : data.provider === "github" ? "GitHub" : "Account";
-        if (data.mode === "connect") {
-          toast(`${label} verified and connected`, "ok");
+        if (mode === "seb") {
+          toast("Safe Exam Browser session active", "ok");
+        } else {
+          const label = data.provider === "linkedin" ? "LinkedIn" : data.provider === "github" ? "GitHub" : "Account";
+          if (data.mode === "connect") {
+            toast(`${label} verified and connected`, "ok");
+          }
         }
         navigate(data.next || "/dashboard", { replace: true });
       })
       .catch((e) => setError(e.message || "Authentication failed."));
-  }, [params, completeOAuth, navigate, toast]);
+  }, [params, completeOAuth, completeSebHandoff, mode, navigate, toast]);
 
   return (
     <div className="auth-wrap">

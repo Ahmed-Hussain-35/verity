@@ -477,7 +477,11 @@ router.post("/from-application/:applicationId", requireRole("candidate"), startL
       if (existing) {
         if (existing.status === "completed")
           return res.status(409).json({ error: "You have already completed this interview" });
-        return res.json(roomView(existing, { sebRequired: app.job.sebRequired, sebVerified: sebCheck.isSeb }));
+        if (sebCheck.isSeb && !existing.sebVerified) {
+          existing.sebVerified = true;
+          await existing.save();
+        }
+        return res.json(roomView(existing, { sebRequired: app.job.sebRequired, sebVerified: existing.sebVerified || sebCheck.isSeb }));
       }
     }
 

@@ -7,11 +7,12 @@ process.env.JWT_SECRET = process.env.JWT_SECRET || "test_secret_minimum_32_chara
 process.env.FRONTEND_URL = "https://verity.example";
 process.env.NODE_ENV = "production";
 
-const [{ default: app }, { default: User }, { createTaskQueue }, storage] = await Promise.all([
+const [{ default: app }, { default: User }, { createTaskQueue }, storage, seb] = await Promise.all([
   import("../server.js"),
   import("../models/User.js"),
   import("../services/queue.js"),
   import("../services/storage.js"),
+  import("../utils/seb.js"),
 ]);
 
 async function withServer(fn) {
@@ -127,5 +128,80 @@ test("Object storage gracefully reports unconfigured when S3 vars are absent", a
     assert.equal(await storage.putObject({ key: "k", buffer: Buffer.from("a") }), null);
   } finally {
     if (prevBucket !== undefined) process.env.S3_BUCKET = prevBucket;
+  }
+});
+
+test("SEB config plist enables kiosk lock & media capture and seb-launch validates tickets", async () => {
+  const xml = seb.buildSebConfigXml({ startUrl: "https://verity.example/seb-handoff?code=abc", examKey: "k1" });
+  assert.match(xml, /<key>allowSwitchToApplications<\/key>\s*<false\/>/);
+  assert.match(xml, /<key>allowVirtualMachine<\/key>\s*<false\/>/);
+  assert.match(xml, /<key>allowAudioCapture<\/key>\s*<true\/>/);
+  assert.match(xml, /<key>allowVideoCapture<\/key>\s*<true\/>/);
+  assert.match(xml, /<key>URLFilterEnable<\/key>\s*<false\/>/);
+
+  await withServer(async (baseUrl) => {
+    const missing = await fetch(`${baseUrl}/api/jobs/507f1f77bcf86cd799439011/seb-launch`);
+    assert.equal(missing.status, 401);
+    const bad = await fetch(`${baseUrl}/api/jobs/507f1f77bcf86cd799439011/seb-launch?t=forged.jwt.token`);
+    assert.equal(bad.status, 401);
+  });
+});
+
+test("SEB handoff exchange rejects standard browsers, works once inside SEB, and blocks replay", async () => {
+  const origFindById = User.findById;
+  User.findById = () => ({
+    select: async () => ({
+      _id: "507f1f77bcf86cd799439011",
+      role: "candidate",
+      name: "SEB Candidate",
+      email: "seb@verity.example",
+      tokenVersion: 0,
+      emailVerified: true,
+    }),
+  });
+
+  try {
+    const code = jwt.sign(
+      {
+        typ: "seb_handoff",
+        userId: "507f1f77bcf86cd799439011",
+        next: "/lobby/507f1f77bcf86cd799439022",
+        jti: "seb_jti_unique_test_1",
+      },
+      process.env.JWT_SECRET,
+      { algorithm: "HS256", expiresIn: "10m" }
+    );
+
+    await withServer(async (baseUrl) => {
+      // Standard browser User-Agent must be blocked (403)
+      const chromeTry = await fetch(`${baseUrl}/api/auth/seb-exchange`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "User-Agent": "Mozilla/5.0 Chrome/125.0" },
+        body: JSON.stringify({ code }),
+      });
+      assert.equal(chromeTry.status, 403);
+
+      // Inside SEB succeeds once and sets session cookie + returns redirect path
+      const sebOk = await fetch(`${baseUrl}/api/auth/seb-exchange`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "User-Agent": "Mozilla/5.0 SEB/3.7" },
+        body: JSON.stringify({ code }),
+      });
+      assert.equal(sebOk.status, 200);
+      const body = await sebOk.json();
+      assert.equal(body.next, "/lobby/507f1f77bcf86cd799439022");
+      assert.ok(body.token);
+      assert.match(sebOk.headers.get("set-cookie") || "", /verity_session=/);
+
+      // Replaying the same single-use SEB ticket must fail (401)
+      const replay = await fetch(`${baseUrl}/api/auth/seb-exchange`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "User-Agent": "Mozilla/5.0 SEB/3.7" },
+        body: JSON.stringify({ code }),
+      });
+      assert.equal(replay.status, 401);
+    });
+  } finally {
+    User.findById = origFindById;
   }
 });
