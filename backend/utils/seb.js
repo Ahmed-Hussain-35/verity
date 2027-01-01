@@ -105,6 +105,7 @@ export function inspectSebRequest(req, job = null) {
   const uaIsSeb = /\bSEB\/\d/i.test(ua);
   const reqHash = String(req?.headers?.["x-safeexambrowser-requesthash"] || "").toLowerCase();
   const cfgHeader = String(req?.headers?.["x-safeexambrowser-configkeyhash"] || "").toLowerCase();
+  const hasSebRuntime = String(req?.headers?.["x-verity-seb-runtime"] || "") === "1";
 
   let headerMatched = false;
   if (job?.sebConfigKeyHash && cfgHeader) {
@@ -125,11 +126,19 @@ export function inspectSebRequest(req, job = null) {
     }
   }
 
+  const hasSebHeaders = Boolean(reqHash || cfgHeader);
   const strictHash = process.env.STRICT_SEB_CONFIG_HASH === "true";
+  const strictRuntime = process.env.STRICT_SEB_ATTESTATION === "true";
+  const corroborated = Boolean(headerMatched || hasSebHeaders || hasSebRuntime);
+  const spoofSuspected = Boolean(uaIsSeb && !corroborated);
+
   return {
     uaIsSeb,
-    hasSebHeaders: Boolean(reqHash || cfgHeader),
+    hasSebHeaders,
+    hasSebRuntime,
     headerMatched,
-    isSeb: uaIsSeb && (!strictHash || headerMatched),
+    corroborated,
+    spoofSuspected,
+    isSeb: uaIsSeb && (!strictHash || headerMatched) && (!strictRuntime || corroborated),
   };
 }

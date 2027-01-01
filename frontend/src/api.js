@@ -1,4 +1,5 @@
 const BASE = (import.meta.env.VITE_API_URL || "").replace(/\/+$/, "");
+const COOKIE_CREDS = import.meta.env.VITE_COOKIE_AUTH === "true" ? "include" : "same-origin";
 export const API_BASE = BASE;
 
 export async function api(path, { method = "GET", body } = {}) {
@@ -7,10 +8,11 @@ export async function api(path, { method = "GET", body } = {}) {
   const isForm = body instanceof FormData;
   const res = await fetch(`${BASE}${path}`, {
     method,
-    credentials: "include",
+    credentials: COOKIE_CREDS,
     headers: {
       ...(isForm ? {} : { "Content-Type": "application/json" }),
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(typeof window !== "undefined" && window.SafeExamBrowser ? { "X-Verity-Seb-Runtime": "1" } : {}),
     },
     body: body ? (isForm ? body : JSON.stringify(body)) : undefined,
   });
@@ -37,8 +39,11 @@ export async function fetchBlob(path) {
   if (!BASE) throw new Error("API URL is not configured (VITE_API_URL)");
   const token = localStorage.getItem("verity_token");
   const res = await fetch(`${BASE}${path}`, {
-    credentials: "include",
-    headers: token ? { Authorization: `Bearer ${token}` } : {},
+    credentials: COOKIE_CREDS,
+    headers: {
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(typeof window !== "undefined" && window.SafeExamBrowser ? { "X-Verity-Seb-Runtime": "1" } : {}),
+    },
   });
   if (!res.ok) {
     const text = await res.text();

@@ -280,6 +280,7 @@ const publicUser = (u) => ({
   email: u.email,
   role: u.role,
   emailVerified: Boolean(u.emailVerified || u.googleId || u.githubId || u.linkedinId),
+  canVerifyEmail: isEmailConfigured(),
   hasPassword: Boolean(u.password),
   hasGoogle: Boolean(u.googleId),
   hasGithub: Boolean(u.githubId),
@@ -344,7 +345,7 @@ router.post("/register", authLimit, async (req, res) => {
       email,
       password: await hashPassword(rawPassword),
       role: role === "recruiter" ? "recruiter" : "candidate",
-      emailVerified: !emailSvcReady,
+      emailVerified: false,
       ...(verifyOtpHash ? { verifyOtpHash, verifyOtpExpires, verifyOtpAttempts: 0 } : {}),
     });
     if (emailSvcReady && rawOtp) {

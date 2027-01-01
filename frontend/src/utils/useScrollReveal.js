@@ -1,6 +1,9 @@
 import { useEffect } from "react";
 
 export function useScrollReveal(deps = []) {
+  const depKey = Array.isArray(deps)
+    ? deps.map((d) => (d == null ? "" : String(d))).join("|")
+    : String(deps ?? "");
   useEffect(() => {
     if (typeof window === "undefined") return;
     const nodes = Array.from(document.querySelectorAll("[data-reveal], .reveal"));
@@ -53,5 +56,5 @@ export function useScrollReveal(deps = []) {
       clearTimeout(safety);
       observer.disconnect();
     };
-  }, deps);
+  }, [depKey]);
 }

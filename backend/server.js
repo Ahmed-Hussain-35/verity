@@ -1,4 +1,5 @@
-import "dotenv/config";
+import dotenv from "dotenv";
+dotenv.config({ path: new URL("./.env", import.meta.url), quiet: true });
 import dns from "node:dns";
 dns.setServers(["8.8.8.8", "1.1.1.1"]);
 import express from "express";
@@ -49,6 +50,7 @@ app.use(
       "Authorization",
       "X-SafeExamBrowser-RequestHash",
       "X-SafeExamBrowser-ConfigKeyHash",
+      "X-Verity-Seb-Runtime",
     ],
   })
 );

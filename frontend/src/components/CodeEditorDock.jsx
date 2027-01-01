@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 
 const LANGUAGES = [
@@ -31,9 +31,12 @@ function runJsInIsolatedWorker(source) {
           warn: (...a) => logs.push("WARN: " + a.map(fmt).join(" ")),
           error: (...a) => logs.push("ERR: " + a.map(fmt).join(" ")),
         };
+        const assert = (cond, msg = "Assertion failed") => {
+          if (!cond) throw new Error(msg);
+        };
         try {
-          const fn = new Function("console", ev.data);
-          const ret = fn(fakeConsole);
+          const fn = new Function("console", "assert", ev.data);
+          const ret = fn(fakeConsole, assert);
           if (ret !== undefined) logs.push("=> " + fmt(ret));
           self.postMessage({ ok: true, output: logs.join("\\n") || "(executed with no console output)" });
         } catch (err) {
@@ -74,6 +77,7 @@ function runJsInIsolatedWorker(source) {
 }
 
 export default function CodeEditorDock({
+  questionKey = "",
   value,
   onChange,
   onSubmit,
@@ -89,8 +93,22 @@ export default function CodeEditorDock({
   const [running, setRunning] = useState(false);
   const [runResult, setRunResult] = useState(null);
   const areaRef = useRef(null);
+  const telemetryRef = useRef({ typedChars: 0, pastedChars: 0, pasteEvents: 0, runCount: 0, lastRunOk: null });
+  const prevValueLenRef = useRef(String(value || "").length);
+
+  useEffect(() => {
+    telemetryRef.current = { typedChars: 0, pastedChars: 0, pasteEvents: 0, runCount: 0, lastRunOk: null };
+    prevValueLenRef.current = String(value || "").length;
+  }, [questionKey]);
 
   const lineCount = Math.max(1, String(value || "").split("\n").length);
+
+  function buildSubmitPayload() {
+    return {
+      output: runResult?.output || "",
+      telemetry: { ...telemetryRef.current },
+    };
+  }
 
   function handleKeyDown(e) {
     if (e.key === "Tab") {
@@ -100,13 +118,14 @@ export default function CodeEditorDock({
       const start = el.selectionStart ?? 0;
       const end = el.selectionEnd ?? 0;
       const next = `${value.slice(0, start)}  ${value.slice(end)}`;
+      prevValueLenRef.current = next.length;
       onChange(next);
       requestAnimationFrame(() => {
         el.selectionStart = el.selectionEnd = start + 2;
       });
     } else if ((e.ctrlKey || e.metaKey) && e.key === "Enter" && value.trim() && !busy) {
       e.preventDefault();
-      onSubmit(runResult?.output || "");
+      onSubmit(buildSubmitPayload());
     }
   }
 
@@ -114,17 +133,22 @@ export default function CodeEditorDock({
     if (!value.trim() || running || lang === "text") return;
     setRunning(true);
     try {
+      let result;
       if (lang === "javascript") {
-        const res = await runJsInIsolatedWorker(value);
-        setRunResult(res);
+        result = await runJsInIsolatedWorker(value);
       } else {
         const res = await api("/api/interviews/run-code", {
           method: "POST",
           body: { language: lang, code: value },
         });
-        setRunResult({ ok: Boolean(res?.ok), output: String(res?.output || "") });
+        result = { ok: Boolean(res?.ok), output: String(res?.output || "") };
       }
+      telemetryRef.current.runCount += 1;
+      telemetryRef.current.lastRunOk = Boolean(result.ok);
+      setRunResult(result);
     } catch (err) {
+      telemetryRef.current.runCount += 1;
+      telemetryRef.current.lastRunOk = false;
       setRunResult({ ok: false, output: err?.message || "Sandbox unavailable" });
     } finally {
       setRunning(false);
@@ -187,9 +211,21 @@ export default function CodeEditorDock({
           if (proctorEnabled) {
             e.preventDefault();
             onPasteBlocked?.();
+            return;
+          }
+          const pasted = e.clipboardData?.getData("text") || "";
+          if (pasted) {
+            telemetryRef.current.pasteEvents += 1;
+            telemetryRef.current.pastedChars += pasted.length;
           }
         }}
-        onChange={(e) => onChange(e.target.value)}
+        onChange={(e) => {
+          const next = e.target.value;
+          const delta = Math.max(0, next.length - prevValueLenRef.current);
+          prevValueLenRef.current = next.length;
+          telemetryRef.current.typedChars += delta;
+          onChange(next);
+        }}
       />
 
       {runResult && (
@@ -228,7 +264,7 @@ export default function CodeEditorDock({
               type="button"
               className="btn small-btn"
               disabled={busy}
-              onClick={() => onSubmit(runResult?.output || "")}
+              onClick={() => onSubmit(buildSubmitPayload())}
             >
               {busy ? "Evaluating..." : "Submit written code / answer →"}
             </button>

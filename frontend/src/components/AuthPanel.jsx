@@ -19,9 +19,22 @@ export default function AuthPanel({ initialMode = "login", nextPath = "/dashboar
   const roleRef = useRef("candidate");
 
   useEffect(() => {
-    api("/api/auth/oauth/providers")
-      .then((d) => setOauthProviders((prev) => ({ ...prev, ...d })))
-      .catch(() => {});
+    let cancelled = false;
+    async function loadProviders() {
+      for (let attempt = 0; attempt < 3 && !cancelled; attempt++) {
+        try {
+          const d = await api("/api/auth/oauth/providers");
+          if (!cancelled) setOauthProviders((prev) => ({ ...prev, ...d }));
+          return;
+        } catch {
+          if (attempt < 2) await new Promise((r) => setTimeout(r, 1500));
+        }
+      }
+    }
+    loadProviders();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   function startOAuthLogin(provider) {

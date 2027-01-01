@@ -6,13 +6,22 @@ export const useAuth = () => useContext(AuthContext);
 
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => {
+    try {
+      return Boolean(localStorage.getItem("verity_token"));
+    } catch {
+      return false;
+    }
+  });
 
   useEffect(() => {
     let cancelled = false;
-    if (!localStorage.getItem("verity_token")) {
-      setLoading(false);
-      return;
+    let hasToken = false;
+    try {
+      hasToken = Boolean(localStorage.getItem("verity_token"));
+    } catch {}
+    if (!hasToken) {
+      return undefined;
     }
 
     async function loadMe() {

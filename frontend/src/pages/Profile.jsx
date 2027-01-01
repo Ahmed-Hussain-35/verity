@@ -811,7 +811,7 @@ export default function Profile() {
 
       {editing && tab === "security" && (
         <div className="stack fade-in">
-          {!user?.emailVerified && (
+          {user?.canVerifyEmail && !user?.emailVerified && (
             <form className="card glass-card stack" onSubmit={verifyEmailCode}>
               <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
                 <div>

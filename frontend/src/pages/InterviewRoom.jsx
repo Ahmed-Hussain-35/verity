@@ -1181,6 +1181,7 @@ export default function InterviewRoom() {
           setAiState("speaking");
           window.speechSynthesis.cancel();
           wakeAudioOutput(audioCtx);
+          let speakWatchdog = null;
           speakTimer = setTimeout(() => {
             if (cancelled || listeningStarted) return;
             const u = new SpeechSynthesisUtterance(current.text);
@@ -1191,6 +1192,7 @@ export default function InterviewRoom() {
             if (enVoice) u.voice = enVoice;
             u.rate = 0.96;
             const finishSpeak = () => {
+              clearTimeout(speakWatchdog);
               if (utteranceRef.current) {
                 utteranceRef.current.onend = null;
                 utteranceRef.current.onerror = null;
@@ -1199,6 +1201,9 @@ export default function InterviewRoom() {
                 if (!cancelled) startListening();
               }, 350);
             };
+            const words = String(current.text || "").trim().split(/\s+/).filter(Boolean).length;
+            // Fallback watchdog in case browser TTS hangs silently (e.g., muted OS / SEB / Linux)
+            speakWatchdog = setTimeout(finishSpeak, Math.min(22000, Math.max(4500, words * 450)));
             u.onend = finishSpeak;
             u.onerror = finishSpeak;
             utteranceRef.current = u;
@@ -1294,7 +1299,7 @@ export default function InterviewRoom() {
     }
   }
 
-  async function submitTechnicalWritten(sandboxOutput = "") {
+  async function submitTechnicalWritten(sandboxPayload = "") {
     if (!current || !codeSnippet.trim() || busy) return;
     setError("");
     setBusy(true);
@@ -1303,6 +1308,10 @@ export default function InterviewRoom() {
       stopVoiceSession();
       setAiState("processing");
       const trimmedCode = codeSnippet.trim();
+      const sandboxOutput =
+        typeof sandboxPayload === "string" ? sandboxPayload : sandboxPayload?.output || "";
+      const codeTelemetry =
+        sandboxPayload && typeof sandboxPayload === "object" ? sandboxPayload.telemetry : null;
       const combinedSnippet = sandboxOutput
         ? `${trimmedCode}\n\n/* Sandbox Execution Output:\n${String(sandboxOutput).slice(0, 1000)}\n*/`
         : trimmedCode;
@@ -1312,6 +1321,7 @@ export default function InterviewRoom() {
           questionId: current._id,
           answer: trimmedCode,
           codeSnippet: combinedSnippet,
+          ...(codeTelemetry ? { codeTelemetry } : {}),
         },
       });
       try {
@@ -1762,6 +1772,7 @@ export default function InterviewRoom() {
 
             {current.round === "technical" && scratchpadOpen && (
               <CodeEditorDock
+                questionKey={current._id}
                 value={codeSnippet}
                 onChange={(nextVal) => {
                   setCodeSnippet(nextVal);

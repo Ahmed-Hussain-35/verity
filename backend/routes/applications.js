@@ -105,6 +105,9 @@ router.post("/apply/:jobId", requireRole("candidate"), applyLimit, upload.single
     try {
       await app.save();
     } catch (saveErr) {
+      if (storageKey) {
+        await deleteObject(storageKey).catch(() => {});
+      }
       if (saveErr?.code === 11000) {
         return res.status(409).json({ error: "You have already applied to this job" });
       }
@@ -492,7 +495,8 @@ router.get("/job/:jobId", requireRole("recruiter"), async (req, res) => {
     res.json(data);
   } catch (e) {
     if (e.name === "CastError") return res.status(400).json({ error: "Invalid job id" });
-    res.status(500).json({ error: e.message });
+    console.error("Export applicants error:", e.message);
+    res.status(e.status || 500).json({ error: safeErrorMessage(e, "Could not export applicants.") });
   }
 });
 
@@ -615,7 +619,8 @@ router.get("/job/:jobId/export", requireRole("recruiter"), async (req, res) => {
     res.send(csv);
   } catch (e) {
     if (e.name === "CastError") return res.status(400).json({ error: "Invalid job id" });
-    res.status(500).json({ error: e.message });
+    console.error("Export applicants error:", e.message);
+    res.status(e.status || 500).json({ error: safeErrorMessage(e, "Could not export applicants.") });
   }
 });
 
@@ -706,7 +711,8 @@ router.get("/review/:id", requireRole("recruiter"), async (req, res) => {
     });
   } catch (e) {
     if (e.name === "CastError") return res.status(400).json({ error: "Invalid application id" });
-    res.status(500).json({ error: e.message });
+    console.error("Review applicant error:", e.message);
+    res.status(e.status || 500).json({ error: safeErrorMessage(e, "Could not load application review.") });
   }
 });
 
@@ -737,7 +743,8 @@ router.get("/review/:id/resume", requireRole("recruiter"), async (req, res) => {
     res.send(fileBuf);
   } catch (e) {
     if (e.name === "CastError") return res.status(400).json({ error: "Invalid application id" });
-    res.status(500).json({ error: e.message });
+    console.error("Resume download error:", e.message);
+    res.status(e.status || 500).json({ error: safeErrorMessage(e, "Could not load resume file.") });
   }
 });
 

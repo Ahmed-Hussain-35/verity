@@ -10,23 +10,19 @@ export default function OAuthCallback({ mode = "oauth" }) {
   const { completeOAuth, completeSebHandoff } = useAuth();
   const { toast } = useUI();
   const navigate = useNavigate();
-  const [error, setError] = useState("");
+  const [asyncError, setAsyncError] = useState("");
   const ranRef = useRef(false);
 
-  useEffect(() => {
-    if (ranRef.current) return;
-    ranRef.current = true;
+  const oauthError = params.get("oauth_error") || "";
+  const code = params.get("code") || "";
+  const paramError =
+    oauthError ||
+    (!code ? (mode === "seb" ? "Missing SEB launch ticket." : "Missing OAuth verification code.") : "");
+  const error = paramError || asyncError;
 
-    const err = params.get("oauth_error");
-    if (err) {
-      setError(err);
-      return;
-    }
-    const code = params.get("code");
-    if (!code) {
-      setError(mode === "seb" ? "Missing SEB launch ticket." : "Missing OAuth verification code.");
-      return;
-    }
+  useEffect(() => {
+    if (ranRef.current || paramError) return;
+    ranRef.current = true;
 
     const runner = mode === "seb" ? completeSebHandoff(code) : completeOAuth(code);
     runner
@@ -41,8 +37,8 @@ export default function OAuthCallback({ mode = "oauth" }) {
         }
         navigate(data.next || "/dashboard", { replace: true });
       })
-      .catch((e) => setError(e.message || "Authentication failed."));
-  }, [params, completeOAuth, completeSebHandoff, mode, navigate, toast]);
+      .catch((e) => setAsyncError(e.message || "Authentication failed."));
+  }, [code, paramError, completeOAuth, completeSebHandoff, mode, navigate, toast]);
 
   return (
     <div className="auth-wrap">

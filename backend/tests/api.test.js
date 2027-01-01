@@ -7,12 +7,24 @@ process.env.JWT_SECRET = process.env.JWT_SECRET || "test_secret_minimum_32_chara
 process.env.FRONTEND_URL = "https://verity.example";
 process.env.NODE_ENV = "production";
 
-const [{ default: app }, { default: User }, { createTaskQueue }, storage, seb] = await Promise.all([
+const [
+  { default: app },
+  { default: User },
+  { createTaskQueue },
+  storage,
+  seb,
+  { evaluateCompanyTrust },
+  { checkLiveProctorEligibility },
+  llm,
+] = await Promise.all([
   import("../server.js"),
   import("../models/User.js"),
   import("../services/queue.js"),
   import("../services/storage.js"),
   import("../utils/seb.js"),
+  import("../routes/jobs.js"),
+  import("../routes/interviews.js"),
+  import("../services/llm.js"),
 ]);
 
 async function withServer(fn) {
@@ -203,5 +215,100 @@ test("SEB handoff exchange rejects standard browsers, works once inside SEB, and
     });
   } finally {
     User.findById = origFindById;
+  }
+});
+
+test("evaluateCompanyTrust refuses companyVerified when recruiter email is unverified", () => {
+  const unverified = evaluateCompanyTrust(
+    { email: "founder@acme-robotics.io", emailVerified: false },
+    "Acme Robotics"
+  );
+  assert.equal(unverified.companyVerified, false);
+
+  const verified = evaluateCompanyTrust(
+    { email: "founder@acme-robotics.io", emailVerified: true },
+    "Acme Robotics"
+  );
+  assert.equal(verified.companyVerified, true);
+  assert.equal(verified.companyDomain, "acme-robotics.io");
+});
+
+test("inspectSebRequest flags UA-only spoofing and enforces runtime/header attestation in strict mode", () => {
+  const prev = process.env.STRICT_SEB_ATTESTATION;
+  try {
+    process.env.STRICT_SEB_ATTESTATION = "true";
+    const uaOnly = seb.inspectSebRequest({ headers: { "user-agent": "Mozilla/5.0 SEB/3.7" } });
+    assert.equal(uaOnly.uaIsSeb, true);
+    assert.equal(uaOnly.spoofSuspected, true);
+    assert.equal(uaOnly.isSeb, false);
+
+    const attested = seb.inspectSebRequest({
+      headers: { "user-agent": "Mozilla/5.0 SEB/3.7", "x-verity-seb-runtime": "1" },
+    });
+    assert.equal(attested.corroborated, true);
+    assert.equal(attested.spoofSuspected, false);
+    assert.equal(attested.isSeb, true);
+  } finally {
+    if (prev === undefined) delete process.env.STRICT_SEB_ATTESTATION;
+    else process.env.STRICT_SEB_ATTESTATION = prev;
+  }
+});
+
+test("checkLiveProctorEligibility blocks stale proctoring heartbeats over 35s", () => {
+  const baseInterview = {
+    isPractice: false,
+    proctoring: {
+      enabled: true,
+      calibrated: true,
+      snapshots: [{ kind: "baseline" }],
+      events: [],
+    },
+    liveState: { fullscreenOk: true, lastHeartbeatAt: new Date(Date.now() - 55000) },
+  };
+  const staleMsg = checkLiveProctorEligibility(baseInterview, { headers: {} });
+  assert.match(staleMsg || "", /proctoring heartbeat is required/i);
+
+  const freshMsg = checkLiveProctorEligibility(
+    { ...baseInterview, liveState: { fullscreenOk: true, lastHeartbeatAt: new Date() } },
+    { headers: {} }
+  );
+  assert.equal(freshMsg, null);
+});
+
+test("chatJSON fails over automatically from primary 429 to secondary fallback model", async () => {
+  const origFetch = globalThis.fetch;
+  const prevKey = process.env.LLM_API_KEY;
+  const prevModel = process.env.LLM_MODEL;
+  const prevFallback = process.env.LLM_FALLBACK_MODEL;
+  process.env.LLM_API_KEY = "test_key_failover";
+  process.env.LLM_MODEL = "primary-model";
+  process.env.LLM_FALLBACK_MODEL = "backup-model";
+
+  const seenModels = [];
+  globalThis.fetch = async (_url, init) => {
+    const body = JSON.parse(init.body);
+    seenModels.push(body.model);
+    if (body.model === "primary-model") {
+      return new Response("rate limited", { status: 429 });
+    }
+    return new Response(
+      JSON.stringify({ choices: [{ message: { content: JSON.stringify({ ok: true, model: body.model }) } }] }),
+      { status: 200, headers: { "Content-Type": "application/json" } }
+    );
+  };
+
+  try {
+    const out = await llm.chatJSON({ system: "sys", user: "hi", temperature: 0 });
+    assert.deepEqual(out, { ok: true, model: "backup-model" });
+    assert.equal(seenModels.includes("primary-model"), true);
+    assert.equal(seenModels.includes("backup-model"), true);
+  } finally {
+    globalThis.fetch = origFetch;
+    if (prevKey === undefined) delete process.env.LLM_API_KEY;
+    else process.env.LLM_API_KEY = prevKey;
+    if (prevModel === undefined) delete process.env.LLM_MODEL;
+    else process.env.LLM_MODEL = prevModel;
+    if (prevFallback === undefined) delete process.env.LLM_FALLBACK_MODEL;
+    else process.env.LLM_FALLBACK_MODEL = prevFallback;
   }
 });

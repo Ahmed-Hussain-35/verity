@@ -683,7 +683,6 @@ router.post("/:id/proctor", requireRole("candidate"), proctorLimit, async (req, 
 
     const pushOps = {};
     const hasBaseline = (existing.proctoring?.snapshots || []).some((s) => s.kind === "baseline");
-    let replaceBaseline = null;
     if (snapshot && typeof snapshot.image === "string") {
       const img = snapshot.image;
       const validImg = img.startsWith("data:image/jpeg;base64,") && img.length <= 180000;
@@ -697,16 +696,39 @@ router.post("/:id/proctor", requireRole("candidate"), proctorLimit, async (req, 
           questionTopic: String(snapshot.questionTopic || "").slice(0, 80),
           image: img,
         };
+        const prevSnaps = Array.isArray(existing.proctoring?.snapshots) ? existing.proctoring.snapshots : [];
         if (kind === "baseline") {
           // Baseline verification photo is immutable once recorded on real company interviews
           if (existing.isPractice || !hasBaseline) {
-            replaceBaseline = snapDoc;
+            const nonBaseline = prevSnaps.filter((s) => s.kind !== "baseline");
+            setOps["proctoring.snapshots"] = [snapDoc, ...nonBaseline];
           }
         } else {
-          // Reserve capacity up to 28 so captures never evict the pre-interview baseline photo
-          pushOps["proctoring.snapshots"] = { $each: [snapDoc], $slice: -28 };
+          // Keep flag evidence isolated from routine random/screen captures so cheating proof is never evicted
+          const baselines = prevSnaps.filter((s) => s.kind === "baseline").slice(0, 1);
+          const flags = prevSnaps.filter((s) => s.kind === "flag");
+          const routine = prevSnaps.filter((s) => s.kind !== "baseline" && s.kind !== "flag");
+          if (kind === "flag") {
+            flags.push(snapDoc);
+          } else {
+            routine.push(snapDoc);
+          }
+          setOps["proctoring.snapshots"] = [
+            ...baselines,
+            ...flags.slice(-16),
+            ...routine.slice(-11),
+          ];
         }
       }
+    }
+
+    if (sebCheck.spoofSuspected) {
+      auditLog("proctor.seb_unverified_client", {
+        userId: req.user.id,
+        role: "candidate",
+        ip: req.ip,
+        detail: existing._id,
+      });
     }
 
     const validEvents = [];
@@ -719,7 +741,7 @@ router.post("/:id/proctor", requireRole("candidate"), proctorLimit, async (req, 
       existing.liveState?.active &&
       liveState?.active &&
       !sessionConflict &&
-      gapSec > 45
+      gapSec > 25
     ) {
       validEvents.push({
         type: "telemetry_gap",
@@ -748,11 +770,6 @@ router.post("/:id/proctor", requireRole("candidate"), proctorLimit, async (req, 
     }
     if (validEvents.length) {
       pushOps["proctoring.events"] = { $each: validEvents, $slice: -300 };
-    }
-
-    if (replaceBaseline) {
-      await Interview.updateOne(filter, { $pull: { "proctoring.snapshots": { kind: "baseline" } } });
-      pushOps["proctoring.snapshots"] = { $each: [replaceBaseline], $slice: -28 };
     }
 
     const updateDoc = {};
@@ -799,7 +816,7 @@ router.post("/:id/proctor", requireRole("candidate"), proctorLimit, async (req, 
   }
 });
 
-async function processSubmittedAnswer({ interview, q, answer, codeSnippet = "", delivery, userId }) {
+async function processSubmittedAnswer({ interview, q, answer, codeSnippet = "", codeTelemetry = null, delivery, userId }) {
   const cleanCode = String(codeSnippet || "").trim().slice(0, 6000);
   const staleCutoff = new Date(Date.now() - 60 * 1000);
   const claimed = await Interview.updateOne(
@@ -875,6 +892,7 @@ async function processSubmittedAnswer({ interview, q, answer, codeSnippet = "", 
         round: q.round,
         answer,
         codeSnippet: cleanCode,
+        codeTelemetry,
         delivery,
       }),
       adaptiveCtxPromise || Promise.resolve(null),
@@ -1040,7 +1058,7 @@ async function processSubmittedAnswer({ interview, q, answer, codeSnippet = "", 
   return { status: finalDoc.status, transcript: answer };
 }
 
-function checkLiveProctorEligibility(interview, req) {
+export function checkLiveProctorEligibility(interview, req) {
   if (interview.isPractice) return null;
   if (interview.job?.sebRequired && !inspectSebRequest(req, interview.job).isSeb) {
     return "Safe Exam Browser (SEB) is required to submit answers for this interview.";
@@ -1055,8 +1073,11 @@ function checkLiveProctorEligibility(interview, req) {
   if (lockdownStrikes >= 3 || interview.terminationReason === "violation_limit") {
     return "Interview terminated after reaching maximum integrity violations (3/3).";
   }
-  if (!interview.liveState?.lastHeartbeatAt || interview.liveState?.fullscreenOk === false) {
-    return "Active fullscreen proctoring session is required to submit answers.";
+  const hbMs = interview.liveState?.lastHeartbeatAt
+    ? new Date(interview.liveState.lastHeartbeatAt).getTime()
+    : 0;
+  if (!hbMs || interview.liveState?.fullscreenOk === false || Date.now() - hbMs > 45000) {
+    return "Active fullscreen proctoring heartbeat is required to submit answers.";
   }
   return null;
 }
@@ -1065,7 +1086,7 @@ function checkLiveProctorEligibility(interview, req) {
 // Company interviews only accept typed/code submission on Technical questions with proctoring active.
 router.post("/:id/answer", requireRole("candidate"), answerLimit, async (req, res) => {
   try {
-    const { questionId, answer, codeSnippet } = req.body || {};
+    const { questionId, answer, codeSnippet, codeTelemetry } = req.body || {};
     const cleanAnswer = String(answer || "").trim();
     const cleanCode = String(codeSnippet || "").trim();
     if (!questionId || (!cleanAnswer && !cleanCode))
@@ -1089,11 +1110,23 @@ router.post("/:id/answer", requireRole("candidate"), answerLimit, async (req, re
     const proctorErr = checkLiveProctorEligibility(interview, req);
     if (proctorErr) return res.status(403).json({ error: proctorErr });
 
+    const cleanTelemetry =
+      codeTelemetry && typeof codeTelemetry === "object"
+        ? {
+            typedChars: Math.max(0, Number(codeTelemetry.typedChars) || 0),
+            pastedChars: Math.max(0, Number(codeTelemetry.pastedChars) || 0),
+            pasteEvents: Math.max(0, Number(codeTelemetry.pasteEvents) || 0),
+            runCount: Math.max(0, Number(codeTelemetry.runCount) || 0),
+            lastRunOk: typeof codeTelemetry.lastRunOk === "boolean" ? codeTelemetry.lastRunOk : null,
+          }
+        : null;
+
     const out = await processSubmittedAnswer({
       interview,
       q,
       answer: cleanAnswer || "[Submitted written code / technical response in editor]",
       codeSnippet: cleanCode,
+      codeTelemetry: cleanTelemetry,
       userId: req.user.id,
     });
     res.json({ status: out.status });

@@ -65,7 +65,7 @@ function normalizeWebsite(raw) {
   }
 }
 
-function evaluateCompanyTrust(recruiterUser, companyName) {
+export function evaluateCompanyTrust(recruiterUser, companyName) {
   const email = String(recruiterUser?.email || "").toLowerCase();
   const domain = email.includes("@") ? email.split("@")[1] : "";
   const isWorkEmail = Boolean(domain && !FREE_EMAIL_DOMAINS.has(domain));
@@ -89,7 +89,7 @@ function evaluateCompanyTrust(recruiterUser, companyName) {
   }
   const site = normalizeWebsite(recruiterUser?.profile?.links?.portfolio);
   return {
-    companyVerified: isWorkEmail,
+    companyVerified: Boolean(recruiterUser?.emailVerified && isWorkEmail),
     companyDomain: isWorkEmail ? domain : site.host || "",
     companyWebsite: site.url || "",
   };

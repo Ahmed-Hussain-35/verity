@@ -55,58 +55,89 @@ const BEHAVIORAL_THEMES = [
   "adapting to a sudden change",
 ];
 
-// Exported so other files can import chatJSON.
-export async function chatJSON({ system, user, temperature }) {
-  if (!API_KEY) throw new Error("LLM service is not configured on the server");
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      const res = await fetch(`${BASE_URL}/chat/completions`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${API_KEY}`,
-        },
-        signal: AbortSignal.timeout(25000),
-        body: JSON.stringify({
-          model: MODEL,
-          temperature,
-          response_format: { type: "json_object" },
-          messages: [
-            { role: "system", content: system },
-            { role: "user", content: user },
-          ],
-        }),
-      });
+function getLlmTargets() {
+  const baseUrl = String(process.env.LLM_BASE_URL || "https://api.groq.com/openai/v1").trim().replace(/\/+$/, "");
+  const apiKey = String(process.env.LLM_API_KEY || process.env.GROQ_API_KEY || "").trim();
+  const model = String(process.env.LLM_MODEL || "openai/gpt-oss-120b").trim();
+  const targets = [];
 
-      if (!res.ok) {
-        await res.text().catch(() => "");
-        const err = new Error("AI service is temporarily unavailable. Please try again.");
-        err.status = 502;
-        if (attempt === 0 && (res.status === 429 || res.status >= 500)) {
-          await new Promise((r) => setTimeout(r, 800));
-          continue;
-        }
-        throw err;
-      }
-
-      const data = await res.json();
-      const rawContent = data?.choices?.[0]?.message?.content;
-      if (typeof rawContent !== "string") {
-        throw new SyntaxError("Empty AI response");
-      }
-      const parsed = JSON.parse(rawContent);
-      if (!parsed || typeof parsed !== "object") {
-        throw new SyntaxError("Invalid AI JSON response");
-      }
-      return parsed;
-    } catch (e) {
-      if (attempt === 0 && (e instanceof SyntaxError || e.name === "TypeError" || e.name === "TimeoutError")) {
-        await new Promise((r) => setTimeout(r, 800));
-        continue;
-      }
-      throw e;
+  if (apiKey) {
+    targets.push({ baseUrl, apiKey, model });
+    const secondaryModel = String(process.env.LLM_FALLBACK_MODEL || "llama-3.3-70b-versatile").trim();
+    if (secondaryModel && secondaryModel !== model) {
+      targets.push({ baseUrl, apiKey, model: secondaryModel });
     }
   }
+
+  const extKey = String(process.env.FALLBACK_LLM_API_KEY || "").trim();
+  const extUrl = String(process.env.FALLBACK_LLM_BASE_URL || "").trim().replace(/\/+$/, "");
+  const extModel = String(process.env.FALLBACK_LLM_MODEL || "").trim();
+  if (extKey && extUrl && extModel) {
+    targets.push({ baseUrl: extUrl, apiKey: extKey, model: extModel });
+  }
+  return targets;
+}
+
+// Exported so other files can import chatJSON.
+export async function chatJSON({ system, user, temperature }) {
+  const targets = getLlmTargets();
+  if (!targets.length) throw new Error("LLM service is not configured on the server");
+
+  let lastErr;
+  for (const target of targets) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const res = await fetch(`${target.baseUrl}/chat/completions`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${target.apiKey}`,
+          },
+          signal: AbortSignal.timeout(25000),
+          body: JSON.stringify({
+            model: target.model,
+            temperature,
+            response_format: { type: "json_object" },
+            messages: [
+              { role: "system", content: system },
+              { role: "user", content: user },
+            ],
+          }),
+        });
+
+        if (!res.ok) {
+          await res.text().catch(() => "");
+          const err = new Error("AI service is temporarily unavailable. Please try again.");
+          err.status = 502;
+          lastErr = err;
+          if (attempt === 0 && (res.status === 429 || res.status >= 500)) {
+            await new Promise((r) => setTimeout(r, 600));
+            continue;
+          }
+          break;
+        }
+
+        const data = await res.json();
+        const rawContent = data?.choices?.[0]?.message?.content;
+        if (typeof rawContent !== "string") {
+          throw new SyntaxError("Empty AI response");
+        }
+        const parsed = JSON.parse(rawContent);
+        if (!parsed || typeof parsed !== "object") {
+          throw new SyntaxError("Invalid AI JSON response");
+        }
+        return parsed;
+      } catch (e) {
+        lastErr = e;
+        if (attempt === 0 && (e instanceof SyntaxError || e.name === "TypeError" || e.name === "TimeoutError")) {
+          await new Promise((r) => setTimeout(r, 600));
+          continue;
+        }
+        break;
+      }
+    }
+  }
+  throw lastErr || new Error("AI service is temporarily unavailable. Please try again.");
 }
 
 export async function transcribeAudio({
@@ -115,12 +146,15 @@ export async function transcribeAudio({
   filename = "answer.webm",
   hint = "",
 }) {
-  if (!API_KEY) throw new Error("Speech transcription service is not configured");
+  const apiKey = String(process.env.LLM_API_KEY || process.env.GROQ_API_KEY || "").trim();
+  const baseUrl = String(process.env.LLM_BASE_URL || "https://api.groq.com/openai/v1").trim().replace(/\/+$/, "");
+  const whisperModel = String(process.env.WHISPER_MODEL || "whisper-large-v3").trim();
+  if (!apiKey) throw new Error("Speech transcription service is not configured");
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       const form = new FormData();
       form.append("file", new Blob([buffer], { type: mime }), filename);
-      form.append("model", WHISPER_MODEL);
+      form.append("model", whisperModel);
       form.append("language", "en");
       form.append("temperature", "0");
       form.append("response_format", "json");
@@ -128,9 +162,9 @@ export async function transcribeAudio({
         form.append("prompt", hint.slice(0, 400));
       }
 
-      const res = await fetch(`${BASE_URL}/audio/transcriptions`, {
+      const res = await fetch(`${baseUrl}/audio/transcriptions`, {
         method: "POST",
-        headers: { Authorization: `Bearer ${API_KEY}` },
+        headers: { Authorization: `Bearer ${apiKey}` },
         signal: AbortSignal.timeout(25000),
         body: form,
       });
@@ -486,6 +520,7 @@ export async function scoreAnswer({
   round,
   answer,
   codeSnippet = "",
+  codeTelemetry = null,
   delivery = {},
 }) {
   const rubric =
@@ -493,8 +528,12 @@ export async function scoreAnswer({
       ? "correctness = technical accuracy, clarity = how well it is explained, depth = detail and examples."
       : "correctness = relevance and honesty of the content, clarity = structure and communication, depth = specific examples and self-awareness.";
 
+  const telemetryNote =
+    codeTelemetry && typeof codeTelemetry === "object"
+      ? `\n[Editor telemetry: typed=${Number(codeTelemetry.typedChars) || 0} chars, pasted=${Number(codeTelemetry.pastedChars) || 0} chars, pastes=${Number(codeTelemetry.pasteEvents) || 0}, runs=${Number(codeTelemetry.runCount) || 0}${codeTelemetry.lastRunOk === true ? ", lastRun=passed" : codeTelemetry.lastRunOk === false ? ", lastRun=failed" : ""}]`
+      : "";
   const codeBlock = codeSnippet
-    ? `\n<code_notes>\n${String(codeSnippet).slice(0, 6000)}\n</code_notes>`
+    ? `\n<code_notes>\n${String(codeSnippet).slice(0, 6000)}${telemetryNote}\n</code_notes>`
     : "";
 
   const p = await chatJSON({
