@@ -1,4 +1,5 @@
 const BASE = (import.meta.env.VITE_API_URL || "").replace(/\/+$/, "");
+export const API_BASE = BASE;
 
 export async function api(path, { method = "GET", body } = {}) {
   if (!BASE) throw new Error("API URL is not configured (VITE_API_URL)");

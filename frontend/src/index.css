@@ -295,6 +295,16 @@ input[type="range"] { padding: 0; accent-color: #18181b; background: transparent
 a:not(.btn) { color: var(--accent); transition: color 0.16s ease; }
 a:not(.btn):hover { color: var(--accent-hover); }
 .google-wrap { display: flex; justify-content: center; margin-bottom: 4px; min-height: 44px; }
+.oauth-btn-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  width: 100%;
+}
+.oauth-btn {
+  width: 100%;
+  min-height: 40px;
+}
 .divider { display: flex; align-items: center; gap: 12px; margin: 14px 0; color: var(--subtle); font-size: 0.8rem; }
 .divider::before, .divider::after { content: ""; flex: 1; height: 1px; background: var(--border); }
 

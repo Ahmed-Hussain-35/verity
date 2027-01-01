@@ -6,6 +6,8 @@ const userSchema = new mongoose.Schema(
     email: { type: String, required: true, unique: true, lowercase: true, trim: true },
     password: { type: String, select: false },
     googleId: { type: String },
+    githubId: { type: String },
+    linkedinId: { type: String },
     tokenVersion: { type: Number, default: 0 },
     aiUsage: {
       day: { type: String, default: "" },
@@ -30,6 +32,14 @@ const userSchema = new mongoose.Schema(
         leetcode: { type: String, default: "", trim: true },
         x: { type: String, default: "", trim: true },
         portfolio: { type: String, default: "", trim: true },
+      },
+      verifiedLinks: {
+        github: { type: Boolean, default: false },
+        linkedin: { type: Boolean, default: false },
+      },
+      verifiedNames: {
+        github: { type: String, default: "", trim: true },
+        linkedin: { type: String, default: "", trim: true },
       },
       savedResume: {
         data: { type: Buffer, select: false },

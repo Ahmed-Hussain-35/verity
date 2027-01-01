@@ -7,6 +7,7 @@ import OpenRoles from "./pages/OpenRoles";
 import FaqPage from "./pages/FaqPage";
 import Privacy from "./Privacy";
 import Auth from "./pages/Auth";
+import OAuthCallback from "./pages/OAuthCallback";
 import ForgotPassword from "./pages/ForgotPassword";
 import ResetPassword from "./pages/ResetPassword";
 import RecruiterHome from "./pages/RecruiterHome";
@@ -51,6 +52,7 @@ export default function App() {
   return (
     <Routes>
       <Route path="/login" element={<LoginRoute user={user} />} />
+      <Route path="/oauth/callback" element={isolate(<OAuthCallback />, "OAuth Sign In")} />
       <Route path="/forgot-password" element={isolate(<ForgotPassword />, "Reset password")} />
       <Route path="/reset-password" element={isolate(<ResetPassword />, "Reset password")} />
       <Route path="/" element={isolate(<Landing />, "Home")} />

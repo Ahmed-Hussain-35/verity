@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { api, fetchBlob } from "../api";
 import { useAuth } from "../AuthContext";
 import { useUI } from "../UIContext";
@@ -72,6 +72,7 @@ const SOCIAL_ACCOUNTS = [
 export default function Profile() {
   const { user, setUser, refreshUser, logout } = useAuth();
   const { confirm, promptModal, toast } = useUI();
+  const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
 
   const [editing, setEditing] = useState(false);
@@ -96,6 +97,20 @@ export default function Profile() {
   const [connectingKey, setConnectingKey] = useState("");
   const [connectVal, setConnectVal] = useState("");
   const [connectBusy, setConnectBusy] = useState(false);
+  const [oauthProviders, setOauthProviders] = useState({ github: false, linkedin: false });
+
+  useEffect(() => {
+    const oauthErr = searchParams.get("oauth_error");
+    if (oauthErr) {
+      toast(oauthErr, "error");
+      const next = new URLSearchParams(searchParams);
+      next.delete("oauth_error");
+      setSearchParams(next, { replace: true });
+    }
+    api("/api/auth/oauth/providers")
+      .then((d) => setOauthProviders((prev) => ({ ...prev, ...d })))
+      .catch(() => {});
+  }, []);
   const [busy, setBusy] = useState(false);
   const [pw, setPw] = useState({ currentPassword: "", newPassword: "" });
   const [pwBusy, setPwBusy] = useState(false);
@@ -178,17 +193,35 @@ export default function Profile() {
   async function saveSocialLink(key, rawValue) {
     setConnectBusy(true);
     try {
-      const res = await api("/api/auth/me", {
-        method: "PATCH",
-        body: { profile: { links: { [key]: rawValue } } },
-      });
+      let res;
+      if (!rawValue && (key === "github" || key === "linkedin") && pVerified(key)) {
+        res = await api(`/api/auth/oauth/${key}`, { method: "DELETE" });
+      } else {
+        res = await api("/api/auth/me", {
+          method: "PATCH",
+          body: { profile: { links: { [key]: rawValue } } },
+        });
+      }
       setUser(res.user);
       setConnectingKey("");
       setConnectVal("");
-      toast(rawValue ? "Profile link connected" : "Profile link disconnected", "ok");
+      toast(rawValue ? "Profile link saved" : "Profile disconnected", "ok");
     } catch (err) {
       toast(err.message, "error");
     } finally {
+      setConnectBusy(false);
+    }
+  }
+
+  const pVerified = (key) => Boolean(user?.profile?.verifiedLinks?.[key]);
+
+  async function startOAuthConnect(provider) {
+    setConnectBusy(true);
+    try {
+      const res = await api(`/api/auth/oauth/${provider}/connect`, { method: "POST" });
+      if (res?.url) window.location.href = res.url;
+    } catch (err) {
+      toast(err.message, "error");
       setConnectBusy(false);
     }
   }
@@ -436,19 +469,30 @@ export default function Profile() {
               {SOCIAL_ACCOUNTS.filter((acc) => acc.roles.includes(user?.role || "candidate")).map((acc) => {
                 const rawUrl = p.links?.[acc.key] || "";
                 const href = safeHref(rawUrl);
+                const isOAuthProvider = acc.key === "github" || acc.key === "linkedin";
+                const isVerified = isOAuthProvider && Boolean(p.verifiedLinks?.[acc.key]);
+                const verifiedName = isOAuthProvider ? p.verifiedNames?.[acc.key] || "" : "";
+                const oauthReady = isOAuthProvider && Boolean(oauthProviders[acc.key]);
                 const label = user?.role === "recruiter" && acc.labelRecruiter ? acc.labelRecruiter : acc.label;
                 const isEditingThis = connectingKey === acc.key;
                 const displayHandle = href
                   ? href.replace(/^https?:\/\/(www\.)?/i, "").replace(/\/$/, "")
-                  : "";
+                  : verifiedName || "";
                 return (
                   <div className="cw-list-row" key={acc.key} style={{ gap: 12 }}>
                     <div className="row" style={{ alignItems: "center", gap: 12, flex: 1, minWidth: 210 }}>
                       <div className="social-icon-box" aria-hidden="true">{acc.icon}</div>
                       <div style={{ minWidth: 0 }}>
-                        <div style={{ fontWeight: 600, fontSize: "0.92rem" }}>{label}</div>
+                        <div className="row" style={{ gap: 8, alignItems: "center" }}>
+                          <span style={{ fontWeight: 600, fontSize: "0.92rem" }}>{label}</span>
+                          {isVerified && (
+                            <span className="chip ok" style={{ padding: "1px 7px", fontSize: "0.7rem" }}>
+                              Verified
+                            </span>
+                          )}
+                        </div>
                         <div className="muted small" style={{ margin: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: 320 }}>
-                          {href ? displayHandle : "Not connected"}
+                          {displayHandle || "Not connected"}
                         </div>
                       </div>
                     </div>
@@ -485,6 +529,17 @@ export default function Profile() {
                       </form>
                     ) : (
                       <div className="actions" style={{ margin: 0 }}>
+                        {isOAuthProvider && !isVerified && (
+                          <button
+                            type="button"
+                            className="btn small-btn"
+                            disabled={connectBusy}
+                            onClick={() => startOAuthConnect(acc.key)}
+                            title={oauthReady ? `Authenticate with ${label}` : `Requires ${acc.key.toUpperCase()} OAuth keys on server`}
+                          >
+                            {href ? `Verify ${label}` : `Login with ${label}`}
+                          </button>
+                        )}
                         {href ? (
                           <>
                             <a className="btn ghost small-btn" href={href} target="_blank" rel="noreferrer">
@@ -510,16 +565,28 @@ export default function Profile() {
                             </button>
                           </>
                         ) : (
-                          <button
-                            type="button"
-                            className="btn small-btn"
-                            onClick={() => {
-                              setConnectingKey(acc.key);
-                              setConnectVal("");
-                            }}
-                          >
-                            Connect {label}
-                          </button>
+                          <>
+                            <button
+                              type="button"
+                              className={`btn ${isOAuthProvider ? "ghost" : ""} small-btn`}
+                              onClick={() => {
+                                setConnectingKey(acc.key);
+                                setConnectVal("");
+                              }}
+                            >
+                              {isOAuthProvider ? "Add URL" : `Connect ${label}`}
+                            </button>
+                            {isVerified && (
+                              <button
+                                type="button"
+                                className="btn danger small-btn"
+                                disabled={connectBusy}
+                                onClick={() => saveSocialLink(acc.key, "")}
+                              >
+                                Disconnect
+                              </button>
+                            )}
+                          </>
                         )}
                       </div>
                     )}

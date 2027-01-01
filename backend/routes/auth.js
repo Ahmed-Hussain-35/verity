@@ -78,6 +78,157 @@ function normalizeSocialLink(kind, raw) {
   }
 }
 
+const usedOAuthJtis = new Set();
+function consumeOAuthJti(jti) {
+  if (!jti || usedOAuthJtis.has(jti)) return false;
+  if (usedOAuthJtis.size >= 5000) usedOAuthJtis.clear();
+  usedOAuthJtis.add(jti);
+  return true;
+}
+
+const getFrontendBase = () =>
+  (process.env.FRONTEND_URL || "http://localhost:5173").split(",")[0].trim().replace(/\/+$/, "");
+
+const safeNextPath = (raw, fallback = "/dashboard") => {
+  const s = String(raw || "").trim();
+  return s.startsWith("/") && !s.startsWith("//") ? s : fallback;
+};
+
+function getOAuthProviderConfig(provider) {
+  if (provider === "github") {
+    return {
+      label: "GitHub",
+      clientId: process.env.GITHUB_CLIENT_ID || "",
+      clientSecret: process.env.GITHUB_CLIENT_SECRET || "",
+      idField: "githubId",
+    };
+  }
+  if (provider === "linkedin") {
+    return {
+      label: "LinkedIn",
+      clientId: process.env.LINKEDIN_CLIENT_ID || "",
+      clientSecret: process.env.LINKEDIN_CLIENT_SECRET || "",
+      idField: "linkedinId",
+    };
+  }
+  return null;
+}
+
+function buildOAuthUrl(provider, req, { mode, userId = "", role = "candidate", next }) {
+  const cfg = getOAuthProviderConfig(provider);
+  if (!cfg) return { error: "Unsupported OAuth provider" };
+  if (!cfg.clientId || !cfg.clientSecret) {
+    return {
+      error: `${cfg.label} OAuth is not configured on the server yet (add ${provider.toUpperCase()}_CLIENT_ID and ${provider.toUpperCase()}_CLIENT_SECRET on Render).`,
+    };
+  }
+  const backendBase = (process.env.BACKEND_URL || `${req.protocol}://${req.get("host")}`).replace(/\/+$/, "");
+  const callbackUrl = `${backendBase}/api/auth/oauth/${provider}/callback`;
+  const state = jwt.sign(
+    {
+      typ: "oauth_state",
+      provider,
+      mode,
+      userId: String(userId || ""),
+      role: role === "recruiter" ? "recruiter" : "candidate",
+      next: safeNextPath(next, mode === "connect" ? "/profile" : "/dashboard"),
+      jti: crypto.randomBytes(12).toString("hex"),
+    },
+    getJwtSecret(),
+    { algorithm: "HS256", expiresIn: "10m" }
+  );
+
+  if (provider === "github") {
+    const u = new URL("https://github.com/login/oauth/authorize");
+    u.searchParams.set("client_id", cfg.clientId);
+    u.searchParams.set("redirect_uri", callbackUrl);
+    u.searchParams.set("scope", "read:user user:email");
+    u.searchParams.set("state", state);
+    return { url: u.toString() };
+  }
+
+  const u = new URL("https://www.linkedin.com/oauth/v2/authorization");
+  u.searchParams.set("response_type", "code");
+  u.searchParams.set("client_id", cfg.clientId);
+  u.searchParams.set("redirect_uri", callbackUrl);
+  u.searchParams.set("scope", "openid profile email");
+  u.searchParams.set("state", state);
+  return { url: u.toString() };
+}
+
+async function fetchOAuthProfile(provider, code, callbackUrl, cfg) {
+  if (provider === "github") {
+    const tokenRes = await fetch("https://github.com/login/oauth/access_token", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify({
+        client_id: cfg.clientId,
+        client_secret: cfg.clientSecret,
+        code,
+        redirect_uri: callbackUrl,
+      }),
+    });
+    const tokenData = await tokenRes.json().catch(() => ({}));
+    if (!tokenData?.access_token) throw new Error("GitHub did not return an access token");
+
+    const ghHeaders = {
+      Authorization: `Bearer ${tokenData.access_token}`,
+      Accept: "application/vnd.github+json",
+      "User-Agent": "Verity-Hiring-Platform",
+    };
+    const userRes = await fetch("https://api.github.com/user", { headers: ghHeaders });
+    const ghUser = await userRes.json().catch(() => ({}));
+    if (!ghUser?.id) throw new Error("Could not load GitHub profile");
+
+    let verifiedEmail = "";
+    const emailsRes = await fetch("https://api.github.com/user/emails", { headers: ghHeaders }).catch(() => null);
+    if (emailsRes?.ok) {
+      const emails = await emailsRes.json().catch(() => []);
+      if (Array.isArray(emails)) {
+        const primary = emails.find((e) => e.primary && e.verified) || emails.find((e) => e.verified);
+        verifiedEmail = primary?.email ? String(primary.email).trim().toLowerCase() : "";
+      }
+    }
+
+    return {
+      providerId: String(ghUser.id),
+      name: String(ghUser.name || ghUser.login || "GitHub User").slice(0, 80),
+      displayName: ghUser.login ? `@${ghUser.login}` : ghUser.name || "GitHub",
+      profileUrl: ghUser.html_url || (ghUser.login ? `https://github.com/${ghUser.login}` : ""),
+      verifiedEmail,
+    };
+  }
+
+  const tokenParams = new URLSearchParams({
+    grant_type: "authorization_code",
+    code,
+    redirect_uri: callbackUrl,
+    client_id: cfg.clientId,
+    client_secret: cfg.clientSecret,
+  });
+  const tokenRes = await fetch("https://www.linkedin.com/oauth/v2/accessToken", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: tokenParams.toString(),
+  });
+  const tokenData = await tokenRes.json().catch(() => ({}));
+  if (!tokenData?.access_token) throw new Error("LinkedIn did not return an access token");
+
+  const infoRes = await fetch("https://api.linkedin.com/v2/userinfo", {
+    headers: { Authorization: `Bearer ${tokenData.access_token}` },
+  });
+  const liUser = await infoRes.json().catch(() => ({}));
+  if (!liUser?.sub) throw new Error("Could not load LinkedIn profile");
+
+  return {
+    providerId: String(liUser.sub),
+    name: String(liUser.name || [liUser.given_name, liUser.family_name].filter(Boolean).join(" ") || "LinkedIn User").slice(0, 80),
+    displayName: liUser.name || liUser.email || "LinkedIn Verified",
+    profileUrl: "",
+    verifiedEmail: liUser.email && liUser.email_verified ? String(liUser.email).trim().toLowerCase() : "",
+  };
+}
+
 const sign = (u) =>
   jwt.sign(
     { id: u._id, role: u.role, name: u.name, tv: u.tokenVersion ?? 0 },
@@ -92,6 +243,8 @@ const publicUser = (u) => ({
   role: u.role,
   hasPassword: Boolean(u.password),
   hasGoogle: Boolean(u.googleId),
+  hasGithub: Boolean(u.githubId),
+  hasLinkedin: Boolean(u.linkedinId),
   profile: {
     headline: u.profile?.headline || "",
     bio: u.profile?.bio || "",
@@ -107,6 +260,14 @@ const publicUser = (u) => ({
       leetcode: u.profile?.links?.leetcode || "",
       x: u.profile?.links?.x || "",
       portfolio: u.profile?.links?.portfolio || "",
+    },
+    verifiedLinks: {
+      github: Boolean(u.profile?.verifiedLinks?.github || u.githubId),
+      linkedin: Boolean(u.profile?.verifiedLinks?.linkedin || u.linkedinId),
+    },
+    verifiedNames: {
+      github: u.profile?.verifiedNames?.github || "",
+      linkedin: u.profile?.verifiedNames?.linkedin || "",
     },
     savedResumeName: u.profile?.savedResume?.name || "",
     savedResumeUpdatedAt: u.profile?.savedResume?.updatedAt || null,
@@ -158,8 +319,8 @@ router.post("/login", authLimit, async (req, res) => {
       return res.status(401).json({ error: "Wrong email or password" });
     }
     if (!user.password) {
-      auditLog("auth.login_failed", { userId: user._id, ip: req.ip, detail: "google_only_account" });
-      return res.status(400).json({ error: "This account uses Google sign-in" });
+      auditLog("auth.login_failed", { userId: user._id, ip: req.ip, detail: "oauth_only_account" });
+      return res.status(400).json({ error: "This account uses social sign-in (Google, GitHub, or LinkedIn)" });
     }
     if (!(await verifyPassword(user.password, rawPassword))) {
       auditLog("auth.login_failed", { userId: user._id, ip: req.ip, detail: "bad_password" });
@@ -215,6 +376,180 @@ router.post("/google", authLimit, async (req, res) => {
     auditLog("auth.google_failed", { ip: req.ip, detail: "token_invalid" });
     res.status(401).json({ error: "Google sign-in failed" });
   }
+});
+
+router.get("/oauth/providers", (req, res) => {
+  res.json({
+    google: Boolean(process.env.GOOGLE_CLIENT_ID),
+    github: Boolean(process.env.GITHUB_CLIENT_ID && process.env.GITHUB_CLIENT_SECRET),
+    linkedin: Boolean(process.env.LINKEDIN_CLIENT_ID && process.env.LINKEDIN_CLIENT_SECRET),
+  });
+});
+
+router.get("/oauth/:provider", authLimit, (req, res) => {
+  const provider = String(req.params.provider || "").toLowerCase();
+  const next = safeNextPath(req.query.next, "/dashboard");
+  const built = buildOAuthUrl(provider, req, {
+    mode: "login",
+    role: req.query.role,
+    next,
+  });
+  if (built.error) {
+    const front = getFrontendBase();
+    return res.redirect(`${front}/login?oauth_error=${encodeURIComponent(built.error)}`);
+  }
+  res.redirect(built.url);
+});
+
+router.post("/oauth/:provider/connect", requireAuth, meWriteLimit, (req, res) => {
+  const provider = String(req.params.provider || "").toLowerCase();
+  const built = buildOAuthUrl(provider, req, {
+    mode: "connect",
+    userId: req.user.id,
+    next: "/profile",
+  });
+  if (built.error) return res.status(503).json({ error: built.error });
+  res.json({ url: built.url });
+});
+
+router.get("/oauth/:provider/callback", authLimit, async (req, res) => {
+  const provider = String(req.params.provider || "").toLowerCase();
+  const front = getFrontendBase();
+  const cfg = getOAuthProviderConfig(provider);
+  const failRedirect = (msg, fallbackPath = "/login") =>
+    res.redirect(`${front}${fallbackPath}?oauth_error=${encodeURIComponent(msg)}`);
+
+  if (!cfg || !cfg.clientId || !cfg.clientSecret) {
+    return failRedirect("OAuth provider is not configured.");
+  }
+
+  let decoded;
+  try {
+    decoded = jwt.verify(String(req.query.state || ""), getJwtSecret(), { algorithms: ["HS256"] });
+    if (decoded?.typ !== "oauth_state" || decoded.provider !== provider || !consumeOAuthJti(decoded.jti)) {
+      throw new Error("Invalid OAuth state");
+    }
+  } catch {
+    return failRedirect("OAuth session expired or invalid. Please try again.");
+  }
+
+  const returnPath = decoded.mode === "connect" ? "/profile" : "/login";
+  if (req.query.error) {
+    return failRedirect(`${cfg.label} sign-in was cancelled.`, returnPath);
+  }
+  const code = String(req.query.code || "");
+  if (!code) return failRedirect("Missing authorization code.", returnPath);
+
+  try {
+    const backendBase = (process.env.BACKEND_URL || `${req.protocol}://${req.get("host")}`).replace(/\/+$/, "");
+    const callbackUrl = `${backendBase}/api/auth/oauth/${provider}/callback`;
+    const prof = await fetchOAuthProfile(provider, code, callbackUrl, cfg);
+
+    let user;
+    if (decoded.mode === "connect") {
+      user = await User.findById(decoded.userId).select("+password");
+      if (!user) return failRedirect("Account not found.", "/login");
+      const taken = await User.findOne({ [cfg.idField]: prof.providerId, _id: { $ne: user._id } }).select("_id").lean();
+      if (taken) {
+        return failRedirect(`This ${cfg.label} account is already linked to another Verity account.`, "/profile");
+      }
+      user[cfg.idField] = prof.providerId;
+      if (!user.profile) user.profile = {};
+      if (!user.profile.links) user.profile.links = {};
+      if (!user.profile.verifiedLinks) user.profile.verifiedLinks = {};
+      if (!user.profile.verifiedNames) user.profile.verifiedNames = {};
+      if (prof.profileUrl) user.profile.links[provider] = prof.profileUrl;
+      user.profile.verifiedLinks[provider] = true;
+      user.profile.verifiedNames[provider] = prof.displayName;
+      await user.save();
+      auditLog(`auth.${provider}_connected`, { userId: user._id, ip: req.ip });
+    } else {
+      user = await User.findOne({ [cfg.idField]: prof.providerId }).select("+password");
+      if (!user && prof.verifiedEmail) {
+        const existingByEmail = await User.findOne({ email: prof.verifiedEmail }).select("_id").lean();
+        if (existingByEmail) {
+          return failRedirect(
+            `An account with ${prof.verifiedEmail} already exists. Sign in with your password or Google first, then connect ${cfg.label} from Profile.`,
+            "/login"
+          );
+        }
+      }
+      if (!user) {
+        if (!prof.verifiedEmail) {
+          return failRedirect(`Your ${cfg.label} account does not have a verified email address.`, "/login");
+        }
+        user = await User.create({
+          name: prof.name,
+          email: prof.verifiedEmail,
+          [cfg.idField]: prof.providerId,
+          role: decoded.role === "recruiter" ? "recruiter" : "candidate",
+          profile: {
+            links: prof.profileUrl ? { [provider]: prof.profileUrl } : {},
+            verifiedLinks: { [provider]: true },
+            verifiedNames: { [provider]: prof.displayName },
+          },
+        });
+      }
+      auditLog(`auth.${provider}_login`, { userId: user._id, role: user.role, ip: req.ip });
+    }
+
+    const handoffCode = jwt.sign(
+      {
+        typ: "oauth_handoff",
+        userId: String(user._id),
+        mode: decoded.mode,
+        provider,
+        next: safeNextPath(decoded.next, decoded.mode === "connect" ? "/profile" : "/dashboard"),
+        jti: crypto.randomBytes(12).toString("hex"),
+      },
+      getJwtSecret(),
+      { algorithm: "HS256", expiresIn: "90s" }
+    );
+    res.redirect(`${front}/oauth/callback?code=${encodeURIComponent(handoffCode)}`);
+  } catch (err) {
+    console.error(`OAuth ${provider} error:`, err.message);
+    return failRedirect(`${cfg.label} authentication failed. Please try again.`, returnPath);
+  }
+});
+
+router.post("/oauth/exchange", authLimit, async (req, res) => {
+  try {
+    const code = String(req.body?.code || "");
+    if (!code) return res.status(400).json({ error: "Missing OAuth exchange code" });
+    const decoded = jwt.verify(code, getJwtSecret(), { algorithms: ["HS256"] });
+    if (decoded?.typ !== "oauth_handoff" || !consumeOAuthJti(decoded.jti)) {
+      return res.status(401).json({ error: "OAuth code is invalid or already used" });
+    }
+    const user = await User.findById(decoded.userId).select("+password");
+    if (!user) return res.status(404).json({ error: "Account not found" });
+    res.json({
+      token: sign(user),
+      user: publicUser(user),
+      mode: decoded.mode,
+      provider: decoded.provider,
+      next: safeNextPath(decoded.next, decoded.mode === "connect" ? "/profile" : "/dashboard"),
+    });
+  } catch {
+    res.status(401).json({ error: "OAuth session expired. Please try again." });
+  }
+});
+
+router.delete("/oauth/:provider", requireAuth, meWriteLimit, async (req, res) => {
+  const provider = String(req.params.provider || "").toLowerCase();
+  const cfg = getOAuthProviderConfig(provider);
+  if (!cfg) return res.status(400).json({ error: "Unsupported provider" });
+  const user = await User.findById(req.user.id).select("+password");
+  if (!user) return res.status(404).json({ error: "User not found" });
+
+  user[cfg.idField] = undefined;
+  if (user.profile?.verifiedLinks) user.profile.verifiedLinks[provider] = false;
+  if (user.profile?.verifiedNames) user.profile.verifiedNames[provider] = "";
+  if (req.query.keepLink !== "1" && user.profile?.links) {
+    user.profile.links[provider] = "";
+  }
+  await user.save();
+  auditLog(`auth.${provider}_disconnected`, { userId: user._id, ip: req.ip });
+  res.json({ user: publicUser(user) });
 });
 
 router.post("/logout", requireAuth, async (req, res) => {

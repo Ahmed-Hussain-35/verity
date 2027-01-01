@@ -56,6 +56,12 @@ export function AuthProvider({ children }) {
     saveSession(await api("/api/auth/google", { method: "POST", body: { credential, role } }));
   }
 
+  async function completeOAuth(code) {
+    const data = await api("/api/auth/oauth/exchange", { method: "POST", body: { code } });
+    saveSession(data);
+    return data;
+  }
+
   function logout() {
     if (localStorage.getItem("verity_token")) {
       api("/api/auth/logout", { method: "POST" }).catch(() => {});
@@ -71,7 +77,7 @@ export function AuthProvider({ children }) {
   }
 
   return (
-    <AuthContext.Provider value={{ user, setUser, refreshUser, loading, authenticate, googleLogin, logout }}>
+    <AuthContext.Provider value={{ user, setUser, refreshUser, loading, authenticate, googleLogin, completeOAuth, logout }}>
       {children}
     </AuthContext.Provider>
   );
