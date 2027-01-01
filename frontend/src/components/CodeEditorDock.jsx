@@ -1,9 +1,10 @@
 import { useRef, useState } from "react";
+import { api } from "../api";
 
 const LANGUAGES = [
   { id: "javascript", label: "JavaScript (Runnable)" },
-  { id: "sql", label: "SQL" },
-  { id: "python", label: "Python" },
+  { id: "python", label: "Python (Sandbox)" },
+  { id: "sql", label: "SQL (Sandbox)" },
   { id: "text", label: "Pseudocode / Text" },
 ];
 
@@ -110,11 +111,21 @@ export default function CodeEditorDock({
   }
 
   async function runSandbox() {
-    if (!value.trim() || running || lang !== "javascript") return;
+    if (!value.trim() || running || lang === "text") return;
     setRunning(true);
     try {
-      const res = await runJsInIsolatedWorker(value);
-      setRunResult(res);
+      if (lang === "javascript") {
+        const res = await runJsInIsolatedWorker(value);
+        setRunResult(res);
+      } else {
+        const res = await api("/api/interviews/run-code", {
+          method: "POST",
+          body: { language: lang, code: value },
+        });
+        setRunResult({ ok: Boolean(res?.ok), output: String(res?.output || "") });
+      }
+    } catch (err) {
+      setRunResult({ ok: false, output: err?.message || "Sandbox unavailable" });
     } finally {
       setRunning(false);
     }
@@ -198,17 +209,17 @@ export default function CodeEditorDock({
         </pre>
       )}
 
-      {(lang === "javascript" || (effectiveVoiceMode && value.trim().length > 0)) && (
+      {(lang !== "text" || (effectiveVoiceMode && value.trim().length > 0)) && (
         <div className="actions" style={{ justifyContent: "space-between", alignItems: "center" }}>
           <div>
-            {lang === "javascript" && (
+            {lang !== "text" && (
               <button
                 type="button"
                 className="btn ghost small-btn"
                 disabled={!value.trim() || running}
                 onClick={runSandbox}
               >
-                {running ? "Running..." : "▶ Run JS"}
+                {running ? "Running..." : `▶ Run ${lang === "javascript" ? "JS" : lang.toUpperCase()}`}
               </button>
             )}
           </div>

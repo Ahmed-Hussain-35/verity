@@ -7,6 +7,7 @@ const applicationSchema = new mongoose.Schema(
     resumeText: { type: String, default: "" },
     resumeFile: {
       data: { type: Buffer, select: false },
+      storageKey: String,
       mime: String,
       name: String,
     },

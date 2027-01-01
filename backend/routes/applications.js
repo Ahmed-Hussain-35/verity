@@ -8,6 +8,8 @@ import { requireAuth, requireRole } from "../middleware/auth.js";
 import { rateLimit } from "../middleware/rateLimit.js";
 import { fileToText, analyzeResume, detectResumeMime } from "../services/resume.js";
 import { isEmailConfigured, sendEmail } from "../services/email.js";
+import { createTaskQueue } from "../services/queue.js";
+import { deleteObject, getObjectBuffer, isObjectStorageConfigured, putObject } from "../services/storage.js";
 import {
   auditLog,
   consumeDailyAiQuota,
@@ -18,6 +20,7 @@ import { inspectSebRequest } from "../utils/seb.js";
 
 const router = Router();
 router.use(requireAuth);
+const enqueueApply = createTaskQueue({ concurrency: 4, maxQueued: 50 });
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } });
 const applyLimit = rateLimit({
   windowMs: 10 * 60 * 1000,
@@ -64,28 +67,37 @@ router.post("/apply/:jobId", requireRole("candidate"), applyLimit, upload.single
     if (existing && existing.status !== "resume_rejected")
       return res.status(409).json({ error: "You have already applied to this job" });
 
-    const resumeText = await fileToText(fileBuffer);
-
-    // a rejected candidate may re-apply with a different resume, or the same resume if cutoff/CGPA requirements changed
-    if (
-      existing &&
-      existing.resumeText === resumeText &&
-      ((existing.match?.score ?? 0) < job.atsCutoff || !existing.match?.cgpaOk)
-    )
-      return res.status(409).json({
-        error: "This is the same resume you already submitted. Update it and try again.",
-      });
-
-    await consumeDailyAiQuota(req.user.id, "llm");
-    const { extracted, match } = await analyzeResume({ resumeText, job });
+    const { resumeText, extracted, match } = await enqueueApply(async () => {
+      const text = await fileToText(fileBuffer);
+      if (
+        existing &&
+        existing.resumeText === text &&
+        ((existing.match?.score ?? 0) < job.atsCutoff || !existing.match?.cgpaOk)
+      ) {
+        const dupErr = new Error("This is the same resume you already submitted. Update it and try again.");
+        dupErr.status = 409;
+        throw dupErr;
+      }
+      await consumeDailyAiQuota(req.user.id, "llm");
+      const analysis = await analyzeResume({ resumeText: text, job });
+      return { resumeText: text, ...analysis };
+    });
     const passed = match.score >= job.atsCutoff && match.cgpaOk;
+
+    const cleanName = sanitizeFilename(fileName, "resume.pdf");
+    let storageKey;
+    if (isObjectStorageConfigured()) {
+      const ext = detectedMime === "application/pdf" ? "pdf" : "docx";
+      storageKey = `resumes/${job._id}/${req.user.id}.${ext}`;
+      await putObject({ key: storageKey, buffer: fileBuffer, contentType: detectedMime });
+    }
 
     const app = existing || new Application({ job: job._id, candidate: req.user.id });
     app.resumeText = resumeText;
     app.resumeFile = {
-      data: fileBuffer,
+      ...(storageKey ? { storageKey, data: undefined } : { data: fileBuffer, storageKey: undefined }),
       mime: detectedMime,
-      name: sanitizeFilename(fileName, "resume.pdf"),
+      name: cleanName,
     };
     app.extracted = extracted;
     app.match = match;
@@ -416,6 +428,9 @@ router.delete("/:id", requireRole("candidate"), async (req, res) => {
         error: "Your interview session has already been initialized — ask the recruiter for a retake instead of withdrawing.",
       });
     }
+    if (app.resumeFile?.storageKey) {
+      await deleteObject(app.resumeFile.storageKey);
+    }
     await Application.deleteOne({ _id: app._id });
     res.json({ withdrawn: true });
   } catch (e) {
@@ -699,22 +714,27 @@ router.get("/review/:id", requireRole("recruiter"), async (req, res) => {
 router.get("/review/:id/resume", requireRole("recruiter"), async (req, res) => {
   try {
     const app = await Application.findById(req.params.id)
-      .select("+resumeFile.data resumeFile.mime resumeFile.name job")
+      .select("+resumeFile.data resumeFile.storageKey resumeFile.mime resumeFile.name job")
       .populate("job", "recruiter collaborators");
     if (!app || !isJobManager(app.job, req.user.id))
       return res.status(404).json({ error: "Application not found" });
-    if (!app.resumeFile?.data?.length)
+
+    let fileBuf = app.resumeFile?.data;
+    if ((!fileBuf || !fileBuf.length) && app.resumeFile?.storageKey) {
+      fileBuf = await getObjectBuffer(app.resumeFile.storageKey);
+    }
+    if (!fileBuf?.length)
       return res.status(404).json({ error: "Resume file not found" });
 
     const safeName = sanitizeFilename(app.resumeFile.name, "resume.pdf");
-    const safeMime = detectResumeMime(app.resumeFile.data) || "application/octet-stream";
+    const safeMime = detectResumeMime(fileBuf) || "application/octet-stream";
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("Content-Type", safeMime);
     res.setHeader(
       "Content-Disposition",
       `${safeMime === "application/pdf" ? "inline" : "attachment"}; filename="${safeName}"`
     );
-    res.send(app.resumeFile.data);
+    res.send(fileBuf);
   } catch (e) {
     if (e.name === "CastError") return res.status(400).json({ error: "Invalid application id" });
     res.status(500).json({ error: e.message });

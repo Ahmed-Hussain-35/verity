@@ -1167,6 +1167,62 @@ router.post(
   }
 );
 
+const SANDBOX_LANGS = {
+  python: { language: "python", version: "3.10.0" },
+  sql: { language: "sqlite3", version: "3.36.0" },
+  javascript: { language: "javascript", version: "18.15.0" },
+};
+
+const runCodeLimit = rateLimit({
+  windowMs: 60 * 1000,
+  max: 20,
+  prefix: "run_code",
+  message: "Too many code executions. Please wait a moment.",
+});
+
+// Multi-language sandbox execution hook (Piston / compatible CODE_SANDBOX_URL)
+router.post("/run-code", requireAuth, runCodeLimit, async (req, res) => {
+  const { language = "python", code = "" } = req.body || {};
+  const spec = SANDBOX_LANGS[String(language).toLowerCase()];
+  if (!spec) return res.status(400).json({ error: "Unsupported language for sandbox runner." });
+  const source = String(code || "").slice(0, 12000);
+  if (!source.trim()) return res.status(400).json({ error: "Code cannot be empty." });
+
+  const sandboxUrl = String(process.env.CODE_SANDBOX_URL || "").trim().replace(/\/+$/, "");
+  if (!sandboxUrl) {
+    return res.status(503).json({
+      error: "Remote Python/SQL sandbox is not configured (set CODE_SANDBOX_URL on Render). JavaScript runs natively in-browser.",
+    });
+  }
+
+  try {
+    const r = await fetch(sandboxUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      signal: AbortSignal.timeout(8000),
+      body: JSON.stringify({
+        language: spec.language,
+        version: spec.version,
+        files: [{ content: source }],
+        run_timeout: 3000,
+      }),
+    });
+    if (!r.ok) {
+      return res.status(502).json({ error: `Code sandbox returned status ${r.status}` });
+    }
+    const data = await r.json();
+    const run = data?.run || {};
+    const stdout = String(run.stdout || "");
+    const stderr = String(run.stderr || "");
+    res.json({
+      ok: Number(run.code ?? 0) === 0 && !stderr,
+      output: [stdout, stderr].filter(Boolean).join("\n") || "(executed with no output)",
+    });
+  } catch {
+    res.status(502).json({ error: "Code sandbox timed out or was unreachable." });
+  }
+});
+
 // the candidate ends the interview early (or it ends by itself / on violation limit)
 router.post("/:id/finish", requireRole("candidate"), async (req, res) => {
   try {

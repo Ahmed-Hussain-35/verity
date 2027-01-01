@@ -79,11 +79,48 @@ function normalizeSocialLink(kind, raw) {
 }
 
 const usedOAuthJtis = new Set();
-function consumeOAuthJti(jti) {
-  if (!jti || usedOAuthJtis.has(jti)) return false;
+async function consumeOAuthJti(jti) {
+  if (!jti) return false;
+  const redisUrl = process.env.UPSTASH_REDIS_REST_URL;
+  const redisToken = process.env.UPSTASH_REDIS_REST_TOKEN;
+  if (redisUrl && redisToken) {
+    try {
+      const res = await fetch(`${redisUrl.replace(/\/+$/, "")}/set/verity:jti:${encodeURIComponent(jti)}/1/EX/900/NX`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${redisToken}` },
+        signal: AbortSignal.timeout(1500),
+      });
+      if (res.ok) {
+        const d = await res.json();
+        return d?.result === "OK";
+      }
+    } catch {}
+  }
+  if (usedOAuthJtis.has(jti)) return false;
   if (usedOAuthJtis.size >= 5000) usedOAuthJtis.clear();
   usedOAuthJtis.add(jti);
   return true;
+}
+
+function setSessionCookie(res, token) {
+  const isProd = process.env.NODE_ENV === "production";
+  res.cookie("verity_session", token, {
+    httpOnly: true,
+    secure: isProd,
+    sameSite: isProd ? "none" : "lax",
+    path: "/api",
+    maxAge: 7 * 24 * 60 * 60 * 1000,
+  });
+}
+
+function clearSessionCookie(res) {
+  const isProd = process.env.NODE_ENV === "production";
+  res.clearCookie("verity_session", {
+    httpOnly: true,
+    secure: isProd,
+    sameSite: isProd ? "none" : "lax",
+    path: "/api",
+  });
 }
 
 const getFrontendBase = () =>
@@ -317,7 +354,9 @@ router.post("/register", authLimit, async (req, res) => {
       }).catch((e) => console.error("Verification email send failed:", e.message));
     }
     auditLog("auth.register", { userId: user._id, role: user.role, ip: req.ip });
-    res.json({ token: sign(user), user: publicUser(user) });
+    const token = sign(user);
+    setSessionCookie(res, token);
+    res.json({ token, user: publicUser(user) });
   } catch (e) {
     console.error("Register error:", e.message);
     res.status(500).json({ error: safeErrorMessage(e, "Could not create account.") });
@@ -350,7 +389,9 @@ router.post("/login", authLimit, async (req, res) => {
       await user.save();
     }
     auditLog("auth.login", { userId: user._id, role: user.role, ip: req.ip });
-    res.json({ token: sign(user), user: publicUser(user) });
+    const token = sign(user);
+    setSessionCookie(res, token);
+    res.json({ token, user: publicUser(user) });
   } catch (e) {
     console.error("Login error:", e.message);
     res.status(500).json({ error: safeErrorMessage(e, "Could not sign in.") });
@@ -391,7 +432,9 @@ router.post("/google", authLimit, async (req, res) => {
       });
     }
     auditLog("auth.google_login", { userId: user._id, role: user.role, ip: req.ip });
-    res.json({ token: sign(user), user: publicUser(user) });
+    const token = sign(user);
+    setSessionCookie(res, token);
+    res.json({ token, user: publicUser(user) });
   } catch {
     auditLog("auth.google_failed", { ip: req.ip, detail: "token_invalid" });
     res.status(401).json({ error: "Google sign-in failed" });
@@ -446,7 +489,7 @@ router.get("/oauth/:provider/callback", authLimit, async (req, res) => {
   let decoded;
   try {
     decoded = jwt.verify(String(req.query.state || ""), getJwtSecret(), { algorithms: ["HS256"] });
-    if (decoded?.typ !== "oauth_state" || decoded.provider !== provider || !consumeOAuthJti(decoded.jti)) {
+    if (decoded?.typ !== "oauth_state" || decoded.provider !== provider || !(await consumeOAuthJti(decoded.jti))) {
       throw new Error("Invalid OAuth state");
     }
   } catch {
@@ -538,13 +581,15 @@ router.post("/oauth/exchange", authLimit, async (req, res) => {
     const code = String(req.body?.code || "");
     if (!code) return res.status(400).json({ error: "Missing OAuth exchange code" });
     const decoded = jwt.verify(code, getJwtSecret(), { algorithms: ["HS256"] });
-    if (decoded?.typ !== "oauth_handoff" || !consumeOAuthJti(decoded.jti)) {
+    if (decoded?.typ !== "oauth_handoff" || !(await consumeOAuthJti(decoded.jti))) {
       return res.status(401).json({ error: "OAuth code is invalid or already used" });
     }
     const user = await User.findById(decoded.userId).select("+password");
     if (!user) return res.status(404).json({ error: "Account not found" });
+    const token = sign(user);
+    setSessionCookie(res, token);
     res.json({
-      token: sign(user),
+      token,
       user: publicUser(user),
       mode: decoded.mode,
       provider: decoded.provider,
@@ -575,6 +620,7 @@ router.delete("/oauth/:provider", requireAuth, meWriteLimit, async (req, res) =>
 
 router.post("/logout", requireAuth, async (req, res) => {
   await User.updateOne({ _id: req.user.id }, { $inc: { tokenVersion: 1 } }).catch(() => {});
+  clearSessionCookie(res);
   auditLog("auth.logout", { userId: req.user.id, role: req.user.role, ip: req.ip });
   res.json({ loggedOut: true });
 });
@@ -725,7 +771,9 @@ router.post("/me/password", requireAuth, meWriteLimit, async (req, res) => {
     user.tokenVersion = (user.tokenVersion || 0) + 1;
     await user.save();
     auditLog("auth.password_changed", { userId: user._id, ip: req.ip });
-    res.json({ updated: true, hasPassword: true, token: sign(user) });
+    const token = sign(user);
+    setSessionCookie(res, token);
+    res.json({ updated: true, hasPassword: true, token });
   } catch (e) {
     console.error("Password change error:", e.message);
     res.status(500).json({ error: "Could not update password." });

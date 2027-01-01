@@ -34,6 +34,7 @@ if (isProd && configuredOrigins.length === 0) {
 
 app.use(
   cors({
+    credentials: true,
     origin(origin, cb) {
       if (!origin) return cb(null, true);
       const clean = origin.replace(/\/+$/, "");
@@ -103,7 +104,7 @@ app.use((err, req, res, next) => {
   res.status(status).json({ error: status < 500 && err.message ? err.message : "Internal server error" });
 });
 
-if (process.env.MONGO_URI) {
+if (process.env.MONGO_URI && process.env.VERITY_NO_LISTEN !== "1") {
   mongoose
     .connect(process.env.MONGO_URI)
     .then(() => {
@@ -113,4 +114,8 @@ if (process.env.MONGO_URI) {
     .catch((e) => console.error("Mongo error:", e.message));
 }
 
-app.listen(process.env.PORT || 5000, () => console.log("API running"));
+if (process.env.VERITY_NO_LISTEN !== "1") {
+  app.listen(process.env.PORT || 5000, () => console.log("API running"));
+}
+
+export default app;

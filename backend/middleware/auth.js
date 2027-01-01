@@ -7,9 +7,27 @@ export function getJwtSecret() {
   return secret;
 }
 
+function parseCookieToken(req, cookieName = "verity_session") {
+  const raw = String(req?.headers?.cookie || "");
+  if (!raw) return null;
+  for (const part of raw.split(";")) {
+    const idx = part.indexOf("=");
+    if (idx <= 0) continue;
+    if (part.slice(0, idx).trim() === cookieName) {
+      try {
+        return decodeURIComponent(part.slice(idx + 1).trim());
+      } catch {
+        return part.slice(idx + 1).trim();
+      }
+    }
+  }
+  return null;
+}
+
 export async function requireAuth(req, res, next) {
   const header = req.headers.authorization || "";
-  const token = header.startsWith("Bearer ") ? header.slice(7) : null;
+  const bearer = header.startsWith("Bearer ") ? header.slice(7) : null;
+  const token = bearer || parseCookieToken(req);
   if (!token) return res.status(401).json({ error: "No token" });
   try {
     const payload = jwt.verify(token, getJwtSecret(), { algorithms: ["HS256"] });

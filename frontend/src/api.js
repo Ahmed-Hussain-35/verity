@@ -7,6 +7,7 @@ export async function api(path, { method = "GET", body } = {}) {
   const isForm = body instanceof FormData;
   const res = await fetch(`${BASE}${path}`, {
     method,
+    credentials: "include",
     headers: {
       ...(isForm ? {} : { "Content-Type": "application/json" }),
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
@@ -36,6 +37,7 @@ export async function fetchBlob(path) {
   if (!BASE) throw new Error("API URL is not configured (VITE_API_URL)");
   const token = localStorage.getItem("verity_token");
   const res = await fetch(`${BASE}${path}`, {
+    credentials: "include",
     headers: token ? { Authorization: `Bearer ${token}` } : {},
   });
   if (!res.ok) {
