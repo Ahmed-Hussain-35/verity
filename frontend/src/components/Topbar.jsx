@@ -133,7 +133,10 @@ export default function Topbar() {
 
   function openByCode(e) {
     e.preventDefault();
-    const clean = joinCode.trim().toUpperCase();
+    const raw = joinCode.trim();
+    if (!raw) return;
+    const match = raw.match(/\/jobs\/([^/?#]+)/i);
+    const clean = (match ? decodeURIComponent(match[1]) : raw).trim().toUpperCase();
     if (!clean) return;
     setMenuOpen(false);
     setJoinCode("");

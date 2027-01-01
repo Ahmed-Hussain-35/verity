@@ -5,24 +5,55 @@ import ErrorBoundary from "./components/ErrorBoundary";
 import Landing from "./pages/Landing";
 import Auth from "./pages/Auth";
 
-const Platform = lazy(() => import("./pages/Platform"));
-const OpenRoles = lazy(() => import("./pages/OpenRoles"));
-const FaqPage = lazy(() => import("./pages/FaqPage"));
-const Privacy = lazy(() => import("./Privacy"));
-const OAuthCallback = lazy(() => import("./pages/OAuthCallback"));
-const ForgotPassword = lazy(() => import("./pages/ForgotPassword"));
-const ResetPassword = lazy(() => import("./pages/ResetPassword"));
-const RecruiterHome = lazy(() => import("./pages/RecruiterHome"));
-const Applicants = lazy(() => import("./pages/Applicants"));
-const ApplicantDetail = lazy(() => import("./pages/ApplicantDetail"));
-const CandidateHome = lazy(() => import("./pages/CandidateHome"));
-const JobPublic = lazy(() => import("./pages/JobPublic"));
-const Profile = lazy(() => import("./pages/Profile"));
-const ProctorLab = lazy(() => import("./pages/ProctorLab"));
-const TestMode = lazy(() => import("./pages/TestMode"));
-const Lobby = lazy(() => import("./pages/Lobby"));
-const InterviewRoom = lazy(() => import("./pages/InterviewRoom"));
-const InterviewReport = lazy(() => import("./pages/InterviewReport"));
+function lazyWithRetry(importer) {
+  return lazy(async () => {
+    try {
+      const mod = await importer();
+      try {
+        sessionStorage.removeItem("verity_chunk_reload");
+      } catch {}
+      return mod;
+    } catch (err) {
+      const msg = String(err?.message || err || "");
+      const isChunkErr = /Failed to fetch dynamically imported module|Importing a module script failed|Loading chunk/i.test(
+        msg
+      );
+      if (typeof window !== "undefined" && isChunkErr) {
+        let last = "";
+        try {
+          last = sessionStorage.getItem("verity_chunk_reload") || "";
+        } catch {}
+        if (last !== window.location.pathname) {
+          try {
+            sessionStorage.setItem("verity_chunk_reload", window.location.pathname);
+          } catch {}
+          window.location.reload();
+          return new Promise(() => {});
+        }
+      }
+      throw err;
+    }
+  });
+}
+
+const Platform = lazyWithRetry(() => import("./pages/Platform"));
+const OpenRoles = lazyWithRetry(() => import("./pages/OpenRoles"));
+const FaqPage = lazyWithRetry(() => import("./pages/FaqPage"));
+const Privacy = lazyWithRetry(() => import("./Privacy"));
+const OAuthCallback = lazyWithRetry(() => import("./pages/OAuthCallback"));
+const ForgotPassword = lazyWithRetry(() => import("./pages/ForgotPassword"));
+const ResetPassword = lazyWithRetry(() => import("./pages/ResetPassword"));
+const RecruiterHome = lazyWithRetry(() => import("./pages/RecruiterHome"));
+const Applicants = lazyWithRetry(() => import("./pages/Applicants"));
+const ApplicantDetail = lazyWithRetry(() => import("./pages/ApplicantDetail"));
+const CandidateHome = lazyWithRetry(() => import("./pages/CandidateHome"));
+const JobPublic = lazyWithRetry(() => import("./pages/JobPublic"));
+const Profile = lazyWithRetry(() => import("./pages/Profile"));
+const ProctorLab = lazyWithRetry(() => import("./pages/ProctorLab"));
+const TestMode = lazyWithRetry(() => import("./pages/TestMode"));
+const Lobby = lazyWithRetry(() => import("./pages/Lobby"));
+const InterviewRoom = lazyWithRetry(() => import("./pages/InterviewRoom"));
+const InterviewReport = lazyWithRetry(() => import("./pages/InterviewReport"));
 
 function LoginRoute({ user }) {
   const [searchParams] = useSearchParams();

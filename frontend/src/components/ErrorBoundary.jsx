@@ -29,7 +29,14 @@ export default class ErrorBoundary extends Component {
             <button
               type="button"
               className="btn ghost small-btn"
-              onClick={() => this.setState({ error: null })}
+              onClick={() => {
+                const msg = String(this.state.error?.message || "");
+                if (/dynamically imported module|Importing a module script failed|Loading chunk/i.test(msg)) {
+                  window.location.reload();
+                  return;
+                }
+                this.setState({ error: null });
+              }}
             >
               Retry panel
             </button>

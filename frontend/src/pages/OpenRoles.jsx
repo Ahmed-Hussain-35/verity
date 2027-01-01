@@ -31,7 +31,10 @@ export default function OpenRoles() {
 
   function openCode(e) {
     e.preventDefault();
-    const clean = code.trim();
+    const raw = code.trim();
+    if (!raw) return;
+    const match = raw.match(/\/jobs\/([^/?#]+)/i);
+    const clean = (match ? decodeURIComponent(match[1]) : raw).trim();
     if (!clean) return;
     navigate(`/jobs/${encodeURIComponent(clean)}`);
   }
