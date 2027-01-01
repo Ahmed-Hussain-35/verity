@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../AuthContext";
 import VerityLogo from "./Logo";
+import ThemeToggle from "./ThemeToggle";
 
 export default function PublicNav() {
   const { user, logout } = useAuth();
@@ -55,10 +56,10 @@ export default function PublicNav() {
         <nav className="landing-nav desktop-only-flex" aria-label="Primary navigation">
           <Link className={is("/")} to="/">Home</Link>
           <Link className={is("/roles")} to="/roles">Jobs</Link>
-          <a href="/#features">Features</a>
-          <a href="/#how-it-works">How it works</a>
-          <a href="/#pricing">Pricing</a>
-          <a href="/#testimonials">Testimonials</a>
+          <Link to="/#features">Features</Link>
+          <Link to="/#how-it-works">How it works</Link>
+          <Link to="/#pricing">Pricing</Link>
+          <Link to="/#testimonials">Testimonials</Link>
         </nav>
 
         <div className="landing-nav-actions desktop-only-flex">
@@ -80,6 +81,8 @@ export default function PublicNav() {
             )}
           </form>
 
+          <ThemeToggle compact />
+
           {user ? (
             <>
               <Link className="btn ghost small-btn" to="/dashboard">Dashboard</Link>
@@ -94,21 +97,24 @@ export default function PublicNav() {
           )}
         </div>
 
-        <button
-          type="button"
-          className="mobile-menu-btn"
-          aria-label="Toggle navigation menu"
-          aria-expanded={menuOpen}
-          onClick={() => setMenuOpen((o) => !o)}
-        >
-          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-            {menuOpen ? (
-              <path d="M18 6 6 18M6 6l12 12" />
-            ) : (
-              <path d="M4 6h16M4 12h16M4 18h16" />
-            )}
-          </svg>
-        </button>
+        <div className="mobile-only-flex" style={{ gap: 8, alignItems: "center" }}>
+          <ThemeToggle compact />
+          <button
+            type="button"
+            className="mobile-menu-btn"
+            aria-label="Toggle navigation menu"
+            aria-expanded={menuOpen}
+            onClick={() => setMenuOpen((o) => !o)}
+          >
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+              {menuOpen ? (
+                <path d="M18 6 6 18M6 6l12 12" />
+              ) : (
+                <path d="M4 6h16M4 12h16M4 18h16" />
+              )}
+            </svg>
+          </button>
+        </div>
       </div>
 
       {menuOpen && (
@@ -130,10 +136,10 @@ export default function PublicNav() {
 
           <Link className={is("/")} to="/" onClick={() => setMenuOpen(false)}>Home</Link>
           <Link className={is("/roles")} to="/roles" onClick={() => setMenuOpen(false)}>Jobs</Link>
-          <a href="/#features" onClick={() => setMenuOpen(false)}>Features</a>
-          <a href="/#how-it-works" onClick={() => setMenuOpen(false)}>How it works</a>
-          <a href="/#pricing" onClick={() => setMenuOpen(false)}>Pricing</a>
-          <a href="/#testimonials" onClick={() => setMenuOpen(false)}>Testimonials</a>
+          <Link to="/#features" onClick={() => setMenuOpen(false)}>Features</Link>
+          <Link to="/#how-it-works" onClick={() => setMenuOpen(false)}>How it works</Link>
+          <Link to="/#pricing" onClick={() => setMenuOpen(false)}>Pricing</Link>
+          <Link to="/#testimonials" onClick={() => setMenuOpen(false)}>Testimonials</Link>
           <Link className={is("/faq")} to="/faq" onClick={() => setMenuOpen(false)}>FAQ</Link>
 
           <div className="mobile-drawer-actions" onClick={() => setMenuOpen(false)}>

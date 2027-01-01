@@ -1,5 +1,6 @@
 import { Link, useSearchParams } from "react-router-dom";
 import VerityLogo from "../components/Logo";
+import ThemeToggle from "../components/ThemeToggle";
 import AuthPanel from "../components/AuthPanel";
 import { usePageMeta } from "../utils/usePageMeta";
 
@@ -15,6 +16,7 @@ export default function Auth() {
 
   return (
     <div className="auth-wrap">
+      <div className="auth-theme-corner"><ThemeToggle /></div>
       <div className="stack" style={{ width: "100%", maxWidth: 440, alignItems: "center", gap: 18 }}>
         <Link to="/" className="brand-link">
           <VerityLogo size={32} />

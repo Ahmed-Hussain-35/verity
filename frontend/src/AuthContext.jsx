@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useState } from "react";
 import { api } from "./api";
 
 const AuthContext = createContext(null);
@@ -43,38 +43,47 @@ export function AuthProvider({ children }) {
     };
   }, []);
 
-  function saveSession(data) {
+  const saveSession = useCallback((data) => {
     localStorage.setItem("verity_token", data.token);
     setUser(data.user);
-  }
+  }, []);
 
-  async function authenticate(mode, form) {
-    saveSession(await api(`/api/auth/${mode}`, { method: "POST", body: form }));
-  }
+  const authenticate = useCallback(
+    async (mode, form) => {
+      saveSession(await api(`/api/auth/${mode}`, { method: "POST", body: form }));
+    },
+    [saveSession]
+  );
 
-  async function googleLogin(credential, role) {
-    saveSession(await api("/api/auth/google", { method: "POST", body: { credential, role } }));
-  }
+  const googleLogin = useCallback(
+    async (credential, role) => {
+      saveSession(await api("/api/auth/google", { method: "POST", body: { credential, role } }));
+    },
+    [saveSession]
+  );
 
-  async function completeOAuth(code) {
-    const data = await api("/api/auth/oauth/exchange", { method: "POST", body: { code } });
-    saveSession(data);
-    return data;
-  }
+  const completeOAuth = useCallback(
+    async (code) => {
+      const data = await api("/api/auth/oauth/exchange", { method: "POST", body: { code } });
+      saveSession(data);
+      return data;
+    },
+    [saveSession]
+  );
 
-  function logout() {
+  const logout = useCallback(() => {
     if (localStorage.getItem("verity_token")) {
       api("/api/auth/logout", { method: "POST" }).catch(() => {});
     }
     localStorage.removeItem("verity_token");
     setUser(null);
-  }
+  }, []);
 
-  async function refreshUser() {
+  const refreshUser = useCallback(async () => {
     const d = await api("/api/auth/me");
     setUser(d.user);
     return d.user;
-  }
+  }, []);
 
   return (
     <AuthContext.Provider value={{ user, setUser, refreshUser, loading, authenticate, googleLogin, completeOAuth, logout }}>

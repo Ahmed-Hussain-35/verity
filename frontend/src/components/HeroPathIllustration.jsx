@@ -37,38 +37,38 @@ export default function HeroPathIllustration() {
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 520" fill="none" className="hm-hero-img">
         <defs>
           <radialGradient id="heroSkyWash" cx="54%" cy="38%" r="60%">
-            <stop offset="0%" stopColor="#e0e7ff" stopOpacity="0.7" />
-            <stop offset="55%" stopColor="#f1f5f9" stopOpacity="0.55" />
-            <stop offset="100%" stopColor="#ffffff" stopOpacity="0" />
+            <stop offset="0%" stopColor="var(--hero-wash-1, #e0e7ff)" stopOpacity="0.7" />
+            <stop offset="55%" stopColor="var(--hero-wash-2, #f1f5f9)" stopOpacity="0.55" />
+            <stop offset="100%" stopColor="var(--hero-wash-3, #ffffff)" stopOpacity="0" />
           </radialGradient>
           <linearGradient id="heroPathSide" x1="0%" y1="0%" x2="100%" y2="100%">
             <stop offset="0%" stopColor="#4f46e5" />
             <stop offset="100%" stopColor="#6366f1" />
           </linearGradient>
           <linearGradient id="heroPathTop" x1="0%" y1="100%" x2="100%" y2="0%">
-            <stop offset="0%" stopColor="#f8fafc" />
-            <stop offset="100%" stopColor="#ffffff" />
+            <stop offset="0%" stopColor="var(--hero-road-1, #f8fafc)" />
+            <stop offset="100%" stopColor="var(--hero-road-2, #ffffff)" />
           </linearGradient>
           <filter id="heroCardDrop" x="-12%" y="-12%" width="124%" height="128%">
-            <feDropShadow dx="0" dy="8" stdDeviation="10" floodColor="#0f172a" floodOpacity="0.09" />
+            <feDropShadow dx="0" dy="8" stdDeviation="10" floodColor="#0f172a" floodOpacity="0.18" />
           </filter>
         </defs>
 
-        <rect width="960" height="520" fill="#fbfdff" />
+        <rect width="960" height="520" fill="var(--hero-svg-bg, #fbfdff)" />
         <ellipse cx="520" cy="240" rx="450" ry="230" fill="url(#heroSkyWash)" />
 
         {/* Soft geometric clouds with subtle drift */}
         <g className="hero-parallax-back">
-          <path d="M110 156 h92 a16 16 0 0 0 0-32 a24 24 0 0 0-44-12 a20 20 0 0 0-36 10 a14 14 0 0 0-12 34 z" fill="#e2e8f0" fillOpacity="0.58" />
-          <path d="M276 112 h68 a11 11 0 0 0 0-22 a17 17 0 0 0-31-8 a14 14 0 0 0-26 7 a10 10 0 0 0-11 23 z" fill="#e2e8f0" fillOpacity="0.46" />
-          <path d="M718 198 h84 a13 13 0 0 0 0-26 a20 20 0 0 0-38-10 a16 16 0 0 0-32 8 a12 12 0 0 0-14 28 z" fill="#e2e8f0" fillOpacity="0.58" />
+          <path d="M110 156 h92 a16 16 0 0 0 0-32 a24 24 0 0 0-44-12 a20 20 0 0 0-36 10 a14 14 0 0 0-12 34 z" fill="var(--hero-cloud, #e2e8f0)" fillOpacity="0.58" />
+          <path d="M276 112 h68 a11 11 0 0 0 0-22 a17 17 0 0 0-31-8 a14 14 0 0 0-26 7 a10 10 0 0 0-11 23 z" fill="var(--hero-cloud, #e2e8f0)" fillOpacity="0.46" />
+          <path d="M718 198 h84 a13 13 0 0 0 0-26 a20 20 0 0 0-38-10 a16 16 0 0 0-32 8 a12 12 0 0 0-14 28 z" fill="var(--hero-cloud, #e2e8f0)" fillOpacity="0.58" />
         </g>
 
         {/* 3D Winding Path Extrusion */}
         <path
           d="M170 520 C 280 460, 560 440, 580 375 C 598 320, 355 340, 350 265 C 345 190, 570 210, 585 155 C 595 120, 550 112, 550 112 L 735 126 L 735 520 Z"
-          fill="#eef2ff"
-          stroke="#1e293b"
+          fill="var(--hero-cliff, #eef2ff)"
+          stroke="var(--hero-ink, #1e293b)"
           strokeWidth="2"
           strokeLinejoin="round"
         />
@@ -76,7 +76,7 @@ export default function HeroPathIllustration() {
           d="M350 265 C 352 330, 580 320, 580 375 L 580 432 C 510 432, 350 400, 350 325 Z"
           fill="url(#heroPathSide)"
           fillOpacity="0.88"
-          stroke="#1e293b"
+          stroke="var(--hero-ink, #1e293b)"
           strokeWidth="2"
         />
 
@@ -84,7 +84,7 @@ export default function HeroPathIllustration() {
         <path
           d="M170 520 C 280 460, 560 440, 580 375 C 598 320, 355 340, 350 265 C 345 190, 570 210, 585 155 C 595 120, 550 112, 550 112 L 668 95 C 668 95, 725 104, 735 126 C 745 158, 635 208, 628 242 C 622 276, 700 326, 682 390 C 664 456, 420 486, 360 520 Z"
           fill="url(#heroPathTop)"
-          stroke="#1e293b"
+          stroke="var(--hero-ink, #1e293b)"
           strokeWidth="2.2"
           strokeLinejoin="round"
         />
@@ -104,21 +104,21 @@ export default function HeroPathIllustration() {
         <g className="hero-parallax-front">
           <g transform="translate(274, 294)" filter="url(#heroCardDrop)">
             <g className="hero-float-1">
-              <path d="M22 42 L22 96 L48 96" stroke="#1e293b" strokeWidth="1.8" />
-              <rect width="52" height="44" rx="10" fill="#ffffff" stroke="#1e293b" strokeWidth="1.8" />
-              <rect x="8" y="8" width="26" height="6" rx="3" fill="#e0e7ff" />
+              <path d="M22 42 L22 96 L48 96" stroke="var(--hero-ink, #1e293b)" strokeWidth="1.8" />
+              <rect width="52" height="44" rx="10" fill="var(--hero-card, #ffffff)" stroke="var(--hero-ink, #1e293b)" strokeWidth="1.8" />
+              <rect x="8" y="8" width="26" height="6" rx="3" fill="var(--hero-chip, #e0e7ff)" />
               <line x1="8" y1="20" x2="36" y2="20" stroke="#94a3b8" strokeWidth="2" />
               <line x1="8" y1="28" x2="28" y2="28" stroke="#cbd5e1" strokeWidth="2" />
-              <circle cx="42" cy="34" r="11" fill="#4f46e5" stroke="#1e293b" strokeWidth="1.6" />
+              <circle cx="42" cy="34" r="11" fill="#4f46e5" stroke="var(--hero-ink, #1e293b)" strokeWidth="1.6" />
               <path d="M42 29 L42 34 L46 36" stroke="#ffffff" strokeWidth="1.8" strokeLinecap="round" />
             </g>
           </g>
 
           <g transform="translate(494, 200)" filter="url(#heroCardDrop)">
             <g className="hero-float-2">
-              <path d="M26 42 L26 84" stroke="#1e293b" strokeWidth="1.8" />
-              <rect width="54" height="40" rx="10" fill="#ffffff" stroke="#1e293b" strokeWidth="1.8" />
-              <path d="M18 40 L24 47 L30 40" fill="#ffffff" stroke="#1e293b" strokeWidth="1.8" />
+              <path d="M26 42 L26 84" stroke="var(--hero-ink, #1e293b)" strokeWidth="1.8" />
+              <rect width="54" height="40" rx="10" fill="var(--hero-card, #ffffff)" stroke="var(--hero-ink, #1e293b)" strokeWidth="1.8" />
+              <path d="M18 40 L24 47 L30 40" fill="var(--hero-card, #ffffff)" stroke="var(--hero-ink, #1e293b)" strokeWidth="1.8" />
               <line x1="10" y1="14" x2="26" y2="14" stroke="#cbd5e1" strokeWidth="2.5" strokeLinecap="round" />
               <line x1="10" y1="22" x2="24" y2="22" stroke="#cbd5e1" strokeWidth="2.5" strokeLinecap="round" />
               <rect x="30" y="9" width="18" height="20" rx="5" fill="#4f46e5" />
@@ -128,7 +128,7 @@ export default function HeroPathIllustration() {
 
           <g transform="translate(534, 344)" filter="url(#heroCardDrop)">
             <g className="hero-float-3">
-              <rect width="54" height="40" rx="10" fill="#ffffff" stroke="#1e293b" strokeWidth="1.8" />
+              <rect width="54" height="40" rx="10" fill="var(--hero-card, #ffffff)" stroke="var(--hero-ink, #1e293b)" strokeWidth="1.8" />
               <line x1="10" y1="15" x2="30" y2="15" stroke="#cbd5e1" strokeWidth="2.5" strokeLinecap="round" />
               <line x1="10" y1="24" x2="26" y2="24" stroke="#cbd5e1" strokeWidth="2.5" strokeLinecap="round" />
               <circle cx="40" cy="20" r="9" fill="#10b981" />

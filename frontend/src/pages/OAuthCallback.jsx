@@ -3,6 +3,7 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useAuth } from "../AuthContext";
 import { useUI } from "../UIContext";
 import VerityLogo from "../components/Logo";
+import ThemeToggle from "../components/ThemeToggle";
 
 export default function OAuthCallback() {
   const [params] = useSearchParams();
@@ -40,6 +41,7 @@ export default function OAuthCallback() {
 
   return (
     <div className="auth-wrap">
+      <div className="auth-theme-corner"><ThemeToggle /></div>
       <div className="stack" style={{ width: "100%", maxWidth: 420, alignItems: "center", gap: 16 }}>
         <Link to="/" className="brand-link">
           <VerityLogo size={30} />

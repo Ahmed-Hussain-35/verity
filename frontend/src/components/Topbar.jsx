@@ -4,6 +4,7 @@ import { useAuth } from "../AuthContext";
 import { useUI } from "../UIContext";
 import { api } from "../api";
 import VerityLogo from "./Logo";
+import ThemeToggle from "./ThemeToggle";
 
 export default function Topbar() {
   const { user, logout } = useAuth();
@@ -44,14 +45,18 @@ export default function Topbar() {
   }, [user?.role, pathname]);
 
   useEffect(() => {
-    if (!updatesOpen) return;
+    if (!updatesOpen && !menuOpen) return;
     function onDocClick(e) {
       if (bellWrapRef.current && !bellWrapRef.current.contains(e.target)) {
         setUpdatesOpen(false);
+        setMenuOpen(false);
       }
     }
     function onKey(e) {
-      if (e.key === "Escape") setUpdatesOpen(false);
+      if (e.key === "Escape") {
+        setUpdatesOpen(false);
+        setMenuOpen(false);
+      }
     }
     document.addEventListener("mousedown", onDocClick);
     document.addEventListener("keydown", onKey);
@@ -59,7 +64,7 @@ export default function Topbar() {
       document.removeEventListener("mousedown", onDocClick);
       document.removeEventListener("keydown", onKey);
     };
-  }, [updatesOpen]);
+  }, [updatesOpen, menuOpen]);
 
   async function loadUpdatesList() {
     setUpdatesLoading(true);
@@ -167,6 +172,7 @@ export default function Topbar() {
         <Link className={`btn ghost small-btn ${pathname === "/roles" ? "nav-active" : ""}`} to="/roles">
           Open Roles
         </Link>
+        <ThemeToggle compact />
         {user?.role === "candidate" && (
           <>
             <Link className={`btn ghost small-btn ${pathname === "/proctor-lab" ? "nav-active" : ""}`} to="/proctor-lab">
@@ -207,6 +213,7 @@ export default function Topbar() {
       </div>
 
       <div className="mobile-only-flex" style={{ gap: 8, alignItems: "center" }}>
+        <ThemeToggle compact />
         {user?.role === "candidate" && (
           <button
             type="button"
@@ -378,8 +385,14 @@ export default function Topbar() {
                               type="button"
                               className="btn ghost small-btn"
                               onClick={() => {
-                                navigator.clipboard?.writeText(a.decision.contactEmail);
-                                toast("Recruiter email copied", "ok");
+                                if (!navigator.clipboard?.writeText) {
+                                  toast(a.decision.contactEmail, "info");
+                                  return;
+                                }
+                                navigator.clipboard.writeText(a.decision.contactEmail).then(
+                                  () => toast("Recruiter email copied", "ok"),
+                                  () => toast(a.decision.contactEmail, "info")
+                                );
                               }}
                             >
                               Copy email

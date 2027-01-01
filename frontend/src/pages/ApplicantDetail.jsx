@@ -816,7 +816,11 @@ export default function ApplicantDetail() {
                         className="snapshot-card"
                         onClick={() => setZoomPhoto(s)}
                       >
-                        <img src={s.image} alt={s.kind} />
+                        <img
+                          src={s.image}
+                          alt={s.kind}
+                          className={s.kind === "screen" ? "snapshot-screen" : undefined}
+                        />
                         <div className="snapshot-meta">
                           <span>
                             {s.kind === "baseline"
@@ -1089,7 +1093,11 @@ export default function ApplicantDetail() {
             <img
               src={zoomPhoto.image}
               alt={zoomPhoto.kind}
-              style={{ width: "100%", borderRadius: 12, transform: "scaleX(-1)" }}
+              style={{
+                width: "100%",
+                borderRadius: 12,
+                transform: zoomPhoto.kind === "screen" ? "none" : "scaleX(-1)",
+              }}
             />
             <div className="muted small">
               {zoomPhoto.detail || ""}

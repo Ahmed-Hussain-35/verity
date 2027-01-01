@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, fetchBlob } from "../api";
 import VerityLogo from "../components/Logo";
+import ThemeToggle from "../components/ThemeToggle";
 import DesktopRequired from "../components/DesktopRequired";
 import { useIsMobile } from "../utils/device";
 import {
@@ -391,7 +392,10 @@ export default function Lobby() {
           <span className="brand">Verity</span>
           <span className="chip accent" style={{ marginLeft: 4 }}>Green Room</span>
         </span>
-        <Link className="btn ghost small-btn" to="/dashboard">← Back to dashboard</Link>
+        <div className="row" style={{ gap: 8, alignItems: "center" }}>
+          <ThemeToggle compact />
+          <Link className="btn ghost small-btn" to="/dashboard">← Back to dashboard</Link>
+        </div>
       </header>
 
       {meta.blocked ? (

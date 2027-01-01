@@ -270,11 +270,16 @@ router.get("/unread-count", requireRole("candidate"), async (req, res) => {
 
 // mark decision notifications as read
 router.post("/mine/mark-seen", requireRole("candidate"), async (req, res) => {
-  const appId = req.body?.applicationId;
-  const filter = { candidate: req.user.id };
-  if (appId) filter._id = appId;
-  await Application.updateMany(filter, { $set: { "decision.seenByCandidate": true } });
-  res.json({ ok: true });
+  try {
+    const appId = req.body?.applicationId;
+    const filter = { candidate: req.user.id };
+    if (appId) filter._id = String(appId);
+    await Application.updateMany(filter, { $set: { "decision.seenByCandidate": true } });
+    res.json({ ok: true });
+  } catch (e) {
+    if (e.name === "CastError") return res.status(400).json({ error: "Invalid application id" });
+    res.status(500).json({ error: "Could not mark updates as read." });
+  }
 });
 
 // one application (used by the interview lobby)
@@ -604,7 +609,9 @@ function buildSkillCrossCheck(app) {
     ...(app.match?.matchedSkills || []),
     ...(app.extracted?.skills || []),
   ]);
-  const qs = (app.interview?.questions || []).filter((q) => q.transcript && q.round === "technical");
+  const qs = (app.interview?.questions || []).filter(
+    (q) => q.transcript && q.transcript !== "__scoring__" && q.round === "technical"
+  );
   if (!claimed.size || !qs.length) return [];
 
   const norm = (s) => String(s).toLowerCase().replace(/[^a-z0-9+#]/g, "");

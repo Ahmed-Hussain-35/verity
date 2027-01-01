@@ -890,7 +890,7 @@ export default function InterviewRoom() {
         setBusy(false);
       }
     },
-    [buildLiveState, id, exitFullscreenSafe, load, navigate, proctorEnabled, releaseMic, testMode, toast]
+    [buildLiveState, id, exitFullscreenSafe, load, navigate, proctorEnabled, releaseMic, releaseScreenShare, testMode, toast]
   );
 
   const submitVoiceRef = useRef(submitVoiceBlob);
@@ -1299,6 +1299,7 @@ export default function InterviewRoom() {
         },
       });
       try {
+        if (draftKey) localStorage.removeItem(draftKey);
         if (codeDraftKey) localStorage.removeItem(codeDraftKey);
       } catch {}
       setCodeSnippet("");

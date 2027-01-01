@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 
 const UIContext = createContext(null);
 export const useUI = () => useContext(UIContext);
@@ -7,6 +7,10 @@ export function UIProvider({ children }) {
   const [toasts, setToasts] = useState([]);
   const [dialog, setDialog] = useState(null);
   const [promptInput, setPromptInput] = useState("");
+  const dialogRef = useRef(null);
+  const promptInputRef = useRef("");
+  dialogRef.current = dialog;
+  promptInputRef.current = promptInput;
 
   const toast = useCallback((message, type = "info") => {
     const id = Date.now() + Math.random();
@@ -19,7 +23,10 @@ export function UIProvider({ children }) {
   const confirm = useCallback(
     ({ title = "Confirm", message, confirmText = "Confirm", cancelText = "Cancel", danger = false }) =>
       new Promise((resolve) => {
-        setDialog({ kind: "confirm", title, message, confirmText, cancelText, danger, resolve });
+        setDialog((prev) => {
+          if (prev) prev.resolve(prev.kind === "prompt" ? null : false);
+          return { kind: "confirm", title, message, confirmText, cancelText, danger, resolve };
+        });
       }),
     []
   );
@@ -36,28 +43,49 @@ export function UIProvider({ children }) {
     }) => {
       setPromptInput("");
       return new Promise((resolve) => {
-        setDialog({
-          kind: "prompt",
-          title,
-          message,
-          placeholder,
-          matchText,
-          confirmText,
-          cancelText,
-          danger,
-          resolve,
+        setDialog((prev) => {
+          if (prev) prev.resolve(prev.kind === "prompt" ? null : false);
+          return {
+            kind: "prompt",
+            title,
+            message,
+            placeholder,
+            matchText,
+            confirmText,
+            cancelText,
+            danger,
+            resolve,
+          };
         });
       });
     },
     []
   );
 
-  function closeDialog(result) {
-    if (!dialog) return;
-    dialog.resolve(result);
+  const closeDialog = useCallback((result) => {
+    const curr = dialogRef.current;
+    if (!curr) return;
+    curr.resolve(result);
     setDialog(null);
     setPromptInput("");
-  }
+  }, []);
+
+  useEffect(() => {
+    if (!dialog) return;
+    const onKey = (e) => {
+      if (e.key === "Escape") {
+        closeDialog(dialog.kind === "prompt" ? null : false);
+      } else if (e.key === "Enter" && dialog.kind === "prompt") {
+        const val = promptInputRef.current;
+        if (!dialog.matchText || val.trim() === dialog.matchText) {
+          e.preventDefault();
+          closeDialog(val);
+        }
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [dialog, closeDialog]);
 
   return (
     <UIContext.Provider value={{ toast, confirm, promptModal }}>

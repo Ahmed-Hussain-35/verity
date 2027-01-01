@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api";
 import VerityLogo from "../components/Logo";
+import ThemeToggle from "../components/ThemeToggle";
 
 export default function ForgotPassword() {
   const [email, setEmail] = useState("");
@@ -26,6 +27,7 @@ export default function ForgotPassword() {
 
   return (
     <div className="auth-wrap">
+      <div className="auth-theme-corner"><ThemeToggle /></div>
       <div className="stack" style={{ width: "100%", maxWidth: 420, alignItems: "center", gap: 18 }}>
         <Link to="/" className="brand-link">
           <VerityLogo size={32} />

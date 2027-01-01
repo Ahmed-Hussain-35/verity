@@ -146,6 +146,18 @@ export default function Profile() {
   }, [user]);
 
   useEffect(() => {
+    if (!resumePreview) return;
+    const onKey = (e) => {
+      if (e.key === "Escape") {
+        URL.revokeObjectURL(resumePreview.url);
+        setResumePreview(null);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [resumePreview]);
+
+  useEffect(() => {
     return () => {
       if (resumePreview?.url) URL.revokeObjectURL(resumePreview.url);
     };
@@ -601,7 +613,9 @@ export default function Profile() {
               <div className="row" style={{ justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
                 <div>
                   <div className="round-title" style={{ margin: 0 }}>Interview History</div>
-                  <div className="muted small">{history.length} interviews completed</div>
+                  <div className="muted small">
+                    {history.filter((i) => i.status === "completed").length} interviews completed
+                  </div>
                 </div>
                 <Link className="btn small-btn" to="/dashboard">Practice New Interview</Link>
               </div>
@@ -613,7 +627,7 @@ export default function Profile() {
                     <Link
                       to={
                         iv.status === "completed"
-                          ? `/interview/${iv._id}/report`
+                          ? `/interview/${iv._id}/report${iv.isTestMode ? "?test=1" : ""}`
                           : !iv.isPractice || iv.isTestMode
                           ? `/lobby/interview/${iv._id}${iv.isTestMode ? "?test=1" : ""}`
                           : `/interview/${iv._id}`

@@ -248,7 +248,8 @@ async function onCompleted(interview) {
     );
 }
 
-const answerScore = (q) => (q.scores.correctness + q.scores.clarity + q.scores.depth) / 3;
+const answerScore = (q) =>
+  ((q?.scores?.correctness || 0) + (q?.scores?.clarity || 0) + (q?.scores?.depth || 0)) / 3;
 const mean = (arr) => (arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : 0);
 
 // dynamic mode: should this round get another question?
@@ -368,7 +369,7 @@ router.post("/from-application/:applicationId", requireRole("candidate"), startL
     }).populate("job");
     if (!app) return res.status(404).json({ error: "Application not found" });
     if (!app.job) return res.status(404).json({ error: "This job no longer exists" });
-    if (app.status === "resume_rejected" || app.status === "rejected")
+    if (app.status === "resume_rejected" || app.status === "rejected" || (!app.interview && app.status !== "eligible"))
       return res.status(403).json({ error: "You are not eligible to start an interview for this application" });
 
     const sebCheck = inspectSebRequest(req, app.job);
@@ -593,7 +594,7 @@ router.post("/:id/proctor", requireRole("candidate"), proctorLimit, async (req, 
           kind,
           at: new Date(),
           detail: String(snapshot.detail || "").slice(0, 120),
-          questionIndex: Math.max(0, Number(snapshot.questionIndex) || Number(liveState?.currentQuestionIndex) || 0),
+          questionIndex: Math.max(0, Number(snapshot.questionIndex ?? liveState?.currentQuestionIndex ?? 0) || 0),
           questionTopic: String(snapshot.questionTopic || "").slice(0, 80),
           image: img,
         };
@@ -619,7 +620,7 @@ router.post("/:id/proctor", requireRole("candidate"), proctorLimit, async (req, 
           durationSec: Math.min(3600, Math.max(0, Number(ev.durationSec) || 0)),
           confidence: Math.min(1, Math.max(0, Number(ev.confidence) || 1)),
           detail: String(ev.detail || "").slice(0, 160),
-          questionIndex: Math.max(0, Number(ev.questionIndex) || Number(liveState?.currentQuestionIndex) || 0),
+          questionIndex: Math.max(0, Number(ev.questionIndex ?? liveState?.currentQuestionIndex ?? 0) || 0),
           questionTopic: String(ev.questionTopic || "").slice(0, 80),
         });
       }
@@ -748,6 +749,7 @@ async function processSubmittedAnswer({ interview, q, answer, codeSnippet = "", 
       const decision = decideNext(roundQs, DYNAMIC[q.round].max);
       if (decision.more) {
         try {
+          await consumeDailyAiQuota(userId, "llm");
           const avoid = await loadAvoid(userId);
           let context = "";
           if (updated.application) {
@@ -972,7 +974,7 @@ router.post("/:id/finish", requireRole("candidate"), async (req, res) => {
 });
 
 // remove one completed or practice interview from the candidate's history (active company interviews stay accessible)
-router.delete("/:id", async (req, res) => {
+router.delete("/:id", requireRole("candidate"), async (req, res) => {
   try {
     const r = await Interview.updateOne(
       { _id: req.params.id, candidate: req.user.id, $or: [{ status: "completed" }, { isPractice: true }] },
@@ -988,7 +990,7 @@ router.delete("/:id", async (req, res) => {
 });
 
 // clear completed & practice interviews from history
-router.delete("/", async (req, res) => {
+router.delete("/", requireRole("candidate"), async (req, res) => {
   await Interview.updateMany(
     { candidate: req.user.id, $or: [{ status: "completed" }, { isPractice: true }] },
     { hiddenForCandidate: true }

@@ -708,7 +708,7 @@ export default function CandidateHome() {
               {history.map((i) => {
                 const targetUrl =
                   i.status === "completed"
-                    ? `/interview/${i._id}/report`
+                    ? `/interview/${i._id}/report${i.isTestMode ? "?test=1" : ""}`
                     : !i.isPractice || i.isTestMode
                     ? `/lobby/interview/${i._id}${i.isTestMode ? "?test=1" : ""}`
                     : `/interview/${i._id}`;

@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { api } from "../api";
 import { useUI } from "../UIContext";
 import VerityLogo from "../components/Logo";
+import ThemeToggle from "../components/ThemeToggle";
 import { buildZipBlob, dataUrlToBytes } from "../utils/zip";
 
 const ROUND_LABEL = {
@@ -27,6 +28,15 @@ export default function InterviewReport() {
   useEffect(() => {
     api(`/api/interviews/${id}`).then(setInterview).catch((e) => setError(e.message));
   }, [id]);
+
+  useEffect(() => {
+    if (!zoomPhoto) return;
+    const onKey = (e) => {
+      if (e.key === "Escape") setZoomPhoto(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [zoomPhoto]);
 
   if (error)
     return (
@@ -156,7 +166,10 @@ export default function InterviewReport() {
             <VerityLogo size={26} />
             <span className="brand">Verity</span>
           </Link>
-          <Link className="btn ghost small-btn" to="/dashboard?tab=applications">← Back to applications</Link>
+          <div className="actions">
+            <ThemeToggle compact />
+            <Link className="btn ghost small-btn" to="/dashboard?tab=applications">← Back to applications</Link>
+          </div>
         </header>
         <div className="card glass-card stack">
           <div className="round-title" style={{ marginTop: 0 }}>
@@ -254,6 +267,7 @@ export default function InterviewReport() {
           <span className="brand">Verity</span>
         </Link>
         <div className="actions">
+          <ThemeToggle compact />
           <button type="button" className="btn ghost small-btn" onClick={() => window.print()}>
             Print / PDF
           </button>
@@ -491,7 +505,11 @@ export default function InterviewReport() {
                     className="snapshot-card"
                     onClick={() => setZoomPhoto(s)}
                   >
-                    <img src={s.image} alt={s.kind} />
+                    <img
+                      src={s.image}
+                      alt={s.kind}
+                      className={s.kind === "screen" ? "snapshot-screen" : undefined}
+                    />
                     <div className="snapshot-meta">
                       <span>
                         {s.kind === "baseline"
@@ -545,7 +563,11 @@ export default function InterviewReport() {
             <img
               src={zoomPhoto.image}
               alt={zoomPhoto.kind}
-              style={{ width: "100%", borderRadius: 12, transform: "scaleX(-1)" }}
+              style={{
+                width: "100%",
+                borderRadius: 12,
+                transform: zoomPhoto.kind === "screen" ? "none" : "scaleX(-1)",
+              }}
             />
             <div className="muted small">
               {zoomPhoto.detail || ""}
