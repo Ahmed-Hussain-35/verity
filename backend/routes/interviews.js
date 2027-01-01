@@ -8,6 +8,8 @@ import { rateLimit } from "../middleware/rateLimit.js";
 import {
   generateQuestions,
   generateExtraQuestion,
+  generateDynamicStarter,
+  generateConversationalNext,
   scoreAnswer,
   transcribeAudio,
 } from "../services/llm.js";
@@ -168,6 +170,11 @@ const DYNAMIC = {
   technical: { min: 5, max: 12 },
   behavioral: { min: 2, max: 5 },
 };
+const CONVERSATIONAL_DYNAMIC = {
+  hr: { min: 2, max: 3 },
+  technical: { min: 3, max: 5 },
+  behavioral: { min: 2, max: 3 },
+};
 
 // interviews the candidate has removed from their history are skipped (never hide active company interviews)
 const visibleToCandidate = (userId, extra = {}) => ({
@@ -180,29 +187,45 @@ const visibleToCandidate = (userId, extra = {}) => ({
 });
 
 // what the candidate sees while the interview is running: no scores, no feedback
-const roomView = (interview, extra = {}) => ({
-  _id: interview._id,
-  role: interview.role,
-  experience: interview.experience,
-  mode: interview.mode,
-  isPractice: Boolean(interview.isPractice),
-  isTestMode: Boolean(interview.isTestMode),
-  sebRequired: Boolean(extra.sebRequired),
-  sebVerified: Boolean(interview.sebVerified || extra.sebVerified),
-  status: interview.status,
-  questions: interview.questions.map((q) => ({
-    _id: q._id,
-    text: q.text,
-    round: q.round,
-    answered: Boolean(q.transcript && q.transcript !== "__scoring__"),
-  })),
-});
+const roomView = (interview, extra = {}) => {
+  const conversational = Boolean(interview.mode === "dynamic" && !interview.isPractice);
+  const cfgTotal = ROUNDS.reduce((sum, r) => sum + (Number(interview.config?.[r]) || 0), 0);
+  const plannedTotal = conversational
+    ? Math.max(interview.questions?.length || 0, cfgTotal)
+    : interview.questions?.length || 0;
+  return {
+    _id: interview._id,
+    role: interview.role,
+    experience: interview.experience,
+    mode: interview.mode,
+    conversational,
+    config: interview.config || {},
+    plannedTotal,
+    isPractice: Boolean(interview.isPractice),
+    isTestMode: Boolean(interview.isTestMode),
+    sebRequired: Boolean(extra.sebRequired),
+    sebVerified: Boolean(interview.sebVerified || extra.sebVerified),
+    status: interview.status,
+    questions: interview.questions.map((q) => ({
+      _id: q._id,
+      text: q.text,
+      round: q.round,
+      requiresCode: conversational
+        ? Boolean(q.requiresCode)
+        : q.requiresCode !== undefined
+        ? Boolean(q.requiresCode)
+        : q.round === "technical",
+      answered: Boolean(q.transcript && q.transcript !== "__scoring__"),
+    })),
+  };
+};
 
-function parseRounds(input, mode) {
+function parseRounds(input, mode, isPractice = false) {
   const picked = Array.isArray(input) && input.length ? input : ROUNDS;
+  const counts = isPractice ? DYNAMIC : CONVERSATIONAL_DYNAMIC;
   const out = {};
   for (const r of ROUNDS) {
-    out[r] = picked.includes(r) ? (mode === "dynamic" ? DYNAMIC[r].min : FIXED_COUNTS[r]) : 0;
+    out[r] = picked.includes(r) ? (mode === "dynamic" ? counts[r].min : FIXED_COUNTS[r]) : 0;
   }
   return out;
 }
@@ -252,7 +275,69 @@ const answerScore = (q) =>
   ((q?.scores?.correctness || 0) + (q?.scores?.clarity || 0) + (q?.scores?.depth || 0)) / 3;
 const mean = (arr) => (arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : 0);
 
-// dynamic mode: should this round get another question?
+async function createInitialPlan({ mode, isPractice = false, role, experience, topics, rounds, avoid, context }) {
+  const flatAvoid = [...(avoid?.hr || []), ...(avoid?.technical || []), ...(avoid?.behavioral || [])];
+  if (mode !== "dynamic" || isPractice) {
+    const questions = await generateQuestions({ role, experience, topics, rounds, avoid, context });
+    return { questions, fallbackQuestions: [] };
+  }
+
+  const [starter, bank] = await Promise.all([
+    generateDynamicStarter({ role, experience, topics, rounds, avoid: flatAvoid, context }).catch(() => null),
+    generateQuestions({ role, experience, topics, rounds, avoid, context }).catch(() => []),
+  ]);
+
+  const first = starter || bank[0] || null;
+  if (!first) return { questions: [], fallbackQuestions: [] };
+  const remaining = bank.filter((q) => q.text !== first.text);
+  return {
+    questions: [first],
+    fallbackQuestions: remaining,
+  };
+}
+
+function computeRemainingTargets(config = {}, askedQuestions = []) {
+  const remaining = {};
+  for (const r of ROUNDS) {
+    const target = Number(config?.[r]) || 0;
+    const asked = askedQuestions.filter((q) => q.round === r).length;
+    remaining[r] = Math.max(0, target - asked);
+  }
+  return remaining;
+}
+
+function decideAdaptiveExtension(allQs, enabledRounds) {
+  const answered = allQs.filter((q) => q.transcript && q.transcript !== "__scoring__");
+  if (!answered.length) return { more: false };
+  const overallAvg = mean(answered.map(answerScore));
+  const last = answered[answered.length - 1];
+  const shaky = answered
+    .slice(-2)
+    .some(
+      (x) =>
+        (x.analysis?.confusion && x.analysis.confusion !== "none") || (x.analysis?.confidence || 5) <= 2
+    );
+  const uncertain = overallAvg >= 2.5 && overallAvg <= 3.7;
+  if (!uncertain && !shaky) return { more: false };
+  const weakest = answered.reduce((w, x) => (answerScore(x) < answerScore(w) ? x : w), answered[0]);
+  const probeHint =
+    last.analysis?.confusion === "high" || answerScore(last) < 2.5
+      ? `Candidate seemed unsure recently around "${weakest.topic}". Wrap up with a gentler, concrete question in one of [${enabledRounds.join(", ")}] so they can demonstrate practical understanding.`
+      : `Candidate is in the borderline evaluation band — ask one focused follow-up on "${weakest.topic}" or an uncovered area to settle readiness.`;
+  return { more: true, probeHint };
+}
+
+function popMatchingFallback(fallbackQuestions = [], remainingTargets = {}, allowedRounds = ROUNDS) {
+  if (!fallbackQuestions.length) return { picked: null, rest: fallbackQuestions };
+  let idx = fallbackQuestions.findIndex((q) => (remainingTargets[q.round] || 0) > 0);
+  if (idx === -1) idx = fallbackQuestions.findIndex((q) => allowedRounds.includes(q.round));
+  if (idx === -1) idx = 0;
+  const picked = fallbackQuestions[idx];
+  const rest = fallbackQuestions.filter((_, i) => i !== idx);
+  return { picked, rest };
+}
+
+// dynamic mode: should this round get another question? (kept for legacy pre-queued interviews)
 function decideNext(roundQs, max) {
   if (roundQs.length >= max) return { more: false };
 
@@ -315,7 +400,7 @@ router.post("/practice", requireRole("candidate"), practiceLimit, async (req, re
       ? b.experience
       : "fresher";
     const mode = b.mode === "fixed" ? "fixed" : "dynamic";
-    const rounds = parseRounds(b.rounds, mode);
+    const rounds = parseRounds(b.rounds, mode, true);
     if (!Object.values(rounds).some((n) => n > 0))
       return res.status(400).json({ error: "Pick at least one interview round" });
 
@@ -330,7 +415,9 @@ router.post("/practice", requireRole("candidate"), practiceLimit, async (req, re
 
     const avoid = await loadAvoid(req.user.id);
     await consumeDailyAiQuota(req.user.id, "llm");
-    const questions = await generateQuestions({
+    const { questions, fallbackQuestions } = await createInitialPlan({
+      mode,
+      isPractice: true,
       role,
       experience,
       topics,
@@ -351,6 +438,7 @@ router.post("/practice", requireRole("candidate"), practiceLimit, async (req, re
       isTestMode: Boolean(b.isTestMode),
       config: rounds,
       questions,
+      fallbackQuestions,
     });
     res.json(roomView(interview));
   } catch (e) {
@@ -400,7 +488,8 @@ router.post("/from-application/:applicationId", requireRole("candidate"), startL
 
     const avoid = await loadAvoid(req.user.id);
     await consumeDailyAiQuota(req.user.id, "llm");
-    const questions = await generateQuestions({
+    const { questions, fallbackQuestions } = await createInitialPlan({
+      mode,
       role: job.title,
       experience: job.experience,
       topics,
@@ -422,6 +511,7 @@ router.post("/from-application/:applicationId", requireRole("candidate"), startL
       sebVerified: sebCheck.isSeb,
       config: rounds,
       questions,
+      fallbackQuestions,
     });
     app.interview = interview._id;
     await app.save();
@@ -703,17 +793,63 @@ async function processSubmittedAnswer({ interview, q, answer, codeSnippet = "", 
     throw err;
   }
 
+  const preHasOtherUnanswered = (interview.questions || []).some(
+    (x) => String(x._id) !== String(q._id) && (!x.transcript || x.transcript === "__scoring__")
+  );
+  const enabledRounds = ROUNDS.filter((r) => (interview.config?.[r] || 0) > 0);
+  const allowedRounds = enabledRounds.length ? enabledRounds : ROUNDS;
+  const preRemainingTargets = computeRemainingTargets(interview.config, interview.questions);
+  const preRemainingSum = Object.values(preRemainingTargets).reduce((s, n) => s + n, 0);
+  const isConversationalDynamic = interview.mode === "dynamic" && !interview.isPractice;
+  const runAdaptiveEarly = isConversationalDynamic && !preHasOtherUnanswered && preRemainingSum > 0;
+
+  let adaptiveCtxPromise = null;
+  if (runAdaptiveEarly) {
+    adaptiveCtxPromise = (async () => {
+      const [avoid, jobApp] = await Promise.all([
+        loadAvoid(userId),
+        interview.application
+          ? Promise.all([Job.findById(interview.job), Application.findById(interview.application)])
+          : Promise.resolve([null, null]),
+      ]);
+      const context = jobApp[0] ? buildContext(jobApp[0], jobApp[1]) : "";
+      const askedWithCurrent = (interview.questions || []).map((x) =>
+        String(x._id) === String(q._id) ? { ...x.toObject?.() || x, transcript: answer } : x
+      );
+      return generateConversationalNext({
+        role: interview.role,
+        experience: interview.experience,
+        topics: interview.topics,
+        allowedRounds,
+        remainingTargets: preRemainingTargets,
+        askedQuestions: askedWithCurrent,
+        lastQuestion: q,
+        lastAnswer: answer,
+        lastCodeSnippet: cleanCode,
+        avoid: [...(avoid.hr || []), ...(avoid.technical || []), ...(avoid.behavioral || [])],
+        context,
+        isClosingTurn: preRemainingSum === 1,
+      });
+    })().catch(() => null);
+  }
+
   let result;
+  let generatedEarlyNext = null;
   try {
     await consumeDailyAiQuota(userId, "llm");
-    result = await scoreAnswer({
-      question: q.text,
-      topic: q.topic,
-      round: q.round,
-      answer,
-      codeSnippet: cleanCode,
-      delivery,
-    });
+    const [scored, earlyNext] = await Promise.all([
+      scoreAnswer({
+        question: q.text,
+        topic: q.topic,
+        round: q.round,
+        answer,
+        codeSnippet: cleanCode,
+        delivery,
+      }),
+      adaptiveCtxPromise || Promise.resolve(null),
+    ]);
+    result = scored;
+    generatedEarlyNext = earlyNext;
   } catch (err) {
     await Interview.updateOne(
       { _id: interview._id, "questions._id": q._id, "questions.transcript": "__scoring__" },
@@ -737,49 +873,117 @@ async function processSubmittedAnswer({ interview, q, answer, codeSnippet = "", 
       $unset: { "questions.$.scoringAt": 1 },
     },
     { new: true }
-  );
+  ).select("+fallbackQuestions");
   if (!updated) {
     return { status: "completed", transcript: answer };
   }
 
   if (updated.mode === "dynamic") {
-    const roundQs = updated.questions.filter((x) => x.round === q.round);
-    const roundDone = roundQs.every((x) => x.transcript && x.transcript !== "__scoring__");
-    if (roundDone) {
-      const decision = decideNext(roundQs, DYNAMIC[q.round].max);
-      if (decision.more) {
-        try {
-          await consumeDailyAiQuota(userId, "llm");
-          const avoid = await loadAvoid(userId);
-          let context = "";
-          if (updated.application) {
-            const [job, application] = await Promise.all([
-              Job.findById(updated.job),
-              Application.findById(updated.application),
-            ]);
-            context = buildContext(job, application);
-          }
-          const extra = await generateExtraQuestion({
-            round: q.round,
-            role: updated.role,
-            experience: updated.experience,
-            topics: updated.topics,
-            avoid: avoid[q.round],
-            hint: extraHint(q.round, decision),
-            difficulty: q.round === "technical" ? decision.difficulty : undefined,
-            context,
-          });
-          if (extra) {
-            const insertPos = updated.questions.map((x) => x.round).lastIndexOf(q.round) + 1;
-            const pushed = await Interview.findOneAndUpdate(
-              { _id: interview._id, status: { $ne: "completed" } },
-              { $push: { questions: { $each: [extra], $position: insertPos } } },
-              { new: true }
-            );
-            if (pushed) updated = pushed;
-          }
-        } catch {
-          // if the extra question fails, the round simply ends
+    const hasQueuedUnanswered = updated.questions.some(
+      (x) => !x.transcript || x.transcript === "__scoring__"
+    );
+    if (isConversationalDynamic && !hasQueuedUnanswered) {
+      const remTargets = computeRemainingTargets(updated.config, updated.questions);
+      const remSum = Object.values(remTargets).reduce((s, n) => s + n, 0);
+      const plannedTotal = allowedRounds.reduce((s, r) => s + (updated.config?.[r] || 0), 0);
+      const maxTotal = Math.min(14, plannedTotal + 2);
+
+      let nextQ = generatedEarlyNext || null;
+      let nextFallback = null;
+
+      if (remSum > 0 && !nextQ) {
+        const popped = popMatchingFallback(updated.fallbackQuestions || [], remTargets, allowedRounds);
+        if (popped.picked) {
+          nextQ = {
+            text: popped.picked.text,
+            topic: popped.picked.topic,
+            round: popped.picked.round,
+            difficulty: popped.picked.difficulty,
+            requiresCode: popped.picked.round === "technical",
+          };
+          nextFallback = popped.rest;
+        }
+      } else if (remSum === 0 && updated.questions.length < maxTotal) {
+        const ext = decideAdaptiveExtension(updated.questions, allowedRounds);
+        if (ext.more) {
+          try {
+            const avoid = await loadAvoid(userId);
+            let context = "";
+            if (updated.application) {
+              const [job, application] = await Promise.all([
+                Job.findById(updated.job),
+                Application.findById(updated.application),
+              ]);
+              context = buildContext(job, application);
+            }
+            nextQ = await generateConversationalNext({
+              role: updated.role,
+              experience: updated.experience,
+              topics: updated.topics,
+              allowedRounds,
+              remainingTargets: remTargets,
+              askedQuestions: updated.questions,
+              lastQuestion: q,
+              lastAnswer: answer,
+              lastCodeSnippet: cleanCode,
+              avoid: [...(avoid.hr || []), ...(avoid.technical || []), ...(avoid.behavioral || [])],
+              context,
+              probeHint: ext.probeHint,
+            });
+          } catch {}
+        }
+      }
+
+      if (nextQ) {
+        const pushUpdate = {
+          $push: { questions: nextQ },
+          ...(nextFallback ? { $set: { fallbackQuestions: nextFallback } } : {}),
+        };
+        const pushed = await Interview.findOneAndUpdate(
+          { _id: interview._id, status: { $ne: "completed" } },
+          pushUpdate,
+          { new: true }
+        );
+        if (pushed) updated = pushed;
+      }
+    } else {
+      // Legacy pre-queued dynamic interview: keep original per-round extension behavior
+      const roundQs = updated.questions.filter((x) => x.round === q.round);
+      const roundDone = roundQs.every((x) => x.transcript && x.transcript !== "__scoring__");
+      if (roundDone) {
+        const decision = decideNext(roundQs, DYNAMIC[q.round].max);
+        if (decision.more) {
+          try {
+            await consumeDailyAiQuota(userId, "llm");
+            const avoid = await loadAvoid(userId);
+            let context = "";
+            if (updated.application) {
+              const [job, application] = await Promise.all([
+                Job.findById(updated.job),
+                Application.findById(updated.application),
+              ]);
+              context = buildContext(job, application);
+            }
+            const extra = await generateExtraQuestion({
+              round: q.round,
+              role: updated.role,
+              experience: updated.experience,
+              topics: updated.topics,
+              avoid: avoid[q.round],
+              hint: extraHint(q.round, decision),
+              difficulty: q.round === "technical" ? decision.difficulty : undefined,
+              context,
+            });
+            if (extra) {
+              const insertPos = updated.questions.map((x) => x.round).lastIndexOf(q.round) + 1;
+              const pushed = await Interview.findOneAndUpdate(
+                { _id: interview._id, status: { $ne: "completed" } },
+                { $push: { questions: { $each: [extra], $position: insertPos } } },
+                { new: true }
+              );
+              if (pushed) updated = pushed;
+            }
+          } catch {}
         }
       }
     }

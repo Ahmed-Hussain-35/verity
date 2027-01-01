@@ -44,6 +44,7 @@ export default function InterviewRoom() {
   const [roundBanner, setRoundBanner] = useState("");
   const [gradingStage, setGradingStage] = useState(0);
   const prevRoundRef = useRef(null);
+  const seenRoundsRef = useRef(new Set());
 
   const [voiceMode, setVoiceMode] = useState(
     () => typeof window !== "undefined" && Boolean(window.MediaRecorder && navigator.mediaDevices)
@@ -54,6 +55,7 @@ export default function InterviewRoom() {
   const [liveCaption, setLiveCaption] = useState("");
   const [silenceCountdown, setSilenceCountdown] = useState(null);
   const [codeSnippet, setCodeSnippet] = useState("");
+  const [scratchpadOpen, setScratchpadOpen] = useState(false);
   const [questionSecLeft, setQuestionSecLeft] = useState(null);
 
   const ringRef = useRef(null);
@@ -113,6 +115,9 @@ export default function InterviewRoom() {
   }, [isMobile, interview?._id, interview?.status]);
 
   const current = interview?.questions?.find((q) => !q.answered);
+  const isConversational = Boolean(
+    interview?.conversational ?? (interview?.mode === "dynamic" && !interview?.isPractice)
+  );
   const answeredCount = interview?.questions?.filter((q) => q.answered).length || 0;
   questionMetaRef.current = {
     questionIndex: current ? answeredCount + 1 : answeredCount,
@@ -142,6 +147,7 @@ export default function InterviewRoom() {
       } catch {}
     }
     setCodeSnippet(savedCode);
+    setScratchpadOpen(Boolean(current?.requiresCode || savedCode));
     scratchTypingUntilRef.current = 0;
     timeoutHandledRef.current = false;
     timerExpiredRef.current = false;
@@ -183,6 +189,11 @@ export default function InterviewRoom() {
   useEffect(() => {
     const r = current?.round;
     if (!r) return;
+    if (isConversational) {
+      seenRoundsRef.current.add(r);
+      prevRoundRef.current = r;
+      return;
+    }
     if (prevRoundRef.current && prevRoundRef.current !== r) {
       setRoundBanner(`Advancing to ${ROUND_LABEL[r] || r}`);
       const t = setTimeout(() => setRoundBanner(""), 2800);
@@ -190,7 +201,7 @@ export default function InterviewRoom() {
       return () => clearTimeout(t);
     }
     prevRoundRef.current = r;
-  }, [current?.round]);
+  }, [current?.round, isConversational]);
 
   useEffect(() => {
     if (!draftKey) return;
@@ -231,7 +242,7 @@ export default function InterviewRoom() {
   });
   liveMetaRef.current = {
     answeredCount,
-    totalQuestions: interview?.questions?.length || 0,
+    totalQuestions: Math.max(interview?.questions?.length || 0, interview?.plannedTotal || 0),
     currentRound: current?.round || "",
     cameraState,
     screenShareState,
@@ -1374,7 +1385,9 @@ export default function InterviewRoom() {
 
         <div className="row" style={{ alignItems: "center", gap: 10 }}>
           <span className="muted small">
-            Q{answeredCount + 1}/{interview.questions.length}
+            {isConversational
+              ? `Q${answeredCount + 1} / ~${Math.max(interview.questions.length, interview.plannedTotal || interview.questions.length)}`
+              : `Q${answeredCount + 1}/${interview.questions.length}`}
           </span>
           {questionSecLeft != null && (
             <span
@@ -1554,24 +1567,31 @@ export default function InterviewRoom() {
           <div className={`card glass-card room-card-hero stack cinema-stage ${aiState === "listening" ? "cinema-listening" : ""}`}>
             <div key={current._id} className={`room-question-dock q-morph ${proctorEnabled ? "room-prompt-locked" : ""}`}>
               <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
-                <div className="round-title" style={{ margin: 0 }}>{ROUND_LABEL[current.round]}</div>
-                <div className="round-stepper">
-                  {["hr", "technical", "behavioral"]
-                    .filter((r) => interview.questions.some((q) => q.round === r))
-                    .map((r) => {
-                      const rQs = interview.questions.filter((q) => q.round === r);
-                      const allDone = rQs.every((q) => q.answered);
-                      const isCurr = current.round === r;
-                      return (
-                        <span
-                          key={r}
-                          className={`step-pill ${allDone ? "done" : isCurr ? "current" : ""}`}
-                        >
-                          {r === "hr" ? "HR" : r === "technical" ? "Technical" : "Behavioral"}
-                        </span>
-                      );
-                    })}
+                <div className="row" style={{ alignItems: "center", gap: 8 }}>
+                  <div className="round-title" style={{ margin: 0 }}>
+                    {isConversational ? "Live Conversation" : ROUND_LABEL[current.round]}
+                  </div>
+                  {isConversational && <span className="chip accent">Adaptive AI</span>}
                 </div>
+                {!isConversational && (
+                  <div className="round-stepper">
+                    {["hr", "technical", "behavioral"]
+                      .filter((r) => interview.questions.some((q) => q.round === r))
+                      .map((r) => {
+                        const rQs = interview.questions.filter((q) => q.round === r);
+                        const allDone = rQs.every((q) => q.answered);
+                        const isCurr = current.round === r;
+                        return (
+                          <span
+                            key={r}
+                            className={`step-pill ${allDone ? "done" : isCurr ? "current" : ""}`}
+                          >
+                            {r === "hr" ? "HR" : r === "technical" ? "Technical" : "Behavioral"}
+                          </span>
+                        );
+                      })}
+                  </div>
+                )}
               </div>
               <h2 className="q-text" style={{ margin: "6px 0 0" }}>{current.text}</h2>
             </div>
@@ -1705,6 +1725,15 @@ export default function InterviewRoom() {
                             Replay question &amp; answer
                           </button>
                         )}
+                        {current.round === "technical" && !current.requiresCode && !scratchpadOpen && (
+                          <button
+                            type="button"
+                            className="btn ghost small-btn"
+                            onClick={() => setScratchpadOpen(true)}
+                          >
+                            Open code scratchpad
+                          </button>
+                        )}
                       </div>
                     </div>
                   ) : (
@@ -1726,15 +1755,26 @@ export default function InterviewRoom() {
               </div>
             </div>
 
-            {current.round === "technical" && (
+            {current.round === "technical" && scratchpadOpen && (
               <div className="room-code-dock stack" style={{ gap: 6 }}>
                 <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
                   <label className="small muted" style={{ margin: 0 }}>
                     Code / SQL / Written Technical Answer (speak aloud OR type &amp; submit directly for coding problems)
                   </label>
-                  <span className="muted small" style={{ margin: 0 }}>
-                    Time budget: {Math.round(questionBudgetSec / 60)} min · Silence timer pauses while typing
-                  </span>
+                  <div className="row" style={{ gap: 10, alignItems: "center" }}>
+                    <span className="muted small" style={{ margin: 0 }}>
+                      Time budget: {Math.round(questionBudgetSec / 60)} min · Silence timer pauses while typing
+                    </span>
+                    {!current.requiresCode && !codeSnippet.trim() && (
+                      <button
+                        type="button"
+                        className="btn ghost small-btn"
+                        onClick={() => setScratchpadOpen(false)}
+                      >
+                        Hide
+                      </button>
+                    )}
+                  </div>
                 </div>
                 <textarea
                   rows={6}

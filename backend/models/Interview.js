@@ -5,6 +5,7 @@ const questionSchema = new mongoose.Schema({
   topic: { type: String, required: true },
   round: { type: String, enum: ["hr", "technical", "behavioral"], default: "technical" },
   difficulty: { type: Number, min: 1, max: 5, default: 3 },
+  requiresCode: { type: Boolean, default: false },
   transcript: { type: String, default: "" },
   codeSnippet: { type: String, default: "" },
   scoringAt: Date,
@@ -117,6 +118,7 @@ const interviewSchema = new mongoose.Schema(
       ],
     },
     questions: [questionSchema],
+    fallbackQuestions: { type: [questionSchema], select: false, default: [] },
   },
   { timestamps: true }
 );
