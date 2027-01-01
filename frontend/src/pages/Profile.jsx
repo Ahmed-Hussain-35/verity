@@ -529,13 +529,13 @@ export default function Profile() {
                       </form>
                     ) : (
                       <div className="actions" style={{ margin: 0 }}>
-                        {isOAuthProvider && !isVerified && (
+                        {isOAuthProvider && oauthReady && !isVerified && (
                           <button
                             type="button"
                             className="btn small-btn"
                             disabled={connectBusy}
                             onClick={() => startOAuthConnect(acc.key)}
-                            title={oauthReady ? `Authenticate with ${label}` : `Requires ${acc.key.toUpperCase()} OAuth keys on server`}
+                            title={`Authenticate with ${label}`}
                           >
                             {href ? `Verify ${label}` : `Login with ${label}`}
                           </button>
@@ -568,13 +568,13 @@ export default function Profile() {
                           <>
                             <button
                               type="button"
-                              className={`btn ${isOAuthProvider ? "ghost" : ""} small-btn`}
+                              className={`btn ${isOAuthProvider && oauthReady ? "ghost" : ""} small-btn`}
                               onClick={() => {
                                 setConnectingKey(acc.key);
                                 setConnectVal("");
                               }}
                             >
-                              {isOAuthProvider ? "Add URL" : `Connect ${label}`}
+                              {isOAuthProvider && oauthReady ? "Add URL" : `Connect ${label}`}
                             </button>
                             {isVerified && (
                               <button
