@@ -113,7 +113,7 @@ export default function Topbar() {
       setUpdateApps((prev) =>
         prev.map((a) =>
           !applicationId || a._id === applicationId
-            ? { ...a, decision: { ...(a.decision || {}), seenByCandidate: true } }
+            ? { ...a, decision: { ...a.decision, seenByCandidate: true } }
             : a
         )
       );

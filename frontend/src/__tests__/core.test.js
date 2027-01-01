@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { extractGazeFeatures, predictGaze } from "../utils/gazeModel.js";
+import { MAX_CALIBRATION_BOUNDS, sanitizeBounds } from "../utils/proctor.js";
 import { buildZipBlob } from "../utils/zip.js";
 
 describe("Frontend core utilities", () => {
@@ -29,5 +30,18 @@ describe("Frontend core utilities", () => {
     const buf = new Uint8Array(await blob.arrayBuffer());
     expect(buf[0]).toBe(0x50);
     expect(buf[1]).toBe(0x4b);
+  });
+
+  it("clamps tampered or extreme gaze calibration bounds inside MAX_CALIBRATION_BOUNDS", () => {
+    const clamped = sanitizeBounds({
+      userCalibrated: true,
+      eyeballCalibrated: true,
+      maxPitchDown: 9.9,
+      maxYawSide: 5.0,
+      maxIrisDown: 0.001,
+    });
+    expect(clamped.maxPitchDown).toBe(MAX_CALIBRATION_BOUNDS.maxPitchDown);
+    expect(clamped.maxYawSide).toBe(MAX_CALIBRATION_BOUNDS.maxYawSide);
+    expect(clamped.maxIrisDown).toBeGreaterThanOrEqual(0.08);
   });
 });

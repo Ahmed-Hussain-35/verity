@@ -103,6 +103,7 @@ export default function Lobby() {
     cancelAnimationFrame(rafRef.current);
     streamRef.current?.getTracks().forEach((t) => t.stop());
     streamRef.current = null;
+    if (videoRef.current) videoRef.current.srcObject = null;
     audioCtxRef.current?.close().catch(() => {});
     audioCtxRef.current = null;
   }, []);

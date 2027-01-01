@@ -97,7 +97,7 @@ export default function Platform() {
             </div>
 
             <div className="steps-list">
-              {WORKFLOWS[audience].map((step, idx) => (
+              {WORKFLOWS[audience].map((step) => (
                 <div className="step-row reveal is-visible" key={`${audience}-${step.num}`}>
                   <span className="step-num">{step.num}</span>
                   <div>

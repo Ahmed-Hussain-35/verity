@@ -138,6 +138,13 @@ function nextDetectTs() {
   return lastDetectTs;
 }
 
+let lastObjDetectTs = 0;
+function nextObjDetectTs() {
+  const nowMs = Math.round(performance.now());
+  lastObjDetectTs = nowMs > lastObjDetectTs ? nowMs : lastObjDetectTs + 1;
+  return lastObjDetectTs;
+}
+
 export async function sampleVideoGazeMetrics(videoEl) {
   if (!videoEl || videoEl.readyState < 2) return null;
   const { faceLandmarker } = await loadModels();
@@ -817,6 +824,7 @@ export async function startProctoring({
         return;
       }
 
+      const faces = result?.faceLandmarks || [];
       const ts = Date.now();
       const lipOverlayState = ts < lipAlertUntil ? "Mismatch" : lastLipText || "Synced";
       drawFastOverlay(ctx, canvasEl.width, canvasEl.height, faces, lipOverlayState);
@@ -825,7 +833,7 @@ export async function startProctoring({
         if (!objectDetector || ts - lastPhoneCheck < 800) return;
         lastPhoneCheck = ts;
         try {
-          const obj = objectDetector.detectForVideo(videoEl, now);
+          const obj = objectDetector.detectForVideo(videoEl, nextObjDetectTs());
           let strongPhone = null;
           let weakPhone = null;
           let secondaryHit = null;
