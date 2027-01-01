@@ -95,6 +95,7 @@ const interviewSchema = new mongoose.Schema(
               "multi_session",
               "audio_anomaly",
               "screen_share_lost",
+              "telemetry_gap",
             ],
             required: true,
           },

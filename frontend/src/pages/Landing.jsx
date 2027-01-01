@@ -67,10 +67,10 @@ function handleCardSpotlight(e) {
 }
 
 const STATS = [
-  { value: "98%", label: "Shortlist Accuracy" },
-  { value: "50k+", label: "AI Interviews Run" },
-  { value: "200+", label: "Hiring Teams" },
-  { value: "4.9", label: "", stars: 5 },
+  { value: "ATS", label: "PDF & DOCX Screening" },
+  { value: "Voice AI", label: "Adaptive Interviews" },
+  { value: "SEB", label: "Screen & Gaze Lock" },
+  { value: "CSV", label: "Ranked Scorecards" },
 ];
 
 const STEPS = [
@@ -167,98 +167,94 @@ const FEATURES = [
 
 const PRICING = [
   {
-    name: "Free",
+    name: "Candidate",
     price: "$0",
-    period: "forever",
-    desc: "For candidates applying & prepping",
+    period: "open access",
+    desc: "For candidates applying & practicing",
     cta: "Start Free",
     to: "/login?mode=register",
     popular: false,
     items: [
-      "Apply to live company roles",
-      "Instant ATS résumé skill check",
-      "Practice AI voice interviews",
-      "Private practice feedback",
+      "Apply to open company roles",
+      "Instant ATS résumé skill match",
+      "Structured Practice Studio rounds",
+      "Voice clarity & pacing feedback",
     ],
   },
   {
-    name: "Candidate Pro",
-    price: "$7",
-    period: "per month",
-    desc: "For active job seekers",
-    cta: "Get Started",
+    name: "Candidate + Prep",
+    price: "$0",
+    period: "during beta",
+    desc: "Full interview prep workspace",
+    cta: "Open Studio",
     to: "/login?mode=register",
     popular: true,
     items: [
-      "Apply to unlimited actual jobs",
-      "Unlimited custom practice rounds",
-      "Full job roles & stack library",
-      "Voice clarity & pacing analytics",
-      "Résumé skill-gap suggestions",
-      "Complete interview history",
+      "Apply across all active listings",
+      "Practice HR, Tech & Behavioral rounds",
+      "In-browser coding & SQL sandbox",
+      "Eyeball & screen calibration lab",
+      "Résumé skill-gap highlights",
+      "Exportable practice CSV reports",
     ],
   },
   {
-    name: "Recruiter",
-    price: "$29",
-    period: "per month",
-    desc: "For hiring managers & startups",
+    name: "Recruiter Beta",
+    price: "$0",
+    period: "early access",
+    desc: "For hiring managers & small teams",
     cta: "Start Hiring",
     to: "/login?mode=register",
     popular: false,
     items: [
-      "Post open roles & VRT codes",
-      "Automated ATS shortlisting",
-      "Proctored AI first-round screens",
-      "Live status & integrity snapshots",
-      "Custom candidate email tools",
-      "Ranked CSV & PDF exports",
+      "Publish roles with VRT invite codes",
+      "Automated ATS résumé shortlisting",
+      "Conversational AI first-round screens",
+      "Live status, SEB lock & snapshots",
+      "Team rubric notes & CSV exports",
+      "Email notifications & bulk actions",
     ],
   },
   {
-    name: "Enterprise",
-    price: "$99",
-    period: "per month",
+    name: "Organization",
+    price: "Custom",
+    period: "self-hosted / dedicated",
     desc: "For high-volume recruiting teams",
-    cta: "Contact Sales",
-    href: "mailto:sales@verity.app?subject=Verity%20Enterprise",
+    cta: "Contact Team",
+    href: "mailto:support@verity-hiring.app?subject=Verity%20Organization",
     popular: false,
     items: [
-      "Unlimited candidate screenings",
-      "Custom rubrics & round setups",
-      "Team analytics & hiring insights",
-      "Custom ATS integrations",
-      "White-label portal branding",
-      "Training & onboarding",
-      "Priority SLA support",
+      "Dedicated object storage & Redis",
+      "Verified company work-domain enforcement",
+      "Custom data retention & GDPR purges",
+      "Webhook & external ATS export hooks",
+      "Custom SEB exam lock policies",
+      "Dedicated deployment support",
     ],
   },
 ];
 
-const TESTIMONIALS = [
+const USE_CASES = [
   {
-    name: "Priya Sharma",
-    role: "Product Manager @ BharatCore Labs",
-    initials: "PS",
-    rating: 5,
+    name: "Technical Screening",
+    role: "Conversational Adaptive Voice + Live Code",
+    initials: "TS",
     quote:
-      "\"Verity shortlisted my résumé for a live PM opening in seconds, and the adaptive voice interview felt just like a real panel conversation.\"",
+      "Starts with a natural opener, probes real experience from the candidate's own words, and opens a coding & JS test runner only when hands-on problem solving is needed.",
   },
   {
-    name: "Rohit Gupta",
-    role: "Software Engineer @ InnoVista Systems",
-    initials: "RG",
-    rating: 4,
+    name: "Prompt-Injection Hardened ATS",
+    role: "Hidden Text & PDF Sanitization",
+    initials: "AT",
     quote:
-      "\"Using Practice Studio beforehand sharpened my system-design answers, and entering the company invite code took me straight to the verified screen.\"",
+      "Strips zero-opacity text, white-on-white strings, micro-fonts, and off-page hidden instructions from PDF and DOCX résumés before matching against job requirements.",
   },
   {
-    name: "Ananya Singh",
-    role: "Head of Talent @ UrbanPalate",
-    initials: "AS",
-    rating: 5,
+    name: "Verifiable Integrity Signals",
+    role: "Gaze, Lip-Sync, Screen & SEB Checks",
+    initials: "IN",
     quote:
-      "\"Posting a job on Verity cuts our screening week in half—only ATS-shortlisted candidates reach the AI round, and we review scorecards and snapshots in one dashboard.\"",
+      "Combines screen-edge eyeball calibration, tab/fullscreen lock, periodic desktop & camera snapshots, and Safe Exam Browser enforcement in a single audit trail.",
   },
 ];
 
@@ -462,12 +458,12 @@ export default function Landing() {
         <section id="pricing" className="hm-section">
           <div className="landing-inner">
             <div className="hm-sec-head reveal" data-reveal="">
-              <span className="hm-eyebrow">FLEXIBLE PLANS</span>
+              <span className="hm-eyebrow">OPEN BETA ACCESS</span>
               <h2 className="hm-h2">
-                Simple, <span className="hm-accent">Transparent</span> Pricing
+                Simple, <span className="hm-accent">Transparent</span> Access
               </h2>
               <p className="hm-sec-sub">
-                Choose the plan that fits your needs. All plans include core features to help you ace your interviews.
+                Free open access for candidates and hiring teams during beta, plus dedicated setups for organizations.
               </p>
             </div>
 
@@ -518,21 +514,21 @@ export default function Landing() {
           </div>
         </section>
 
-        {/* 5. TESTIMONIALS SECTION */}
+        {/* 5. CORE GUARANTEES SECTION */}
         <section id="testimonials" className="hm-section">
           <div className="landing-inner">
             <div className="hm-sec-head reveal" data-reveal="">
-              <span className="hm-eyebrow">SUCCESS STORIES</span>
+              <span className="hm-eyebrow">BUILT FOR SIGNAL</span>
               <h2 className="hm-h2">
-                Loved by <span className="hm-accent">Candidates &amp; Teams</span>
+                Designed for <span className="hm-accent">Real Hiring Teams</span>
               </h2>
               <p className="hm-sec-sub">
-                Hear from professionals who landed roles and hiring teams automating first-round screening with Verity.
+                How Verity protects screening quality for recruiters while keeping interviews fair and responsive for candidates.
               </p>
             </div>
 
             <div className="hm-testimonials-grid">
-              {TESTIMONIALS.map((t, idx) => (
+              {USE_CASES.map((t, idx) => (
                 <article
                   key={t.name}
                   className="hm-testi-card spotlight-card reveal"
@@ -541,15 +537,14 @@ export default function Landing() {
                   onPointerMove={handleCardSpotlight}
                 >
                   <div className="hm-testi-top">
-                    <StarRow count={t.rating} />
-                    <span className="hm-testi-quote-mark" aria-hidden="true">❞</span>
+                    <span className="chip accent">{t.role}</span>
                   </div>
                   <p className="hm-testi-body">{t.quote}</p>
                   <div className="hm-testi-head">
                     <div className="hm-testi-avatar" aria-hidden="true">{t.initials}</div>
                     <div>
                       <div className="hm-testi-name">{t.name}</div>
-                      <div className="hm-testi-role">{t.role}</div>
+                      <div className="hm-testi-role">Core Platform Workflow</div>
                     </div>
                   </div>
                 </article>

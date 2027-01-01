@@ -9,6 +9,10 @@ const userSchema = new mongoose.Schema(
     githubId: { type: String },
     linkedinId: { type: String },
     tokenVersion: { type: Number, default: 0 },
+    emailVerified: { type: Boolean, default: false },
+    verifyOtpHash: { type: String, select: false },
+    verifyOtpExpires: { type: Date, select: false },
+    verifyOtpAttempts: { type: Number, default: 0, select: false },
     aiUsage: {
       day: { type: String, default: "" },
       llmCount: { type: Number, default: 0 },

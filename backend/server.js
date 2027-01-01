@@ -4,6 +4,7 @@ dns.setServers(["8.8.8.8", "1.1.1.1"]);
 import express from "express";
 import cors from "cors";
 import mongoose from "mongoose";
+import { startRetentionScheduler } from "./services/retention.js";
 import authRoutes from "./routes/auth.js";
 import interviewRoutes from "./routes/interviews.js";
 import jobRoutes from "./routes/jobs.js";
@@ -105,7 +106,10 @@ app.use((err, req, res, next) => {
 if (process.env.MONGO_URI) {
   mongoose
     .connect(process.env.MONGO_URI)
-    .then(() => console.log("Mongo connected"))
+    .then(() => {
+      console.log("Mongo connected");
+      startRetentionScheduler();
+    })
     .catch((e) => console.error("Mongo error:", e.message));
 }
 

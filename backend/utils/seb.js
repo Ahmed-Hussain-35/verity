@@ -98,9 +98,10 @@ export function inspectSebRequest(req, job = null) {
 
   let headerMatched = false;
   if (job?.sebConfigKeyHash && cfgHeader) {
+    const host = req?.get?.("host") || req?.headers?.host || "";
     const candidates = [
-      `${req.protocol}://${req.get("host")}${req.originalUrl}`,
-      req.headers?.referer || "",
+      host ? `${req?.protocol || "https"}://${host}${req?.originalUrl || ""}` : "",
+      req?.headers?.referer || "",
     ].filter(Boolean);
     for (const url of candidates) {
       const expectedCfg = crypto

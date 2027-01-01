@@ -3,6 +3,7 @@ import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api } from "../api";
 import { useUI } from "../UIContext";
 import AiOrb from "../components/AiOrb";
+import CodeEditorDock from "../components/CodeEditorDock";
 import ProctorMonitor from "../components/ProctorMonitor";
 import ErrorBoundary from "../components/ErrorBoundary";
 import VerityLogo from "../components/Logo";
@@ -1112,7 +1113,7 @@ export default function InterviewRoom() {
           }
 
           const isTech = current?.round === "technical";
-          const silenceLimitMs = isTech ? 4200 : 3200;
+          const silenceLimitMs = isTech ? 3800 : 2800;
           const typingScratchpad = now < scratchTypingUntilRef.current;
 
           if (typingScratchpad) {
@@ -1293,7 +1294,7 @@ export default function InterviewRoom() {
     }
   }
 
-  async function submitTechnicalWritten() {
+  async function submitTechnicalWritten(sandboxOutput = "") {
     if (!current || !codeSnippet.trim() || busy) return;
     setError("");
     setBusy(true);
@@ -1301,12 +1302,16 @@ export default function InterviewRoom() {
       suppressAutoVoiceRef.current = true;
       stopVoiceSession();
       setAiState("processing");
+      const trimmedCode = codeSnippet.trim();
+      const combinedSnippet = sandboxOutput
+        ? `${trimmedCode}\n\n/* Sandbox Execution Output:\n${String(sandboxOutput).slice(0, 1000)}\n*/`
+        : trimmedCode;
       const r = await api(`/api/interviews/${id}/answer`, {
         method: "POST",
         body: {
           questionId: current._id,
-          answer: codeSnippet.trim(),
-          codeSnippet: codeSnippet.trim(),
+          answer: trimmedCode,
+          codeSnippet: combinedSnippet,
         },
       });
       try {
@@ -1756,63 +1761,29 @@ export default function InterviewRoom() {
             </div>
 
             {current.round === "technical" && scratchpadOpen && (
-              <div className="room-code-dock stack" style={{ gap: 6 }}>
-                <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
-                  <label className="small muted" style={{ margin: 0 }}>
-                    Code / SQL / Written Technical Answer (speak aloud OR type &amp; submit directly for coding problems)
-                  </label>
-                  <div className="row" style={{ gap: 10, alignItems: "center" }}>
-                    <span className="muted small" style={{ margin: 0 }}>
-                      Time budget: {Math.round(questionBudgetSec / 60)} min · Silence timer pauses while typing
-                    </span>
-                    {!current.requiresCode && !codeSnippet.trim() && (
-                      <button
-                        type="button"
-                        className="btn ghost small-btn"
-                        onClick={() => setScratchpadOpen(false)}
-                      >
-                        Hide
-                      </button>
-                    )}
-                  </div>
-                </div>
-                <textarea
-                  rows={6}
-                  className="mono"
-                  style={{ fontSize: "0.88rem", lineHeight: 1.45, marginBottom: 0 }}
-                  placeholder="// Type your code snippet, SQL query, algorithm, or written technical answer here..."
-                  value={codeSnippet}
-                  onPaste={(e) => {
-                    if (proctorEnabled) {
-                      e.preventDefault();
-                      toast("Pasting external code/text is disabled in the technical editor.", "error");
-                    }
-                  }}
-                  onChange={(e) => {
-                    const nextVal = e.target.value;
-                    setCodeSnippet(nextVal);
-                    if (codeDraftKey) {
-                      try {
-                        if (nextVal) localStorage.setItem(codeDraftKey, nextVal);
-                        else localStorage.removeItem(codeDraftKey);
-                      } catch {}
-                    }
-                    scratchTypingUntilRef.current = Date.now() + 4500;
-                  }}
-                />
-                {effectiveVoiceMode && codeSnippet.trim().length > 0 && (
-                  <div className="actions" style={{ justifyContent: "flex-end" }}>
-                    <button
-                      type="button"
-                      className="btn ghost small-btn"
-                      disabled={busy}
-                      onClick={submitTechnicalWritten}
-                    >
-                      {busy ? "Evaluating..." : "Submit written code / answer →"}
-                    </button>
-                  </div>
-                )}
-              </div>
+              <CodeEditorDock
+                value={codeSnippet}
+                onChange={(nextVal) => {
+                  setCodeSnippet(nextVal);
+                  if (codeDraftKey) {
+                    try {
+                      if (nextVal) localStorage.setItem(codeDraftKey, nextVal);
+                      else localStorage.removeItem(codeDraftKey);
+                    } catch {}
+                  }
+                  scratchTypingUntilRef.current = Date.now() + 4500;
+                }}
+                onSubmit={submitTechnicalWritten}
+                onHide={() => setScratchpadOpen(false)}
+                canHide={!current.requiresCode}
+                budgetMin={Math.round(questionBudgetSec / 60)}
+                proctorEnabled={proctorEnabled}
+                effectiveVoiceMode={effectiveVoiceMode}
+                busy={busy}
+                onPasteBlocked={() =>
+                  toast("Pasting external code/text is disabled in the technical editor.", "error")
+                }
+              />
             )}
           </div>
         ) : (

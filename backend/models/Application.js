@@ -48,6 +48,16 @@ const applicationSchema = new mongoose.Schema(
       declinedReason: { type: String, default: "", trim: true },
     },
     recruiterNote: { type: String, default: "" },
+    teamFeedback: [
+      {
+        authorId: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
+        authorName: { type: String, default: "", trim: true },
+        authorEmail: { type: String, default: "", trim: true },
+        rating: { type: Number, min: 1, max: 5, default: 3 },
+        comment: { type: String, default: "", trim: true },
+        createdAt: { type: Date, default: Date.now },
+      },
+    ],
     decision: {
       decidedAt: Date,
       notifiedAt: Date,

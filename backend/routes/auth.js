@@ -241,6 +241,7 @@ const publicUser = (u) => ({
   name: u.name,
   email: u.email,
   role: u.role,
+  emailVerified: Boolean(u.emailVerified || u.googleId || u.githubId || u.linkedinId),
   hasPassword: Boolean(u.password),
   hasGoogle: Boolean(u.googleId),
   hasGithub: Boolean(u.githubId),
@@ -291,12 +292,30 @@ router.post("/register", authLimit, async (req, res) => {
       return res.status(400).json({ error: "Password must be 6 to 128 characters" });
     }
     if (await User.findOne({ email })) return res.status(409).json({ error: "Email already used" });
+    const emailSvcReady = isEmailConfigured();
+    let rawOtp = "";
+    let verifyOtpHash;
+    let verifyOtpExpires;
+    if (emailSvcReady) {
+      rawOtp = String(crypto.randomInt(100000, 1000000));
+      verifyOtpHash = crypto.createHash("sha256").update(rawOtp).digest("hex");
+      verifyOtpExpires = new Date(Date.now() + 15 * 60 * 1000);
+    }
     const user = await User.create({
       name: name.slice(0, 80),
       email,
       password: await hashPassword(rawPassword),
       role: role === "recruiter" ? "recruiter" : "candidate",
+      emailVerified: !emailSvcReady,
+      ...(verifyOtpHash ? { verifyOtpHash, verifyOtpExpires, verifyOtpAttempts: 0 } : {}),
     });
+    if (emailSvcReady && rawOtp) {
+      sendEmail({
+        to: email,
+        subject: "Verify your Verity email",
+        text: `Hi ${user.name},\n\nYour Verity verification code is: ${rawOtp}\n\nThis code expires in 15 minutes.`,
+      }).catch((e) => console.error("Verification email send failed:", e.message));
+    }
     auditLog("auth.register", { userId: user._id, role: user.role, ip: req.ip });
     res.json({ token: sign(user), user: publicUser(user) });
   } catch (e) {
@@ -362,6 +381,7 @@ router.post("/google", authLimit, async (req, res) => {
         name: String(p.name || normalizedEmail.split("@")[0]).slice(0, 80),
         email: normalizedEmail,
         googleId: p.sub,
+        emailVerified: true,
         role: role === "recruiter" ? "recruiter" : "candidate",
       });
     } else if (!user.googleId) {
@@ -482,6 +502,7 @@ router.get("/oauth/:provider/callback", authLimit, async (req, res) => {
           name: prof.name,
           email: prof.verifiedEmail,
           [cfg.idField]: prof.providerId,
+          emailVerified: true,
           role: decoded.role === "recruiter" ? "recruiter" : "candidate",
           profile: {
             links: prof.profileUrl ? { [provider]: prof.profileUrl } : {},
@@ -757,6 +778,94 @@ router.delete("/me/resume", requireAuth, meWriteLimit, async (req, res) => {
   if (user.profile) user.profile.savedResume = undefined;
   await user.save();
   res.json({ user: publicUser(user) });
+});
+
+router.post("/resend-verification", requireAuth, meWriteLimit, async (req, res) => {
+  try {
+    if (!isEmailConfigured()) {
+      return res.status(503).json({ error: "Email delivery is not configured on this server yet." });
+    }
+    const user = await User.findById(req.user.id).select("+verifyOtpHash +verifyOtpExpires +verifyOtpAttempts");
+    if (!user) return res.status(404).json({ error: "User not found" });
+    if (user.emailVerified) return res.json({ verified: true, message: "Email is already verified." });
+
+    const rawOtp = String(crypto.randomInt(100000, 1000000));
+    user.verifyOtpHash = crypto.createHash("sha256").update(rawOtp).digest("hex");
+    user.verifyOtpExpires = new Date(Date.now() + 15 * 60 * 1000);
+    user.verifyOtpAttempts = 0;
+    await user.save();
+
+    await sendEmail({
+      to: user.email,
+      subject: "Verify your Verity email",
+      text: `Hi ${user.name},\n\nYour Verity verification code is: ${rawOtp}\n\nThis code expires in 15 minutes.`,
+    });
+    auditLog("auth.verification_sent", { userId: user._id, ip: req.ip });
+    res.json({ sent: true, message: `Verification code sent to ${user.email}` });
+  } catch (e) {
+    console.error("Resend verification error:", e.message);
+    res.status(500).json({ error: "Could not send verification email." });
+  }
+});
+
+router.post("/verify-email", requireAuth, authLimit, async (req, res) => {
+  try {
+    const code = String(req.body?.code || "").trim();
+    if (!/^\d{6}$/.test(code)) {
+      return res.status(400).json({ error: "Enter the 6-digit verification code from your email." });
+    }
+    const user = await User.findById(req.user.id).select("+password +verifyOtpHash +verifyOtpExpires +verifyOtpAttempts");
+    if (!user) return res.status(404).json({ error: "User not found" });
+    if (user.emailVerified) return res.json({ user: publicUser(user) });
+
+    if ((user.verifyOtpAttempts || 0) >= 5) {
+      return res.status(429).json({ error: "Too many wrong codes. Request a fresh verification code." });
+    }
+    if (!user.verifyOtpHash || !user.verifyOtpExpires || user.verifyOtpExpires <= new Date()) {
+      return res.status(400).json({ error: "Verification code expired. Request a new code." });
+    }
+    const hash = crypto.createHash("sha256").update(code).digest("hex");
+    if (hash !== user.verifyOtpHash) {
+      user.verifyOtpAttempts = (user.verifyOtpAttempts || 0) + 1;
+      await user.save();
+      return res.status(400).json({ error: "Incorrect verification code." });
+    }
+
+    user.emailVerified = true;
+    user.verifyOtpHash = undefined;
+    user.verifyOtpExpires = undefined;
+    user.verifyOtpAttempts = 0;
+    await user.save();
+    auditLog("auth.email_verified", { userId: user._id, ip: req.ip });
+    res.json({ user: publicUser(user) });
+  } catch (e) {
+    console.error("Verify email error:", e.message);
+    res.status(500).json({ error: "Could not verify email." });
+  }
+});
+
+router.get("/me/export", requireAuth, async (req, res) => {
+  try {
+    const [user, apps, interviews, jobs] = await Promise.all([
+      User.findById(req.user.id).select("-password -resetTokenHash -resetExpires -verifyOtpHash -profile.savedResume.data").lean(),
+      Application.find({ candidate: req.user.id }).select("-resumeFile.data").lean(),
+      Interview.find({ candidate: req.user.id }).select("-fallbackQuestions -proctoring.snapshots.image").lean(),
+      req.user.role === "recruiter" ? Job.find({ recruiter: req.user.id }).select("-sebConfigSalt -sebConfigKeyHash").lean() : Promise.resolve([]),
+    ]);
+    if (!user) return res.status(404).json({ error: "User not found" });
+    auditLog("auth.data_exported", { userId: req.user.id, role: req.user.role, ip: req.ip });
+    res.setHeader("Content-Disposition", 'attachment; filename="verity-personal-data-export.json"');
+    res.json({
+      exportedAt: new Date().toISOString(),
+      account: user,
+      applications: apps,
+      interviews,
+      postedJobs: jobs,
+    });
+  } catch (e) {
+    console.error("Export data error:", e.message);
+    res.status(500).json({ error: "Could not export account data." });
+  }
 });
 
 // delete the account and everything tied to it

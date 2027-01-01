@@ -40,6 +40,9 @@ export default function ApplicantDetail() {
   const [tab, setTab] = useState("overview"); // overview | scorecard | integrity | contact
   const [app, setApp] = useState(null);
   const [note, setNote] = useState("");
+  const [panelComment, setPanelComment] = useState("");
+  const [panelRating, setPanelRating] = useState(4);
+  const [panelBusy, setPanelBusy] = useState(false);
   const [decisionModal, setDecisionModal] = useState(null);
   const [emailForm, setEmailForm] = useState({ subject: "", message: "" });
   const [mailtoFallback, setMailtoFallback] = useState("");
@@ -909,6 +912,77 @@ export default function ApplicantDetail() {
               </div>
             )}
           </div>
+
+          <form
+            className="card glass-card stack"
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!panelComment.trim()) return;
+              setPanelBusy(true);
+              try {
+                const r = await api(`/api/applications/review/${id}/team-feedback`, {
+                  method: "POST",
+                  body: { rating: panelRating, comment: panelComment.trim() },
+                });
+                setApp((prev) => ({ ...prev, teamFeedback: r.teamFeedback || [] }));
+                setPanelComment("");
+                toast("Panel review added", "ok");
+              } catch (err) {
+                toast(err.message, "error");
+              } finally {
+                setPanelBusy(false);
+              }
+            }}
+          >
+            <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
+              <div className="round-title" style={{ margin: 0 }}>
+                Hiring Panel Feedback ({(app.teamFeedback || []).length})
+              </div>
+              <select
+                aria-label="Reviewer rating"
+                value={panelRating}
+                onChange={(e) => setPanelRating(Number(e.target.value))}
+                style={{ width: "auto", margin: 0, padding: "5px 10px", fontSize: "0.82rem" }}
+              >
+                <option value={5}>5 / 5 · Strong hire</option>
+                <option value={4}>4 / 5 · Lean hire</option>
+                <option value={3}>3 / 5 · Mixed / borderline</option>
+                <option value={2}>2 / 5 · Lean no</option>
+                <option value={1}>1 / 5 · No hire</option>
+              </select>
+            </div>
+            {(app.teamFeedback || []).length > 0 && (
+              <div className="stack" style={{ gap: 8 }}>
+                {app.teamFeedback.map((fb, idx) => (
+                  <div className="stat-box stack" style={{ margin: 0, gap: 4 }} key={fb._id || idx}>
+                    <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
+                      <strong className="small">{fb.authorName || "Reviewer"}</strong>
+                      <div className="row" style={{ gap: 6, alignItems: "center" }}>
+                        <span className={`chip ${fb.rating >= 4 ? "ok" : fb.rating === 3 ? "accent" : "warn"}`}>
+                          {fb.rating}/5
+                        </span>
+                        {fb.createdAt && (
+                          <span className="muted small">{new Date(fb.createdAt).toLocaleDateString()}</span>
+                        )}
+                      </div>
+                    </div>
+                    <p style={{ margin: 0, fontSize: "0.88rem" }}>{fb.comment}</p>
+                  </div>
+                ))}
+              </div>
+            )}
+            <textarea
+              rows={2}
+              placeholder="Leave collaborative rubric feedback for co-recruiters & hiring leads..."
+              value={panelComment}
+              onChange={(e) => setPanelComment(e.target.value)}
+            />
+            <div>
+              <button className="btn ghost small-btn" disabled={panelBusy || !panelComment.trim()}>
+                {panelBusy ? "Posting..." : "Post panel review"}
+              </button>
+            </div>
+          </form>
 
           <form className="card glass-card stack" onSubmit={saveNote}>
             <div className="round-title" style={{ marginTop: 0 }}>Private recruiter note</div>

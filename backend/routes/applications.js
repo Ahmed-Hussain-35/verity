@@ -673,6 +673,7 @@ router.get("/review/:id", requireRole("recruiter"), async (req, res) => {
       match: app.match,
       skillCrossCheck: buildSkillCrossCheck(app),
       recruiterNote: app.recruiterNote || "",
+      teamFeedback: app.teamFeedback || [],
       retakeCount: app.retakeCount || 0,
       maxRetakes: MAX_RETAKES,
       previousInterviews: app.previousInterviews || [],
@@ -825,6 +826,41 @@ router.patch("/review/:id", requireRole("recruiter"), async (req, res) => {
     if (e.name === "CastError") return res.status(400).json({ error: "Invalid application id" });
     console.error("Update application error:", e.message);
     res.status(500).json({ error: safeErrorMessage(e, "Could not update application.") });
+  }
+});
+
+// recruiter / hiring collaborator: add structured team feedback note + rating
+router.post("/review/:id/team-feedback", requireRole("recruiter"), async (req, res) => {
+  try {
+    const app = await Application.findById(req.params.id).populate("job");
+    if (!app || !isJobManager(app.job, req.user.id))
+      return res.status(404).json({ error: "Application not found" });
+
+    const comment = String(req.body?.comment || "").trim().slice(0, 1000);
+    const ratingNum = Number(req.body?.rating);
+    const rating = Number.isFinite(ratingNum) ? Math.min(5, Math.max(1, Math.round(ratingNum))) : 3;
+    if (!comment) return res.status(400).json({ error: "Feedback comment is required" });
+
+    const reviewer = await User.findById(req.user.id).select("name email").lean();
+    const entry = {
+      authorId: req.user.id,
+      authorName: reviewer?.name || req.user.name || "Recruiter",
+      authorEmail: reviewer?.email || "",
+      rating,
+      comment,
+      createdAt: new Date(),
+    };
+    const updated = await Application.findByIdAndUpdate(
+      app._id,
+      { $push: { teamFeedback: { $each: [entry], $slice: -50 } } },
+      { new: true }
+    ).select("teamFeedback");
+
+    auditLog("application.team_feedback", { userId: req.user.id, role: "recruiter", ip: req.ip, detail: app._id });
+    res.json({ teamFeedback: updated?.teamFeedback || [] });
+  } catch (e) {
+    if (e.name === "CastError") return res.status(400).json({ error: "Invalid application id" });
+    res.status(500).json({ error: safeErrorMessage(e, "Could not add panel feedback.") });
   }
 });
 

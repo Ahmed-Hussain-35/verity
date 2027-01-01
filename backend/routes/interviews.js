@@ -80,6 +80,7 @@ const PROCTOR_TYPES = new Set([
   "multi_session",
   "audio_anomaly",
   "screen_share_lost",
+  "telemetry_gap",
 ]);
 
 function computeProctorMetrics(events) {
@@ -98,6 +99,7 @@ function computeProctorMetrics(events) {
   let hasExtMonitor = false;
   let hasMicLost = false;
   let hasAudioAnomaly = false;
+  let telemetryGapCount = 0;
   let screenShareLostCount = 0;
   let lockdownStrikes = 0;
   for (const ev of events) {
@@ -134,6 +136,8 @@ function computeProctorMetrics(events) {
       hasMicLost = true;
     } else if (ev.type === "audio_anomaly") {
       hasAudioAnomaly = true;
+    } else if (ev.type === "telemetry_gap") {
+      telemetryGapCount += 1;
     } else if (ev.type === "screen_share_lost") {
       screenShareLostCount += 1;
       summary.lockdownAttemptCount += 1;
@@ -147,6 +151,7 @@ function computeProctorMetrics(events) {
     (hasExtMonitor ? 15 : 0) +
     (hasMicLost ? 15 : 0) +
     (hasAudioAnomaly ? 15 : 0) +
+    (telemetryGapCount > 0 ? Math.min(30, telemetryGapCount * 15) : 0) +
     (screenShareLostCount > 0 ? Math.min(40, screenShareLostCount * 20) : 0);
   const patternBonus = summary.lookingAwayCount >= 3 ? 18 : 0;
   const rawRisk =
@@ -700,8 +705,30 @@ router.post("/:id/proctor", requireRole("candidate"), proctorLimit, async (req, 
       }
     }
 
+    const validEvents = [];
+    const prevHbMs = existing.liveState?.lastHeartbeatAt
+      ? new Date(existing.liveState.lastHeartbeatAt).getTime()
+      : 0;
+    const gapSec = prevHbMs ? Math.round((Date.now() - prevHbMs) / 1000) : 0;
+    if (
+      existing.status === "in_progress" &&
+      existing.liveState?.active &&
+      liveState?.active &&
+      !sessionConflict &&
+      gapSec > 45
+    ) {
+      validEvents.push({
+        type: "telemetry_gap",
+        at: new Date(),
+        durationSec: Math.min(3600, gapSec),
+        confidence: 1,
+        detail: `Proctoring telemetry paused or disconnected for ${gapSec}s`,
+        questionIndex: Math.max(0, Number(liveState?.currentQuestionIndex ?? 0) || 0),
+        questionTopic: String(liveState?.currentRound || "").slice(0, 80),
+      });
+    }
+
     if (Array.isArray(events) && events.length) {
-      const validEvents = [];
       for (const ev of events.slice(0, 50)) {
         if (!ev || !PROCTOR_TYPES.has(ev.type)) continue;
         validEvents.push({
@@ -714,9 +741,9 @@ router.post("/:id/proctor", requireRole("candidate"), proctorLimit, async (req, 
           questionTopic: String(ev.questionTopic || "").slice(0, 80),
         });
       }
-      if (validEvents.length) {
-        pushOps["proctoring.events"] = { $each: validEvents, $slice: -300 };
-      }
+    }
+    if (validEvents.length) {
+      pushOps["proctoring.events"] = { $each: validEvents, $slice: -300 };
     }
 
     if (replaceBaseline) {

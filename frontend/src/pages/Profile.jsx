@@ -114,6 +114,8 @@ export default function Profile() {
   const [busy, setBusy] = useState(false);
   const [pw, setPw] = useState({ currentPassword: "", newPassword: "" });
   const [pwBusy, setPwBusy] = useState(false);
+  const [otpCode, setOtpCode] = useState("");
+  const [otpBusy, setOtpBusy] = useState(false);
   const [resumeBusy, setResumeBusy] = useState(false);
   const [resumePreview, setResumePreview] = useState(null);
 
@@ -311,6 +313,51 @@ export default function Profile() {
       toast(err.message, "error");
     } finally {
       setPwBusy(false);
+    }
+  }
+
+  async function sendVerificationCode() {
+    setOtpBusy(true);
+    try {
+      const r = await api("/api/auth/resend-verification", { method: "POST" });
+      toast(r.message || "Verification code sent", "ok");
+    } catch (err) {
+      toast(err.message, "error");
+    } finally {
+      setOtpBusy(false);
+    }
+  }
+
+  async function verifyEmailCode(e) {
+    e.preventDefault();
+    setOtpBusy(true);
+    try {
+      const r = await api("/api/auth/verify-email", { method: "POST", body: { code: otpCode } });
+      if (r?.user) setUser(r.user);
+      setOtpCode("");
+      toast("Email verified", "ok");
+    } catch (err) {
+      toast(err.message, "error");
+    } finally {
+      setOtpBusy(false);
+    }
+  }
+
+  async function exportMyData() {
+    try {
+      const data = await api("/api/auth/me/export");
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "verity-personal-data-export.json";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+      toast("Personal data exported", "ok");
+    } catch (err) {
+      toast(err.message, "error");
     }
   }
 
@@ -763,10 +810,41 @@ export default function Profile() {
       )}
 
       {editing && tab === "security" && (
-        <form className="card glass-card stack fade-in" onSubmit={changePassword}>
-          <div className="round-title" style={{ marginTop: 0 }}>
-            {user?.hasPassword ? "Change password" : "Set an email password"}
-          </div>
+        <div className="stack fade-in">
+          {!user?.emailVerified && (
+            <form className="card glass-card stack" onSubmit={verifyEmailCode}>
+              <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
+                <div>
+                  <div className="round-title" style={{ margin: 0 }}>Verify email address</div>
+                  <p className="muted small" style={{ margin: "2px 0 0" }}>
+                    Confirm ownership of <strong>{user?.email}</strong> to secure account recovery and job publishing.
+                  </p>
+                </div>
+                <button type="button" className="btn ghost small-btn" disabled={otpBusy} onClick={sendVerificationCode}>
+                  Send code
+                </button>
+              </div>
+              <div className="row" style={{ gap: 8, alignItems: "center" }}>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={6}
+                  placeholder="6-digit email code"
+                  value={otpCode}
+                  onChange={(e) => setOtpCode(e.target.value)}
+                  style={{ flex: 1, marginBottom: 0 }}
+                  required
+                />
+                <button className="btn small-btn" disabled={otpBusy || otpCode.trim().length < 6}>
+                  {otpBusy ? "Verifying..." : "Verify email"}
+                </button>
+              </div>
+            </form>
+          )}
+          <form className="card glass-card stack" onSubmit={changePassword}>
+            <div className="round-title" style={{ marginTop: 0 }}>
+              {user?.hasPassword ? "Change password" : "Set an email password"}
+            </div>
           {user?.hasPassword && (
             <input
               type="password"
@@ -788,7 +866,8 @@ export default function Profile() {
               {pwBusy ? "Updating..." : "Update password"}
             </button>
           </div>
-        </form>
+          </form>
+        </div>
       )}
 
       {editing && tab === "privacy" && (
@@ -800,6 +879,9 @@ export default function Profile() {
             Calibrate eye proctoring, clear your candidate history, or permanently delete your account and all uploaded data.
           </p>
           <div className="actions">
+            <button type="button" className="btn ghost small-btn" onClick={exportMyData}>
+              Download my data (.json)
+            </button>
             <Link className="btn ghost small-btn" to="/proctor-lab">
               Proctor Calibration Lab
             </Link>

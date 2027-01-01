@@ -1,26 +1,28 @@
+import { Suspense, lazy } from "react";
 import { Routes, Route, Navigate, useLocation, useSearchParams } from "react-router-dom";
 import { useAuth } from "./AuthContext";
 import ErrorBoundary from "./components/ErrorBoundary";
 import Landing from "./pages/Landing";
-import Platform from "./pages/Platform";
-import OpenRoles from "./pages/OpenRoles";
-import FaqPage from "./pages/FaqPage";
-import Privacy from "./Privacy";
 import Auth from "./pages/Auth";
-import OAuthCallback from "./pages/OAuthCallback";
-import ForgotPassword from "./pages/ForgotPassword";
-import ResetPassword from "./pages/ResetPassword";
-import RecruiterHome from "./pages/RecruiterHome";
-import Applicants from "./pages/Applicants";
-import ApplicantDetail from "./pages/ApplicantDetail";
-import CandidateHome from "./pages/CandidateHome";
-import JobPublic from "./pages/JobPublic";
-import Profile from "./pages/Profile";
-import ProctorLab from "./pages/ProctorLab";
-import TestMode from "./pages/TestMode";
-import Lobby from "./pages/Lobby";
-import InterviewRoom from "./pages/InterviewRoom";
-import InterviewReport from "./pages/InterviewReport";
+
+const Platform = lazy(() => import("./pages/Platform"));
+const OpenRoles = lazy(() => import("./pages/OpenRoles"));
+const FaqPage = lazy(() => import("./pages/FaqPage"));
+const Privacy = lazy(() => import("./Privacy"));
+const OAuthCallback = lazy(() => import("./pages/OAuthCallback"));
+const ForgotPassword = lazy(() => import("./pages/ForgotPassword"));
+const ResetPassword = lazy(() => import("./pages/ResetPassword"));
+const RecruiterHome = lazy(() => import("./pages/RecruiterHome"));
+const Applicants = lazy(() => import("./pages/Applicants"));
+const ApplicantDetail = lazy(() => import("./pages/ApplicantDetail"));
+const CandidateHome = lazy(() => import("./pages/CandidateHome"));
+const JobPublic = lazy(() => import("./pages/JobPublic"));
+const Profile = lazy(() => import("./pages/Profile"));
+const ProctorLab = lazy(() => import("./pages/ProctorLab"));
+const TestMode = lazy(() => import("./pages/TestMode"));
+const Lobby = lazy(() => import("./pages/Lobby"));
+const InterviewRoom = lazy(() => import("./pages/InterviewRoom"));
+const InterviewReport = lazy(() => import("./pages/InterviewReport"));
 
 function LoginRoute({ user }) {
   const [searchParams] = useSearchParams();
@@ -50,8 +52,9 @@ export default function App() {
   const Home = user?.role === "recruiter" ? RecruiterHome : CandidateHome;
 
   return (
-    <Routes>
-      <Route path="/login" element={<LoginRoute user={user} />} />
+    <Suspense fallback={<p className="muted center">Loading page...</p>}>
+      <Routes>
+        <Route path="/login" element={<LoginRoute user={user} />} />
       <Route path="/oauth/callback" element={isolate(<OAuthCallback />, "OAuth Sign In")} />
       <Route path="/forgot-password" element={isolate(<ForgotPassword />, "Reset password")} />
       <Route path="/reset-password" element={isolate(<ResetPassword />, "Reset password")} />
@@ -72,6 +75,7 @@ export default function App() {
       <Route path="/interview/:id" element={guard(<InterviewRoom />, "candidate", "Interview Room")} />
       <Route path="/interview/:id/report" element={guard(<InterviewReport />, "candidate", "Interview Report")} />
       <Route path="*" element={<Navigate to="/" />} />
-    </Routes>
+      </Routes>
+    </Suspense>
   );
 }

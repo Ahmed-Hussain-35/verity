@@ -10,6 +10,7 @@ import User from "../models/User.js";
 import { requireAuth, requireRole } from "../middleware/auth.js";
 import { rateLimit } from "../middleware/rateLimit.js";
 import { consumeDailyAiQuota, safeErrorMessage } from "../utils/security.js";
+import { isEmailConfigured } from "../services/email.js";
 import { buildSebConfigXml, computeSebConfigKeyHash } from "../utils/seb.js";
 import { buildSitemapXml, getPrimaryFrontendUrl, pingIndexNow } from "../utils/seo.js";
 
@@ -408,7 +409,22 @@ router.post("/", requireRole("recruiter"), jobWriteLimit, async (req, res) => {
     const parsed = validateJobFields(req.body || {});
     if (parsed.error) return res.status(400).json({ error: parsed.error });
 
-    const recruiterUser = await User.findById(req.user.id).select("email profile.links.portfolio").lean();
+    const recruiterUser = await User.findById(req.user.id)
+      .select("email emailVerified googleId githubId linkedinId +verifyOtpHash profile.links.portfolio")
+      .lean();
+    if (
+      isEmailConfigured() &&
+      recruiterUser &&
+      !recruiterUser.emailVerified &&
+      !recruiterUser.googleId &&
+      !recruiterUser.githubId &&
+      !recruiterUser.linkedinId &&
+      recruiterUser.verifyOtpHash
+    ) {
+      return res.status(403).json({
+        error: "Verify your email address in Profile before publishing jobs.",
+      });
+    }
     const trust = evaluateCompanyTrust(recruiterUser, parsed.fields.company);
     if (trust.error) return res.status(400).json({ error: trust.error });
 

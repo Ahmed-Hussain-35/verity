@@ -3,7 +3,7 @@ import PublicFooter from "./components/PublicFooter";
 import { usePageMeta } from "./utils/usePageMeta";
 
 export default function Privacy() {
-  const contact = "ahmedhussain.mohd05@gmail.com";
+  const contact = import.meta.env.VITE_CONTACT_EMAIL || "support@verity-hiring.app";
   usePageMeta({
     title: "Privacy Policy — Verity",
     description: "Learn how Verity handles account details, resumes, interview recordings, and integrity snapshots.",
@@ -46,9 +46,9 @@ export default function Privacy() {
               Verity uses encrypted cloud hosting, database storage, and AI evaluation services to authenticate users, generate interview prompts, and score responses.
             </p>
 
-            <h2 style={{ fontSize: "1.2rem", margin: "8px 0 0" }}>Sharing &amp; deletion</h2>
+            <h2 style={{ fontSize: "1.2rem", margin: "8px 0 0" }}>Retention, AI transparency &amp; deletion</h2>
             <p className="muted" style={{ margin: 0 }}>
-              Practice reports belong to your account. When you apply to a company role, your application and scorecard are shared with that hiring team. You can permanently delete your history or account anytime in Profile, or contact <a href={`mailto:${contact}`}>{contact}</a>.
+              Practice reports belong to your account. When you apply to a company role, your application and scorecard are shared with that hiring team. Automated retention purges completed interview snapshots and rejected resume attachments after 90 days. Automated résumé matching assists recruiters with skill coverage metrics and never prevents you from exporting or permanently deleting all personal records anytime from Profile (or contacting <a href={`mailto:${contact}`}>{contact}</a>).
             </p>
           </div>
         </div>
