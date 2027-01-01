@@ -3803,105 +3803,154 @@ a, button { touch-action: manipulation; }
   z-index: 45;
 }
 
-.theme-toggle-btn {
+.theme-switch {
+  --sw-w: 58px;
+  --sw-h: 31px;
+  --sw-pad: 3px;
+  --sw-thumb: 23px;
   position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  height: 36px;
-  padding: 0 11px 0 7px;
-  border-radius: 999px;
-  border: 1px solid var(--border);
-  background: var(--surface);
-  color: var(--text);
-  font: inherit;
-  font-size: 0.79rem;
-  font-weight: 500;
-  cursor: pointer;
-  overflow: hidden;
-  transition: border-color 0.2s ease, background-color 0.2s ease, box-shadow 0.2s ease, transform 0.15s ease;
-}
-.theme-toggle-btn.compact {
-  width: 36px;
   padding: 0;
-  justify-content: center;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  flex-shrink: 0;
+  -webkit-tap-highlight-color: transparent;
 }
-.theme-toggle-btn:hover {
-  border-color: var(--border-strong);
-  transform: translateY(-1px);
-  box-shadow: 0 6px 18px rgba(9, 9, 11, 0.08);
+.theme-switch.compact {
+  --sw-w: 54px;
+  --sw-h: 29px;
+  --sw-pad: 2.5px;
+  --sw-thumb: 22px;
 }
-.theme-toggle-btn:active {
-  transform: scale(0.96);
-}
-.theme-toggle-track {
+.theme-switch-track {
   position: relative;
-  width: 22px;
-  height: 22px;
+  width: var(--sw-w);
+  height: var(--sw-h);
+  border-radius: 999px;
+  border: 1px solid rgba(9, 9, 11, 0.14);
+  background: linear-gradient(135deg, #f4f4f5 0%, #fef3c7 100%);
+  box-shadow: inset 0 1px 3px rgba(9, 9, 11, 0.1);
+  overflow: hidden;
+  transition: background 0.36s ease, border-color 0.3s ease, box-shadow 0.3s ease;
+}
+.theme-switch.is-dark .theme-switch-track {
+  border-color: rgba(129, 140, 248, 0.42);
+  background: linear-gradient(135deg, #0f172a 0%, #312e81 100%);
+  box-shadow: inset 0 1px 4px rgba(0, 0, 0, 0.55), 0 0 14px rgba(99, 102, 241, 0.25);
+}
+.theme-switch:hover .theme-switch-track {
+  border-color: var(--border-strong);
+  box-shadow: inset 0 1px 3px rgba(9, 9, 11, 0.1), 0 4px 12px rgba(9, 9, 11, 0.1);
+}
+.theme-switch.is-dark:hover .theme-switch-track {
+  border-color: rgba(165, 180, 252, 0.65);
+  box-shadow: inset 0 1px 4px rgba(0, 0, 0, 0.55), 0 0 18px rgba(99, 102, 241, 0.38);
+}
+
+/* Sliding pill knob */
+.theme-switch-thumb {
+  position: absolute;
+  top: 50%;
+  left: var(--sw-pad);
+  width: var(--sw-thumb);
+  height: var(--sw-thumb);
+  border-radius: 999px;
   display: grid;
   place-items: center;
-  flex-shrink: 0;
+  background: #ffffff;
+  color: #d97706;
+  box-shadow: 0 2px 6px rgba(9, 9, 11, 0.22), 0 0 0 1px rgba(245, 158, 11, 0.18);
+  transform: translate3d(0, -50%, 0);
+  transition:
+    transform 0.44s cubic-bezier(0.34, 1.45, 0.64, 1),
+    width 0.18s ease,
+    background-color 0.3s ease,
+    color 0.3s ease,
+    box-shadow 0.3s ease;
 }
-.theme-toggle-glow {
+.theme-switch:active .theme-switch-thumb {
+  width: calc(var(--sw-thumb) + 4px);
+}
+.theme-switch.is-dark .theme-switch-thumb {
+  transform: translate3d(calc(var(--sw-w) - var(--sw-thumb) - var(--sw-pad) * 2 - 2px), -50%, 0);
+  background: #181826;
+  color: #c7d2fe;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(165, 180, 252, 0.32);
+}
+.theme-switch.is-dark:active .theme-switch-thumb {
+  transform: translate3d(calc(var(--sw-w) - var(--sw-thumb) - var(--sw-pad) * 2 - 6px), -50%, 0);
+}
+
+/* Scenery dots inside the switch track */
+.theme-switch-stars,
+.theme-switch-clouds {
   position: absolute;
-  inset: -4px;
-  border-radius: 50%;
-  background: radial-gradient(circle, rgba(245, 158, 11, 0.28), transparent 70%);
-  opacity: 0.85;
-  transform: scale(0.9);
-  transition: background 0.35s ease, transform 0.4s cubic-bezier(0.34, 1.56, 0.64, 1), opacity 0.3s ease;
+  inset: 0;
   pointer-events: none;
 }
-.theme-toggle-btn.is-dark .theme-toggle-glow {
-  background: radial-gradient(circle, rgba(129, 140, 248, 0.38), transparent 70%);
-  transform: scale(1.1);
+.theme-switch-stars span {
+  position: absolute;
+  border-radius: 50%;
+  background: #e0e7ff;
+  opacity: 0;
+  transform: scale(0.2);
+  transition: opacity 0.3s ease 0.08s, transform 0.4s cubic-bezier(0.34, 1.56, 0.64, 1) 0.08s;
 }
+.theme-switch-stars .s1 { width: 3px; height: 3px; top: 7px; left: 10px; }
+.theme-switch-stars .s2 { width: 2px; height: 2px; top: 17px; left: 16px; }
+.theme-switch-stars .s3 { width: 2.5px; height: 2.5px; top: 10px; left: 22px; }
+.theme-switch.is-dark .theme-switch-stars span {
+  opacity: 0.92;
+  transform: scale(1);
+}
+.theme-switch-clouds span {
+  position: absolute;
+  border-radius: 999px;
+  background: rgba(245, 158, 11, 0.24);
+  opacity: 1;
+  transform: translateX(0);
+  transition: opacity 0.25s ease, transform 0.35s ease;
+}
+.theme-switch-clouds .c1 { width: 9px; height: 3.5px; top: 8px; right: 9px; }
+.theme-switch-clouds .c2 { width: 6px; height: 3px; top: 16px; right: 12px; }
+.theme-switch.is-dark .theme-switch-clouds span {
+  opacity: 0;
+  transform: translateX(6px);
+}
+
 .theme-celestial-svg {
   position: relative;
   z-index: 1;
-  transition: transform 0.52s cubic-bezier(0.34, 1.56, 0.64, 1), color 0.3s ease;
-  color: #d97706;
+  transition: transform 0.48s cubic-bezier(0.34, 1.56, 0.64, 1), color 0.3s ease;
+  color: inherit;
 }
-.theme-toggle-btn.is-dark .theme-celestial-svg {
-  transform: rotate(-28deg);
-  color: #a5b4fc;
+.theme-switch.is-dark .theme-celestial-svg {
+  transform: rotate(-24deg);
 }
 .theme-core {
-  transition: r 0.38s cubic-bezier(0.34, 1.56, 0.64, 1);
+  transition: r 0.36s cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 .theme-moon-cut {
   transform-box: fill-box;
   transform-origin: center;
   transform: translate(11px, -11px);
-  transition: transform 0.44s cubic-bezier(0.34, 1.56, 0.64, 1);
+  transition: transform 0.42s cubic-bezier(0.34, 1.56, 0.64, 1);
 }
-.theme-toggle-btn.is-dark .theme-moon-cut {
+.theme-switch.is-dark .theme-moon-cut {
   transform: translate(4px, 3px);
 }
 .theme-sun-rays {
   transform-box: view-box;
   transform-origin: 12px 12px;
-  transition: transform 0.45s cubic-bezier(0.34, 1.56, 0.64, 1), opacity 0.22s ease;
+  transition: transform 0.42s cubic-bezier(0.34, 1.56, 0.64, 1), opacity 0.2s ease;
   transform: scale(1) rotate(0deg);
   opacity: 1;
 }
-.theme-toggle-btn.is-dark .theme-sun-rays {
+.theme-switch.is-dark .theme-sun-rays {
   transform: scale(0.25) rotate(65deg);
   opacity: 0;
-}
-.theme-moon-stars {
-  transform-box: view-box;
-  transform-origin: 19px 7px;
-  opacity: 0;
-  transform: scale(0.3) rotate(-35deg);
-  transition: transform 0.48s cubic-bezier(0.34, 1.56, 0.64, 1) 0.06s, opacity 0.28s ease 0.06s;
-}
-.theme-toggle-btn.is-dark .theme-moon-stars {
-  opacity: 1;
-  transform: scale(1) rotate(0deg);
-}
-.theme-toggle-label {
-  letter-spacing: -0.01em;
 }
 
 /* Smooth theme transition on manual toggle only (never during cold paint) */
