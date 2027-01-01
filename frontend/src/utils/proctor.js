@@ -15,10 +15,10 @@ const VIRTUAL_CAM_RE =
   /\b(obs|snap\s?camera|manycam|camtwist|youcam|xsplit|iriun|droidcam|virtual\s?cam|epoccam)\b/i;
 
 export const MAX_CALIBRATION_BOUNDS = {
-  maxPitchDown: 0.095,
-  maxIrisDown: 0.16,
-  maxIrisCornerDown: 0.058,
-  maxLookDown: 0.48,
+  maxPitchDown: 0.115,
+  maxIrisDown: 0.18,
+  maxIrisCornerDown: 0.068,
+  maxLookDown: 0.54,
   maxYawSide: 0.12,
   maxIrisSide: 0.15,
   maxLookSide: 0.44,
@@ -582,6 +582,7 @@ export async function startProctoring({
   let audioNoiseFloor = 10;
   let audioWindow = [];
   let prevAiState = "";
+  let processingEnteredAt = 0;
   let audioGraceUntil = 0;
   let lastAudioEmit = 0;
   let prevMar = 0;
@@ -874,20 +875,25 @@ export async function startProctoring({
         } catch {}
       };
 
-      const checkAudioAnomaly = (jawOpenVal, marVal) => {
+      const checkAudioAnomaly = (jawOpenVal, marVal, aud = null) => {
         const lipVel = Math.abs(marVal - prevMar) + Math.abs(jawOpenVal - prevJaw);
         prevMar = marVal;
         prevJaw = jawOpenVal;
 
         const lipsMoving = marVal >= 0.085 || jawOpenVal >= 0.075 || lipVel >= 0.035;
-        const aud = typeof getAudioTelemetry === "function" ? getAudioTelemetry() : null;
         if (!aud || !Number.isFinite(aud.speechBand)) {
           if (ts >= lipAlertUntil) emitLipSync(lipsMoving ? "Speaking (Synced)" : "Synced");
           return;
         }
         if (aud.aiState !== prevAiState) {
-          if (prevAiState === "listening" || prevAiState === "speaking") {
-            audioGraceUntil = ts + 650;
+          if (prevAiState === "listening") {
+            // Candidate just paused to auto-submit or clicked Done speaking — allow generous trailing settle time
+            audioGraceUntil = ts + 2600;
+          } else if (prevAiState === "speaking") {
+            audioGraceUntil = ts + 850;
+          }
+          if (aud.aiState === "processing") {
+            processingEnteredAt = ts;
           }
           prevAiState = aud.aiState;
         }
@@ -895,11 +901,13 @@ export async function startProctoring({
           audioWindow = [];
           return;
         }
-        if (aud.speechBand < 22 && aud.aiState !== "speaking") {
+        if (aud.speechBand < 24 && aud.aiState !== "speaking") {
           audioNoiseFloor = audioNoiseFloor * 0.9 + aud.speechBand * 0.1;
         }
-        const voiceActive = aud.speechBand >= Math.max(24, audioNoiseFloor + 13);
-        audioWindow.push({ ts, voiceActive, lipsMoving, mar: marVal, lipVel, jaw: jawOpenVal });
+        const voiceActive = aud.speechBand >= Math.max(25, audioNoiseFloor + 14);
+        const loudMin = aud.finishingPause ? Math.max(46, audioNoiseFloor + 26) : Math.max(38, audioNoiseFloor + 20);
+        const loudSpeech = aud.speechBand >= loudMin;
+        audioWindow.push({ ts, voiceActive, loudSpeech, lipsMoving, mar: marVal, lipVel, jaw: jawOpenVal });
         audioWindow = audioWindow.filter((s) => ts - s.ts <= 1600);
 
         const triggerLipAlert = (msg, confidence) => {
@@ -939,12 +947,12 @@ export async function startProctoring({
           return;
         }
 
-        // 2. Audio without Lip Sync: second person or external speaker talking while candidate lips are still
+        // 2. Audio without Lip Sync: genuinely loud external speech while candidate lips are still
         const recent1s = audioWindow.filter((s) => ts - s.ts <= 1050);
         const maxRecentVel = recent1s.reduce((mx, s) => Math.max(mx, s.lipVel), 0);
         if (
-          recent1s.length >= 4 &&
-          recent1s.every((s) => s.voiceActive) &&
+          recent1s.length >= 5 &&
+          recent1s.every((s) => s.loudSpeech) &&
           recent1s.every((s) => !s.lipsMoving) &&
           maxRecentVel < 0.03
         ) {
@@ -964,14 +972,14 @@ export async function startProctoring({
           return;
         }
 
-        // 4. Out-of-Sync Active Answer: loud speech bursts while lips remain flat/frozen
-        if (aud.aiState === "listening") {
+        // 4. Out-of-Sync Active Answer: loud speech bursts while lips remain flat/frozen (skip silence finish countdowns)
+        if (aud.aiState === "listening" && !aud.finishingPause) {
           const syncWin = audioWindow.filter((s) => ts - s.ts <= 1550);
           const maxVel = syncWin.reduce((mx, s) => Math.max(mx, s.lipVel), 0);
           const maxMar = syncWin.reduce((mx, s) => Math.max(mx, s.mar), 0);
           if (
             syncWin.length >= 6 &&
-            syncWin.filter((s) => s.voiceActive).length >= 6 &&
+            syncWin.filter((s) => s.loudSpeech).length >= 6 &&
             maxVel < 0.025 &&
             maxMar < 0.07
           ) {
@@ -980,12 +988,12 @@ export async function startProctoring({
           }
         }
 
-        // 5. Off-turn conversation while interview is idle/processing between questions
+        // 5. Off-turn conversation while interview is genuinely idle (avoid flagging trailing answer pauses during upload/scoring)
         if (
-          (aud.aiState === "idle" || aud.aiState === "processing") &&
+          (aud.aiState === "idle" || (aud.aiState === "processing" && ts - processingEnteredAt >= 3500)) &&
           audioWindow.length >= 6 &&
-          audioWindow.filter((s) => s.voiceActive).length >= 5 &&
-          audioWindow.filter((s) => s.lipsMoving).length >= 3
+          audioWindow.filter((s) => s.loudSpeech).length >= 5 &&
+          audioWindow.filter((s) => s.lipsMoving).length >= 4
         ) {
           triggerLipAlert("Off-turn conversation detected while interview was not listening for an answer.", 0.85);
         }
@@ -1091,7 +1099,8 @@ export async function startProctoring({
 
       const m = eyeIrisMetrics(faces[0]);
       const bg = blendshapeGaze(result?.faceBlendshapes);
-      checkAudioAnomaly(bg?.jawOpen || 0, m?.mar || 0);
+      const audCtx = typeof getAudioTelemetry === "function" ? getAudioTelemetry() : null;
+      checkAudioAnomaly(bg?.jawOpen || 0, m?.mar || 0, audCtx);
 
       // Ignore true full blinks (>= 0.58) without blocking downward gaze eyelid droop (0.32..0.55)
       if (bg && bg.blink >= 0.58) {
@@ -1141,11 +1150,13 @@ export async function startProctoring({
         const irisCornerDown = Math.max(0, (m.irisCornerY || 0) - baseCornerY);
         const b = sanitizeBounds(baseline?.bounds);
 
-        // Per-axis calibrated display envelopes with tight natural jitter margin (avoid bloating off-screen gaps)
-        const downSafePitch = b?.userCalibrated ? Math.max(0.055, b.maxPitchDown + 0.015) : 0.065;
-        const downSafeIris = b?.userCalibrated ? Math.max(0.10, b.maxIrisDown + 0.02) : 0.12;
-        const downSafeCorner = b?.userCalibrated ? Math.max(0.032, b.maxIrisCornerDown + 0.012) : 0.042;
-        const downSafeLook = b?.userCalibrated ? Math.max(0.32, b.maxLookDown + 0.04) : 0.38;
+        const writingCode = Boolean(audCtx?.scratchpadActive);
+        // Bottom-docked code scratchpad sits at the lower laptop edge — give a targeted viewport buffer only while open
+        const downSafePitch = (b?.userCalibrated ? Math.max(0.072, b.maxPitchDown + 0.025) : 0.082) + (writingCode ? 0.028 : 0);
+        const downSafeIris = (b?.userCalibrated ? Math.max(0.115, b.maxIrisDown + 0.025) : 0.135) + (writingCode ? 0.025 : 0);
+        const downSafeCorner = (b?.userCalibrated ? Math.max(0.042, b.maxIrisCornerDown + 0.015) : 0.052) + (writingCode ? 0.015 : 0);
+        const downSafeLook = (b?.userCalibrated ? Math.max(0.40, b.maxLookDown + 0.07) : 0.45) + (writingCode ? 0.10 : 0);
+        const downLapProbCap = writingCode ? 0.82 : 0.74;
 
         const sideSafeYaw = b?.userCalibrated ? Math.max(0.075, b.maxYawSide + 0.018) : 0.085;
         const sideSafeIris = b?.userCalibrated ? Math.max(0.095, b.maxIrisSide + 0.022) : 0.11;
@@ -1156,7 +1167,7 @@ export async function startProctoring({
           irisDown <= downSafeIris &&
           irisCornerDown <= downSafeCorner &&
           lookDown <= downSafeLook &&
-          pred.probs.looking_down_lap < 0.72;
+          pred.probs.looking_down_lap < downLapProbCap;
 
         const insideSideZone =
           yawAbs <= sideSafeYaw &&
@@ -1178,8 +1189,11 @@ export async function startProctoring({
         };
 
         const multiDownAgree =
-          (pitchDown > downSafePitch && (irisCornerDown > downSafeCorner * 0.85 || irisDown > downSafeIris * 0.85 || lookDown > 0.30)) ||
-          (irisCornerDown > downSafeCorner && lookDown > 0.28);
+          (pitchDown > downSafePitch &&
+            (irisCornerDown > downSafeCorner * 0.9 ||
+              irisDown > downSafeIris * 0.9 ||
+              lookDown > Math.max(0.42, downSafeLook * 0.9))) ||
+          (irisCornerDown > downSafeCorner && lookDown > Math.max(0.40, downSafeLook * 0.85));
 
         const rawDown =
           !insideDownZone &&
@@ -1194,7 +1208,9 @@ export async function startProctoring({
         // Only flag genuine above-camera gazes, never normal reading of the top Question header
         const rawUp = pitchUp > 0.10 || (irisUp > 0.20 && lookUp > 0.44);
 
-        const isDown = !insideDownZone && (rawDown || (ema.looking_down_lap >= 0.65 && lookDown > 0.30));
+        const isDown =
+          !insideDownZone &&
+          (rawDown || (ema.looking_down_lap >= downLapProbCap && lookDown > Math.max(0.40, downSafeLook * 0.88)));
         const isSide = !insideSideZone && (rawSide || rawUp || (ema.off_screen_side >= 0.65 && (irisSide > 0.085 || yawAbs > 0.068)));
         emitGaze(
           isDown
@@ -1208,7 +1224,7 @@ export async function startProctoring({
 
         if (isDown) {
           if (!downStartTs) downStartTs = ts;
-          if (ts - downStartTs >= 550 && ts - lastDownCounted >= 4000) {
+          if (ts - downStartTs >= (writingCode ? 950 : 600) && ts - lastDownCounted >= 4000) {
             lastDownCounted = ts;
             downGlanceTimes = downGlanceTimes.filter((t) => ts - t <= 300000);
             downGlanceTimes.push(ts);
@@ -1252,7 +1268,7 @@ export async function startProctoring({
 
           if (!awayStartTs) awayStartTs = ts;
           const elapsed = ts - awayStartTs;
-          const requiredMs = 850;
+          const requiredMs = isDown && !isSide && writingCode ? 1450 : 850;
           if (elapsed >= requiredMs && ts - lastAwayEmit >= 4500) {
             lastAwayEmit = ts;
             const conf = isDown ? Math.max(0.7, ema.looking_down_lap) : Math.max(0.7, ema.off_screen_side);

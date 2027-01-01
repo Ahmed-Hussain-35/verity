@@ -55,8 +55,12 @@ export default function InterviewRoom() {
   aiStateRef.current = aiState;
   const [liveCaption, setLiveCaption] = useState("");
   const [silenceCountdown, setSilenceCountdown] = useState(null);
+  const silenceCountdownRef = useRef(null);
+  silenceCountdownRef.current = silenceCountdown;
   const [codeSnippet, setCodeSnippet] = useState("");
   const [scratchpadOpen, setScratchpadOpen] = useState(false);
+  const scratchpadOpenRef = useRef(false);
+  scratchpadOpenRef.current = scratchpadOpen;
   const [questionSecLeft, setQuestionSecLeft] = useState(null);
 
   const ringRef = useRef(null);
@@ -389,7 +393,12 @@ export default function InterviewRoom() {
 
   const getAudioTelemetry = useCallback(() => {
     const rec = proctorAudioRef.current;
-    if (!rec?.analyser || !rec?.data) return null;
+    const baseCtx = {
+      aiState: aiStateRef.current,
+      scratchpadActive: Boolean(scratchpadOpenRef.current),
+      finishingPause: silenceCountdownRef.current != null,
+    };
+    if (!rec?.analyser || !rec?.data) return { speechBand: null, ...baseCtx };
     rec.analyser.getByteFrequencyData(rec.data);
     let sum = 0;
     const end = Math.min(20, rec.data.length);
@@ -397,7 +406,7 @@ export default function InterviewRoom() {
     for (let i = start; i < end; i++) sum += rec.data[i];
     const count = Math.max(1, end - start);
     const speechBand = Math.min(100, Math.round((sum / count) * 2.5));
-    return { speechBand, aiState: aiStateRef.current };
+    return { speechBand, ...baseCtx };
   }, []);
 
   const releaseScreenShare = useCallback(() => {
