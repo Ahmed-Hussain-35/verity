@@ -190,10 +190,14 @@ export default function RecruiterHome() {
 
   function copyShareLink(job) {
     const url = `${window.location.origin}/jobs/${job._id}`;
-    navigator.clipboard?.writeText(url).then(
-      () => toast(`Share link copied (${job.joinCode || "link"})`, "ok"),
-      () => toast(url, "info")
-    );
+    if (navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(url).then(
+        () => toast(`Share link copied (${job.joinCode || "link"})`, "ok"),
+        () => toast(url, "info")
+      );
+    } else {
+      toast(url, "info");
+    }
   }
 
   async function toggleStatus(job) {
@@ -234,8 +238,8 @@ export default function RecruiterHome() {
   const visibleJobs = jobs.filter(
     (j) =>
       !q ||
-      j.title.toLowerCase().includes(q) ||
-      j.company.toLowerCase().includes(q) ||
+      (j.title || "").toLowerCase().includes(q) ||
+      (j.company || "").toLowerCase().includes(q) ||
       (j.joinCode || "").toLowerCase().includes(q)
   );
 
@@ -511,9 +515,11 @@ export default function RecruiterHome() {
                 </div>
 
                 <div className="chips">
-                  <span className="tag">{EXPERIENCE_LABEL[job.experience]}</span>
-                  <span className="tag">{job.interview.mode}</span>
-                  <span className="tag">{job.interview.rounds.map((r) => ROUND_LABEL[r]).join(" + ")}</span>
+                  <span className="tag">{EXPERIENCE_LABEL[job.experience] || job.experience}</span>
+                  <span className="tag">{job.interview?.mode || "dynamic"}</span>
+                  <span className="tag">
+                    {(job.interview?.rounds || []).map((r) => ROUND_LABEL[r] || r).join(" + ")}
+                  </span>
                   <span className="tag">cutoff {job.atsCutoff}%</span>
                   {job.sebRequired && <span className="chip accent">SEB Kiosk</span>}
                   {job.minCgpa != null && <span className="tag">min CGPA {job.minCgpa}</span>}

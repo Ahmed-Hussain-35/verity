@@ -136,9 +136,9 @@ export default function CandidateHome() {
     if (typeFilter !== "all" && j.jobType !== typeFilter) return false;
     if (!q) return true;
     return (
-      j.title.toLowerCase().includes(q) ||
-      j.company.toLowerCase().includes(q) ||
-      j.skills.some((s) => s.toLowerCase().includes(q))
+      (j.title || "").toLowerCase().includes(q) ||
+      (j.company || "").toLowerCase().includes(q) ||
+      (j.skills || []).some((s) => s.toLowerCase().includes(q))
     );
   });
 
@@ -350,12 +350,12 @@ export default function CandidateHome() {
                   <p className="cw-job-desc">{job.description}</p>
 
                   <div className="cw-skill-line">
-                    <span className="cw-skill-chip">{EXPERIENCE_LABEL[job.experience]}</span>
+                    <span className="cw-skill-chip">{EXPERIENCE_LABEL[job.experience] || job.experience}</span>
                     {job.salary && <span className="cw-skill-chip">{job.salary}</span>}
-                    {job.skills.slice(0, 3).map((s) => (
+                    {(job.skills || []).slice(0, 3).map((s) => (
                       <span className="cw-skill-chip" key={s}>{s}</span>
                     ))}
-                    {job.skills.length > 3 && (
+                    {(job.skills || []).length > 3 && (
                       <span className="muted" style={{ fontSize: "0.75rem" }}>+{job.skills.length - 3}</span>
                     )}
                   </div>

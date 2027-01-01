@@ -67,7 +67,17 @@ export default function ApplyModal({ job, onClose }) {
               <input
                 type="file"
                 accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-                onChange={(e) => setFile(e.target.files?.[0] || null)}
+                onChange={(e) => {
+                  const picked = e.target.files?.[0] || null;
+                  if (picked && picked.size > 5 * 1024 * 1024) {
+                    setError("File exceeds 5 MB limit — upload a smaller PDF or Word document.");
+                    setFile(null);
+                    e.target.value = "";
+                    return;
+                  }
+                  setError("");
+                  setFile(picked);
+                }}
                 required
               />
             )}

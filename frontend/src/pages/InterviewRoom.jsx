@@ -794,13 +794,13 @@ export default function InterviewRoom() {
         return;
       }
       if (screenShareRequired && !screenStreamRef.current) return;
-      if (document.fullscreenElement && window.screen?.availWidth) {
-        const wRatio = window.outerWidth / window.screen.availWidth;
-        const hRatio = window.outerHeight / window.screen.availHeight;
-        if (wRatio < 0.88 || hRatio < 0.86) {
+      if (document.fullscreenElement && window.screen?.width) {
+        const wRatio = window.innerWidth / window.screen.width;
+        const hRatio = window.innerHeight / window.screen.height;
+        if (wRatio < 0.78 || hRatio < 0.78) {
           recordAttempt(
             "window_resize",
-            `Split-screen or resized window (${window.outerWidth}x${window.outerHeight})`,
+            `Split-screen or resized window (${window.innerWidth}x${window.innerHeight})`,
             true
           );
         }
@@ -927,12 +927,15 @@ export default function InterviewRoom() {
     let chunks = [];
     let speakTimer = null;
     let afterSpeakTimer = null;
+    let speakWatchdog = null;
 
     const cleanupSpeech = () => {
       clearTimeout(speakTimer);
       clearTimeout(afterSpeakTimer);
+      clearTimeout(speakWatchdog);
       speakTimer = null;
       afterSpeakTimer = null;
+      speakWatchdog = null;
       if (utteranceRef.current) {
         utteranceRef.current.onend = null;
         utteranceRef.current.onerror = null;
@@ -1181,7 +1184,6 @@ export default function InterviewRoom() {
           setAiState("speaking");
           window.speechSynthesis.cancel();
           wakeAudioOutput(audioCtx);
-          let speakWatchdog = null;
           speakTimer = setTimeout(() => {
             if (cancelled || listeningStarted) return;
             const u = new SpeechSynthesisUtterance(current.text);
